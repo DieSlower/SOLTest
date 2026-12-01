@@ -5,6 +5,7 @@
 
 #include "Universe/SOLSimClock.h"
 
+#include "SOLConstants.h"
 #include "Tests/SOLTestHelpers.h"
 
 #include "Misc/AutomationTest.h"
@@ -329,6 +330,32 @@ bool FSOLSimClockParseDateTest::RunTest(const FString& /*parameters*/)
         FSOLSimClock::TryParseUtcJulianDate(TEXT("2026.13.01-00.00.00"), untouched));
     TestFalse(TEXT("Empty is rejected"), FSOLSimClock::TryParseUtcJulianDate(TEXT(""), untouched));
     TestEqual(TEXT("A rejected value leaves the output untouched"), untouched, 42.0, 0.0);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLSimClockSmokePinnedDatesTest, "SOLTest.SimClock.SmokePinnedDates",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Every smoke's pinned start date parses (an unparsable pin silently falls back to the real date, so the smoke's scene
+// would drift again); the NPC pixel smoke's pin is the star-free 0.8 px window date
+bool FSOLSimClockSmokePinnedDatesTest::RunTest(const FString& /*parameters*/)
+{
+    const TCHAR* const pins[] = { SOL::Help::GLOSSARY_CROP_SIM_DATE, SOL::CommandLine::SMOKE_NPC_TUNNEL_SIM_DATE,
+        SOL::CommandLine::SMOKE_LANE_MERGE_SIM_DATE, SOL::CommandLine::SMOKE_AUTO_LANES_SIM_DATE,
+        SOL::CommandLine::SMOKE_LANE_ROUTE_SIM_DATE, SOL::CommandLine::SMOKE_NPC_PIXEL_SIM_DATE };
+    for (const TCHAR* const pin : pins)
+    {
+        double jd = 0.0;
+        TestTrue(FString::Printf(TEXT("Pinned smoke date %s parses"), pin),
+            FSOLSimClock::TryParseUtcJulianDate(pin, jd));
+    }
+
+    // 2026-11-27 00:00 UTC is JD 2461371.5; 09:41:25 is 34885 s of the day
+    double pixelJd = 0.0;
+    TestTrue(TEXT("NPC pixel smoke pin parses"), FSOLSimClock::TryParseUtcJulianDate(
+        SOL::CommandLine::SMOKE_NPC_PIXEL_SIM_DATE, pixelJd));
+    TestEqual(TEXT("NPC pixel smoke pin is 2026-11-27T09:41:25Z"), pixelJd, 2461371.5 + 34885.0 / 86400.0, 1.0e-7);
     return true;
 }
 

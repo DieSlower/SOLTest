@@ -24,8 +24,10 @@ struct FSOLNpcAiShip
                                                             // deviation: a lane ship faces its thrust)
     FVector3d UpHint = FVector3d::ZeroVector;               // The attitude's desired up: a lane ship's lane top,
                                                             // else away from the group's body (SOLNpcRail::HullUpHint)
-    FQuat4d Orientation = FQuat4d::Identity;                // Attitude (read and written by Step; rail-frame axes =
-    FVector3d AngularVelocityRadPerS = FVector3d::ZeroVector; // universe ecliptic axes)
+    FQuat4d Orientation = FQuat4d::Identity;                // Attitude, ship-local -> rail-frame (universe ecliptic)
+                                                            // axes (read and written by Step)
+    FVector3d AngularVelocityRadPerS = FVector3d::ZeroVector; // Post-step rate, ship-local axes: X roll, Y pitch, Z yaw
+                                                              // (SDD 2 signs, SOLNewtonian::Step)
     int32 NpcIndex = INDEX_NONE;
     int32 TargetNpc = INDEX_NONE;
     int32 ClassIndex = 0;

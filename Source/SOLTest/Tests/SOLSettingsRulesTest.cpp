@@ -3640,7 +3640,7 @@ bool FSOLSettingsRulesIsSmokeSlotRunTest::RunTest(const FString& /*parameters*/)
     const TCHAR* switches[] = { CommandLine::SMOKE_OVERLAY, CommandLine::SMOKE_INTERACT, CommandLine::SMOKE_CHASE,
         CommandLine::SMOKE_DUST, CommandLine::SMOKE_HOLO_MENU_PROFILE, CommandLine::SMOKE_HOLO_MENU,
         CommandLine::SMOKE_SOLID_MENU_PROFILE, CommandLine::SMOKE_SOLID_MENU, CommandLine::WRITE_PLAYER_GUIDE,
-        CommandLine::WRITE_GLOSSARY_CROPS };
+        CommandLine::WRITE_GLOSSARY_CROPS, CommandLine::SMOKE_LANE_ROUTE, CommandLine::SMOKE_THRUSTER_LOOK };
     for (const TCHAR* name : switches)
     {
         const FString line = FString(TEXT("-")) + name;

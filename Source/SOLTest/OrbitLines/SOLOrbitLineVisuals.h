@@ -57,6 +57,9 @@ public:
     // toggles never read or change the player's saved choice, and starts them on
     void BeginVerificationOverride();
 
+    // Ends a verification override: the lines follow the settings subsystem's choice again (a smoke that quits)
+    void EndVerificationOverride();
+
     // Returns the number of line rebuilds since BeginPlay (verification)
     int32 GetRebuildCount() const { return mRebuildCount; }
 

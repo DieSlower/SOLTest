@@ -44,13 +44,15 @@ void USOLSimClockSubsystem::Initialize(FSubsystemCollectionBase& collection)
 #if !UE_BUILD_SHIPPING
     // Developer verification override: start at a fixed date (SDD 16 section 7, question 1); not in Shipping builds.
     // The glossary crop run (SDD 33 section 9) always starts at its pinned date; the lane tunnel smoke (SDD 49) and the
-    // lane merge smoke (SDD 50 V6) at their own unless -SOLSimDate= names another
+    // lane merge smoke (SDD 50 V6) at their own unless -SOLSimDate= names another; so does the NPC pixel smoke (SDD 54
+    // 9.6: its 0.8 px shot's window must hold no background star)
     FString simDate;
     const bool bCropRun = FParse::Param(FCommandLine::Get(), SOL::CommandLine::WRITE_GLOSSARY_CROPS);
     const bool bTunnelSmoke = FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_NPC_TUNNEL);
     const bool bMergeSmoke = FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_LANE_MERGE);
     const bool bAutoLanesSmoke = FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_AUTO_LANES);
     const bool bLaneRouteSmoke = FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_LANE_ROUTE);
+    const bool bPixelSmoke = FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_NPC_PIXEL);
     const bool bHasSimDate = FParse::Value(FCommandLine::Get(), SOL::CommandLine::SIM_DATE, simDate);
     if (bCropRun)
     {
@@ -72,7 +74,11 @@ void USOLSimClockSubsystem::Initialize(FSubsystemCollectionBase& collection)
     {
         simDate = SOL::CommandLine::SMOKE_LANE_ROUTE_SIM_DATE;
     }
-    if (bCropRun || bTunnelSmoke || bMergeSmoke || bAutoLanesSmoke || bLaneRouteSmoke || bHasSimDate)
+    else if (bPixelSmoke && !bHasSimDate)
+    {
+        simDate = SOL::CommandLine::SMOKE_NPC_PIXEL_SIM_DATE;
+    }
+    if (bCropRun || bTunnelSmoke || bMergeSmoke || bAutoLanesSmoke || bLaneRouteSmoke || bPixelSmoke || bHasSimDate)
     {
         double julianDate = 0.0;
         if (FSOLSimClock::TryParseUtcJulianDate(simDate, julianDate))

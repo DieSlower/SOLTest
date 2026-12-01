@@ -319,6 +319,20 @@ void ASOLNpcVisuals::BeginPlay()
         }
     }
 
+    // Gas-burst and nozzle-glow instances (SDD 55 4.6, Q4, Q6): one of each, created once and shared by both hull ISMs
+    // and the pool, their pixel-fade edges scaled by the quality factor on a preset change (UpdateThrusterFades)
+    UMaterialInterface* burstMaterial = LoadObject<UMaterialInterface>(nullptr, SOL::Paths::THRUSTER_BURST_MATERIAL);
+    UMaterialInterface* glowMaterial = LoadObject<UMaterialInterface>(nullptr, SOL::Paths::THRUSTER_GLOW_MATERIAL);
+    BurstMaterial = burstMaterial != nullptr ? UMaterialInstanceDynamic::Create(burstMaterial, this) : nullptr;
+    GlowMaterial = glowMaterial != nullptr ? UMaterialInstanceDynamic::Create(glowMaterial, this) : nullptr;
+    if (BurstMaterial == nullptr || GlowMaterial == nullptr)
+    {
+        UE_LOG(LogSOL, Warning, TEXT("NpcVisuals %s: thruster burst or glow material missing; NPC puff and glow fades "
+            "not quality-scaled"), *GetName());
+    }
+    mAppliedFadeQualityScale = 0.0;
+    ApplyThrusterMaterials();
+
     mNpcsUpdatedHandle = Npcs->OnNpcsUpdated().AddUObject(this, &ASOLNpcVisuals::Redraw);
 }
 
@@ -404,6 +418,103 @@ void ASOLNpcVisuals::ApplyPlumeMeshes(const bool bPlumes)
     for (int32 slot = 0; slot < MeshPool.Num(); ++slot)
     {
         MeshPool[slot]->SetStaticMesh(meshes[slot & 1]);
+    }
+
+    // The thruster meshes' burst and glow slots take the scaled instances again (the plain shapes have no such slots)
+    if (bPlumes)
+    {
+        ApplyThrusterMaterials();
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Sets the burst and glow material instances on the Burst and Glow slots of both hull ISMs and the mesh pool
+void ASOLNpcVisuals::ApplyThrusterMaterials()
+{
+    namespace P = SOL::ThrusterMaterialParams;
+    const FName burstSlot(P::SLOT_BURST);
+    const FName glowSlot(P::SLOT_GLOW);
+
+    // Sets both instances on one component by slot name (SetMaterialByName skips a slot the mesh does not have)
+    const auto apply = [this, &burstSlot, &glowSlot](UMeshComponent* component)
+    {
+        if (component == nullptr)
+        {
+            return;
+        }
+        if (BurstMaterial != nullptr)
+        {
+            component->SetMaterialByName(burstSlot, BurstMaterial);
+        }
+        if (GlowMaterial != nullptr)
+        {
+            component->SetMaterialByName(glowSlot, GlowMaterial);
+        }
+    };
+    apply(HullsFaction0);
+    apply(HullsFaction1);
+    for (UStaticMeshComponent* mesh : MeshPool)
+    {
+        apply(mesh);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Counts the Burst and Glow slots of both hull ISMs and the pool meshes and those not drawn with the shared instance
+void ASOLNpcVisuals::CountThrusterMaterialSlots(int32& outSlots, int32& outWrong) const
+{
+    namespace P = SOL::ThrusterMaterialParams;
+    outSlots = 0;
+    outWrong = 0;
+    const FName burstSlot(P::SLOT_BURST);
+    const FName glowSlot(P::SLOT_GLOW);
+
+    // Counts one component's two slots
+    const auto count = [&](const UMeshComponent* component)
+    {
+        if (component == nullptr)
+        {
+            return;
+        }
+        using FSlotMaterial = TPair<FName, const UMaterialInstanceDynamic*>;
+        for (const FSlotMaterial& slot : { FSlotMaterial(burstSlot, BurstMaterial.Get()),
+            FSlotMaterial(glowSlot, GlowMaterial.Get()) })
+        {
+            const int32 index = component->GetMaterialIndex(slot.Key);
+            if (index != INDEX_NONE)
+            {
+                ++outSlots;
+                outWrong += slot.Value == nullptr || component->GetMaterial(index) != slot.Value ? 1 : 0;
+            }
+        }
+    };
+    count(HullsFaction0);
+    count(HullsFaction1);
+    for (const UStaticMeshComponent* mesh : MeshPool)
+    {
+        count(mesh);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Rewrites the burst and glow instances' pixel-fade edges for a quality factor, only when it changed (SDD 55 4.6)
+void ASOLNpcVisuals::UpdateThrusterFades(const double qualityScale)
+{
+    if (qualityScale == mAppliedFadeQualityScale)
+    {
+        return;
+    }
+    mAppliedFadeQualityScale = qualityScale;
+    namespace P = SOL::ThrusterMaterialParams;
+    if (BurstMaterial != nullptr)
+    {
+        const FVector4f shape = SOLThruster::BurstShapeVector(qualityScale);
+        BurstMaterial->SetVectorParameterValue(P::BURST_SHAPE, FLinearColor(shape.X, shape.Y, shape.Z, shape.W));
+    }
+    if (GlowMaterial != nullptr)
+    {
+        const FVector4f fade = SOLThruster::GlowFadeVector(qualityScale);
+        GlowMaterial->SetVectorParameterValue(P::GLOW_FADE, FLinearColor(fade.X, fade.Y, fade.Z, fade.W));
     }
 }
 
@@ -1059,12 +1170,43 @@ void ASOLNpcVisuals::UpdateCpuShips()
     mPlumeFocalRefPx = SOLThruster::FocalRefPx(fovDeg, viewportPx.X / viewportPx.Y);
     const bool bPlumes = mArePlumeMeshes;
 
+    // The quality factor k (SDD 55 4.6, Q4, Q6; the factor of the tunnel classes and the hull switch), once per frame:
+    // it scales the glow's CPU zero gate and the burst gate here and both materials' fade edges (on a change only)
+    mThrusterQualityScale = SOLLaneNetwork::LaneTunnelQualityScale(Settings != nullptr
+        ? Settings->GetSavedValues().QualityPreset : SOL::NPC_TUNNEL_QUALITY_REFERENCE_PRESET);
+    const double qualityScale = mThrusterQualityScale;
+    UpdateThrusterFades(qualityScale);
+
     // Returns a hull-drawn ship's plume floats from its main-engine thrust and its true hull length at a render
-    // distance (SDD 51 sections 4.3, 4.5; the glow is a hull section, so dot-drawn ships never get here, SDD 54 4.7)
-    const auto shipPlume = [this, bPlumes](const FSOLNpcCpuShip& ship, const double distanceCm)
+    // distance (SDD 51 sections 4.3, 4.5; the glow is a hull section, so dot-drawn ships never get here, SDD 54 4.7),
+    // the glow's zero gate scaled by k (SDD 55 Q6)
+    const auto shipPlume = [this, bPlumes, qualityScale](const FSOLNpcCpuShip& ship, const double distanceCm)
     {
         return bPlumes ? SOLThruster::PlumeInstance(ship.ThrustLocalG.X, false, SOL::Thruster::NPC_HULL_LENGTH_M,
-            SOL::Thruster::NPC_NOZZLE_RADIUS_M, distanceCm / SOL::METERS_TO_CM, mPlumeFocalRefPx) : FSOLPlumeInstance();
+            SOL::Thruster::NPC_NOZZLE_RADIUS_M, distanceCm / SOL::METERS_TO_CM, mPlumeFocalRefPx, qualityScale)
+            : FSOLPlumeInstance();
+    };
+
+    // Writes a hull-drawn ship's per-ship floats (SDD 55 4.9, 4.10): its plume, its burst commands through the
+    // ship-level quality-scaled pixel gate (BurstFloats) and its flicker phase from the NPC index, packed by
+    // ThrusterCustomData; returns whether any value is not idle (the ranged upload's key, HasThrusterFloats)
+    const auto writeThrusterFloats = [this, bPlumes, qualityScale](const FSOLNpcCpuShip& ship,
+        const FSOLPlumeInstance& plume, const double distanceCm, const TArrayView<float> out)
+    {
+        // An idle ship (most hulls) skips the 14-jet gate and the burst half of the idle test
+        const FSOLBurstInstance& commands = ship.BurstCommands;
+        const bool bCommanded = bPlumes && (commands.Reverse != 0.0f || commands.Lateral != 0.0f
+            || commands.Vertical != 0.0f || commands.Roll != 0.0f || commands.Pitch != 0.0f || commands.Yaw != 0.0f);
+        if (!bCommanded)
+        {
+            SOLThruster::ThrusterCustomData(plume, FSOLBurstInstance(), SOLThruster::BurstPhase(ship.NpcIndex), out);
+            return plume.Brightness != 0.0f;
+        }
+        const FSOLBurstInstance bursts = SOLThruster::BurstFloats(commands, SOL::Thruster::NPC_HULL_LENGTH_M,
+            distanceCm / SOL::METERS_TO_CM, mPlumeFocalRefPx, qualityScale,
+            static_cast<float>(SOL::Thruster::BURST_MIN_IMPULSE));
+        SOLThruster::ThrusterCustomData(plume, bursts, SOLThruster::BurstPhase(ship.NpcIndex), out);
+        return SOLThruster::HasThrusterFloats(plume, bursts);
     };
     const float gpuHideRadiusM = static_cast<float>(Npcs->GetStats().MidRadiusM);
     int32 meshSlots[2] = { 0, 1 };
@@ -1261,7 +1403,8 @@ void ASOLNpcVisuals::UpdateCpuShips()
             meshSlots[faction] += 2;
             mesh->SetWorldTransform(HullTransform(locationCm, rotation, faction, lengthCm));
             float plume[PLUME_FLOATS];
-            SOLThruster::PlumeCustomData(shipPlume(ship, (locationCm - viewRenderCm).Size()),
+            const double poolDistanceCm = (locationCm - viewRenderCm).Size();
+            writeThrusterFloats(ship, shipPlume(ship, poolDistanceCm), poolDistanceCm,
                 MakeArrayView(plume, PLUME_FLOATS));
             mesh->SetCustomPrimitiveDataFloatArray(0, MakeArrayView(plume, PLUME_FLOATS));
             if (mMeshPoolOwners[poolSlot] != ship.NpcIndex)
@@ -1351,11 +1494,10 @@ void ASOLNpcVisuals::UpdateCpuShips()
             mHullTransforms[faction][slot] = HullTransform(locationCm, rotation, faction, lengthCm);
             mHullPrevTransforms[faction][slot] = HullTransform(prevLocationCm, rotation, faction, lengthCm);
 
-            // Plume floats (SDD 51 section 4.10): the true plume, judged by its true size
-            const FSOLPlumeInstance plume = shipPlume(ship, distanceCm);
-            SOLThruster::PlumeCustomData(plume, MakeArrayView(mHullPlumeData[faction].GetData() + slot * PLUME_FLOATS,
-                PLUME_FLOATS));
-            if (plume.Brightness > 0.0f)
+            // Per-ship floats (SDD 51 section 4.10, SDD 55 4.10): the true plume and puffs, judged by their true size;
+            // a burst-only ship (reverse or strafe, b 0) is uploaded too
+            if (writeThrusterFloats(ship, shipPlume(ship, distanceCm), distanceCm,
+                MakeArrayView(mHullPlumeData[faction].GetData() + slot * PLUME_FLOATS, PLUME_FLOATS)))
             {
                 plumeRanges[faction].X = FMath::Min(plumeRanges[faction].X, slot);
                 plumeRanges[faction].Y = FMath::Max(plumeRanges[faction].Y, slot);
@@ -1541,7 +1683,23 @@ void ASOLNpcVisuals::UploadHullPlumes(const int32 faction, const int32 range)
 bool ASOLNpcVisuals::GetPushedPlume(const int32 cpuShipIndex, FSOLPlumeInstance& outPlume) const
 {
     namespace P = SOL::ThrusterMaterialParams;
-    if (Npcs == nullptr || !Npcs->GetCpuShips().IsValidIndex(cpuShipIndex) || !mShipSlots.IsValidIndex(cpuShipIndex))
+    float data[PLUME_FLOATS];
+    if (!GetPushedThrusterFloats(cpuShipIndex, MakeArrayView(data, PLUME_FLOATS)))
+    {
+        return false;
+    }
+    outPlume.Colour = data[P::CUSTOM_COLOUR];
+    outPlume.Brightness = data[P::CUSTOM_BRIGHTNESS];
+    outPlume.LengthM = 0.0f;
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Copies the per-ship floats the component drawing a CPU ship holds (its pool mesh, else its hull instance)
+bool ASOLNpcVisuals::GetPushedThrusterFloats(const int32 cpuShipIndex, const TArrayView<float> outFloats) const
+{
+    if (outFloats.Num() < PLUME_FLOATS || Npcs == nullptr || !Npcs->GetCpuShips().IsValidIndex(cpuShipIndex)
+        || !mShipSlots.IsValidIndex(cpuShipIndex))
     {
         return false;
     }
@@ -1570,8 +1728,6 @@ bool ASOLNpcVisuals::GetPushedPlume(const int32 cpuShipIndex, FSOLPlumeInstance&
     {
         return false;
     }
-    outPlume.Colour = data[P::CUSTOM_COLOUR];
-    outPlume.Brightness = data[P::CUSTOM_BRIGHTNESS];
-    outPlume.LengthM = data[P::CUSTOM_PLUME_LENGTH_M];
+    FMemory::Memcpy(outFloats.GetData(), data, PLUME_FLOATS * sizeof(float));
     return true;
 }

@@ -15,23 +15,30 @@
 //
 // Thruster section vertices (SM_SOLNpcHullCone / SM_SOLNpcHullBox / SM_SOLPlayerThrusters, mesh local units):
 // UV0 = (u around the cone, s along it from the anchor) for a burst cone, the corner (-1 / +1, -1 / +1) for a glow
-// quad; UV2 = anchor.xy, UV3 = (anchor.z, size m), UV4 = axis.xy, UV5 = (axis.z, burst port code). The anchor is the
-// nozzle exit (glow) or the port centre (burst); the axis the exhaust direction; size the true nozzle radius r_n (glow)
-// or the burst length at strength 1 (L_hull / 6). The geometry is built at full length, so the mesh
+// quad; UV2 = anchor.xy, UV3 = (anchor.z, size m), UV4 = axis.xy, UV5 = (axis.z, burst jet code). The anchor is the
+// nozzle exit (glow) or the jet's port (burst); the axis the exhaust direction; size the true nozzle radius r_n (glow)
+// or the burst length at strength 1 (L_hull / 6). The burst section is 14 cones, one per jet (SDD 55 section 4.2),
+// each carrying the jet code jetIndex x 64 + rotation code x 8 + translation code (SOLThruster::JetCode, at most 848,
+// exact in a half-float UV). The geometry is built at full length, so the mesh
 // bounds cover every state; the vertex stage re-places each vertex in true metres from the anchor (the hull instance
 // may be scaled non-uniformly and inflated to its pixel floor), or collapses it onto the anchor when the section is off
 // or under its pixel fade, so an idle section rasterises nothing.
-// Per-ship floats (SOL::ThrusterMaterialParams): c, b, the true plume length in metres, the reverse, lateral and
-// vertical burst strengths. Every pixel value is a 1080p-reference pixel (SDD 52 D8).
+// Per-ship floats (SOL::ThrusterMaterialParams, SDD 55 section 4.9): 0 c, 1 b, 2 the ship's burst pulse phase in
+// [0, 1), 3-5 CUSTOM_JETS_X / _Y / _Z = the packed (translation, rotation) pairs (Reverse, Roll), (Lateral, Pitch),
+// (Vertical, Yaw): 12-bit sign-magnitude each, translation x 4096 + rotation, an exact integer float; 0 = idle. Every
+// pixel value is a 1080p-reference pixel (SDD 52 D8).
 
 #pragma once
 
-// Burst port codes (UV5.y): which signed burst float fires the port
-#define SOLTH_PORT_REVERSE 0
-#define SOLTH_PORT_LATERAL_POSITIVE 1
-#define SOLTH_PORT_LATERAL_NEGATIVE 2
-#define SOLTH_PORT_VERTICAL_POSITIVE 3
-#define SOLTH_PORT_VERTICAL_NEGATIVE 4
+// Packed jet pair layout (SDD 55 section 4.9; layout constants, not tunables): SOL::Thruster::BURST_PACK_LEVELS and
+// BURST_PACK_BASE (SOLTest.Thruster.MaterialAssets checks these against SOLConstants.h), and the jet code bound (half
+// floats hold every integer below it)
+#define SOLTH_PACK_LEVELS 2047.0
+#define SOLTH_PACK_BASE 4096.0
+#define SOLTH_JET_CODE_LIMIT 2048.0
+
+// A float's exponent bits (all set = NaN or infinite)
+#define SOLTH_EXPONENT_MASK 0x7f800000u
 
 // Upper bound of the knot-count loop (the real limit is the SHOCK_MAX_KNOTS parameter, shape.x)
 #define SOLTH_KNOT_LOOP_CAP 16
@@ -151,27 +158,161 @@ float SOLTH_LodAlpha(float px, float lowPx, float highPx)
     return saturate((px - lowPx) / (highPx - lowPx));
 }
 
-// Returns a burst port's strength in [0, 1] from the reverse, lateral and vertical burst floats
-float SOLTH_BurstPortStrength(float portCode, float3 bursts)
+// Issue #55 gas bursts (SDD 55 sections 4.2, 4.7, 4.9): SOLThrusterMirror's IsFinite, UnpackJetField, UnpackJetPair,
+// JetStrength, JetPhase, BurstVertexAlpha and BurstOpacity, statement for statement. Float compares are fast math here
+// (DXC without -Gis), so the NaN / infinity guards are bit tests
+
+// Returns true unless the float's exponent bits are all set (NaN or infinite) (SOLThrusterMirror::IsFinite)
+bool SOLTH_IsFinite(float value)
 {
-    const int code = (int)(portCode + 0.5);
-    if (code == SOLTH_PORT_REVERSE)
+    return (asuint(value) & SOLTH_EXPONENT_MASK) != SOLTH_EXPONENT_MASK;
+}
+
+// Returns a 12-bit sign-magnitude field's value in [-1, 1]: the sign bit (LEVELS + 1) set means negative
+// (SOLThrusterMirror::UnpackJetField)
+float SOLTH_UnpackJetField(float field)
+{
+    const float signBit = SOLTH_PACK_LEVELS + 1.0;
+    const float negative = field >= signBit ? 1.0 : 0.0;
+    return (field - signBit * negative) * (1.0 - 2.0 * negative) / SOLTH_PACK_LEVELS;
+}
+
+// Returns the (translation, rotation) pair of a packed float, rounded to the nearest integer first; zero for a
+// negative, NaN or infinite value or one above BASE^2 - 1 (SOLThrusterMirror::UnpackJetPair). round ties to even here
+// and away from zero in the mirror: only an exact half differs, which the CPU never writes
+float2 SOLTH_UnpackJetPair(float packed)
+{
+    const float base = SOLTH_PACK_BASE;
+    if (!SOLTH_IsFinite(packed) || !(packed >= 0.0) || !(packed <= base * base - 1.0))
     {
-        return saturate(bursts.x);
+        return float2(0.0, 0.0);
     }
-    if (code == SOLTH_PORT_LATERAL_POSITIVE)
+    const float whole = round(packed);
+    const float translationField = floor(whole / base);
+    const float rotationField = whole - translationField * base;
+    return float2(SOLTH_UnpackJetField(translationField), SOLTH_UnpackJetField(rotationField));
+}
+
+// Returns a jet's intensity from its jet code (jetIndex x 64 + rotation x 8 + translation, rounded to the nearest
+// integer) and the packed CUSTOM_JETS_X / _Y / _Z floats: saturate(max(0, T . f) + max(0, W . r)), 0 under minImpulse
+// (equal fires); 0 for a negative, NaN or out-of-range code (SOLThrusterMirror::JetStrength)
+float SOLTH_JetStrength(float jetCode, float3 packed, float minImpulse)
+{
+    // An idle ship (all three packed pairs 0, most hulls) fires no jet: skip the decode
+    if (packed.x == 0.0 && packed.y == 0.0 && packed.z == 0.0)
     {
-        return saturate(bursts.y);
+        return 0.0;
     }
-    if (code == SOLTH_PORT_LATERAL_NEGATIVE)
+    if (!SOLTH_IsFinite(jetCode) || !(jetCode >= 0.0) || !(jetCode < SOLTH_JET_CODE_LIMIT))
     {
-        return saturate(-bursts.y);
+        return 0.0;
     }
-    if (code == SOLTH_PORT_VERTICAL_POSITIVE)
+    const int code = (int)(jetCode + 0.5);
+    const int translationCode = code % 8;
+    const int rotationCode = (code / 8) % 8;
+    const float2 jetsX = SOLTH_UnpackJetPair(packed.x);
+    const float2 jetsY = SOLTH_UnpackJetPair(packed.y);
+    const float2 jetsZ = SOLTH_UnpackJetPair(packed.z);
+
+    // The translation demand: 1 reverse, 2 lateral +, 3 lateral -, 4 vertical +, 5 vertical -
+    float translation = 0.0;
+    if (translationCode == 1)
     {
-        return saturate(bursts.z);
+        translation = jetsX.x;
     }
-    return saturate(-bursts.z);
+    else if (translationCode == 2)
+    {
+        translation = jetsY.x;
+    }
+    else if (translationCode == 3)
+    {
+        translation = -jetsY.x;
+    }
+    else if (translationCode == 4)
+    {
+        translation = jetsZ.x;
+    }
+    else if (translationCode == 5)
+    {
+        translation = -jetsZ.x;
+    }
+
+    // The rotation demand: 1 roll +, 2 roll -, 3 pitch +, 4 pitch -, 5 yaw +, 6 yaw -
+    float rotation = 0.0;
+    if (rotationCode == 1)
+    {
+        rotation = jetsX.y;
+    }
+    else if (rotationCode == 2)
+    {
+        rotation = -jetsX.y;
+    }
+    else if (rotationCode == 3)
+    {
+        rotation = jetsY.y;
+    }
+    else if (rotationCode == 4)
+    {
+        rotation = -jetsY.y;
+    }
+    else if (rotationCode == 5)
+    {
+        rotation = jetsZ.y;
+    }
+    else if (rotationCode == 6)
+    {
+        rotation = -jetsZ.y;
+    }
+    const float u = min(max(translation, 0.0) + max(rotation, 0.0), 1.0);
+    return u < minImpulse ? 0.0 : u;
+}
+
+// Returns a jet's pulse phase frac(shipPhase + jetIndex x step); the ship phase for a negative or NaN index
+// (SOLThrusterMirror::JetPhase)
+float SOLTH_JetPhase(float shipPhase, float jetIndex, float step)
+{
+    if (!(jetIndex >= 0.0))
+    {
+        return shipPhase;
+    }
+    const float turns = shipPhase + jetIndex * step;
+    return turns - floor(turns);
+}
+
+// Returns the pixel alpha of SOLTH_BurstVertex for a puff burstLengthM x strength long at distanceCm: the linear fade
+// of its true length in reference px across burstShape.zw (the quality-scaled edges); 0 for no length, 1 at distance 0
+// (SOLThrusterMirror::BurstVertexAlpha)
+float SOLTH_BurstVertexAlpha(float burstLengthM, float strength, float distanceCm, float focalRefPx, float4 burstShape)
+{
+    const float lengthM = burstLengthM * strength;
+    if (!(lengthM > 0.0))
+    {
+        return 0.0;
+    }
+    const float lengthPx = distanceCm > 0.0 ? focalRefPx * lengthM * 100.0 / distanceCm : 1.0e30;
+    return SOLTH_LodAlpha(lengthPx, burstShape.z, burstShape.w);
+}
+
+// Returns a burst pixel's opacity: interp0 = (t along, radial fraction, pixel alpha, strength u), burst =
+// ThrusterBurst (max opacity, pulse Hz, pulse depth, jet phase step), life = ThrusterBurstLife (min s, max s, minimum
+// impulse, pulse gate 0 / 1). The gas leaves the port over the puff's life lerp(min, max, u), so the pulse is read at
+// its emission time timeS - t x life (bands carried outward); the optional pulse-width gate keeps the pixel only while
+// the pulse cycle is at or under u (SOLThrusterMirror::BurstOpacity). Facing 1 - r^2 falls to 0 at the silhouette with
+// a finite slope (sqrt(1 - r^2)'s infinite slope there drew the cone's facets as lines); along, the gas fades in from 0
+// at the port with a smoothstep over the first fifth (no crisp port rim) and out linearly to the tip
+float SOLTH_BurstOpacity(float4 interp0, float noise, float jetPhase, float timeS, float4 burst, float4 life)
+{
+    const float t = interp0.x;
+    const float u = interp0.w;
+    const float facing = SOLTH_Unit(1.0 - interp0.y * interp0.y);
+    const float rise = SOLTH_Unit(t * 5.0);
+    const float along = SOLTH_Unit(1.0 - t) * rise * rise * (3.0 - 2.0 * rise);
+    const float lifeS = lerp(life.x, life.y, SOLTH_Unit(u));
+    const float cycleTurns = (timeS - t * lifeS) * burst.y + jetPhase;
+    const float cycle = cycleTurns - floor(cycleTurns);
+    const float pulse = 1.0 - burst.z * (0.5 + 0.5 * sin(6.2831853 * cycle));
+    const float gate = life.w > 0.5 ? (u >= cycle ? 1.0 : 0.0) : 1.0;
+    return burst.x * u * interp0.z * facing * along * lerp(0.35, 1.0, SOLTH_Unit(noise)) * pulse * gate;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -257,20 +398,22 @@ float3 SOLTH_GlowPixel(float4 interp0, float2 corner, float4 ramp, float3 rim0, 
 // Gas bursts (M_SOLThrusterBurst)
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Places a burst puff vertex (section 4.6): a short flaring cone out of its port, length L_b = size x strength in true
-// metres, radius burstShape.x -> .y burst lengths; collapses when its port is not fired or the puff is under its pixel
-// fade. interp0 = (t along, radial fraction, pixel alpha, strength)
-float3 SOLTH_BurstVertex(float3 offsetW, float3 axisW, float2 uv, float burstLengthM, float portCode, float3 bursts,
-    float3 cameraToVertexW, float projectionScaleX, float2 viewSize, float4 burstShape, float referenceHeightPx,
-    out float4 interp0)
+// Places a burst puff vertex (SDD 55 sections 4.2, 4.6, 4.7): a short flaring cone out of its jet's port, length L_b =
+// size x u in true metres (u = SOLTH_JetStrength of the cone's jet code and the packed CUSTOM_JETS_X / _Y / _Z floats,
+// life.z the minimum impulse), radius burstShape.x -> .y puff lengths; collapses when the jet is not fired or the puff
+// is under its pixel fade (burstShape.zw, quality-scaled by the burst material instance). interp0 = (t along, radial
+// fraction, pixel alpha, u); jetPhase = the jet's pulse phase from the ship phase and the jet index (burst.w the step)
+float3 SOLTH_BurstVertex(float3 offsetW, float3 axisW, float2 uv, float burstLengthM, float jetCode, float3 packed,
+    float shipPhase, float3 cameraToVertexW, float projectionScaleX, float2 viewSize, float4 burst, float4 burstShape,
+    float4 life, float referenceHeightPx, out float4 interp0, out float jetPhase)
 {
     interp0 = float4(0.0, 0.0, 0.0, 0.0);
+    jetPhase = 0.0;
     const float3 collapse = -offsetW;
-    const float strength = SOLTH_BurstPortStrength(portCode, bursts);
-    const float lengthM = burstLengthM * strength;
+    const float strength = SOLTH_JetStrength(jetCode, packed, life.z);
     float3 axis;
     float3 radial;
-    if (!(lengthM > 0.0) || !SOLTH_ConeFrame(offsetW, axisW, axis, radial))
+    if (!(strength > 0.0) || !SOLTH_ConeFrame(offsetW, axisW, axis, radial))
     {
         return collapse;
     }
@@ -279,34 +422,28 @@ float3 SOLTH_BurstVertex(float3 offsetW, float3 axisW, float2 uv, float burstLen
     const float3 cameraToAnchorW = cameraToVertexW - offsetW;
     const float distanceCm = length(cameraToAnchorW);
     const float focalPx = SOLTH_FocalRefPx(projectionScaleX, viewSize, referenceHeightPx);
-    const float lengthPx = distanceCm > 0.0 ? focalPx * lengthM * 100.0 / distanceCm : 1.0e30;
-    const float alpha = SOLTH_LodAlpha(lengthPx, burstShape.z, burstShape.w);
+    const float alpha = SOLTH_BurstVertexAlpha(burstLengthM, strength, distanceCm, focalPx, burstShape);
     if (!(alpha > 0.0))
     {
         return collapse;
     }
+    const float lengthM = burstLengthM * strength;
     const float t = saturate(uv.y);
     const float radiusCm = lengthM * 100.0 * lerp(burstShape.x, burstShape.y, t);
     const float3 viewDir = distanceCm > 0.0 ? cameraToAnchorW / distanceCm : axis;
     interp0 = float4(t, SOLTH_ConeRadialFraction(radial, axis, viewDir, 0.0), alpha, strength);
+    jetPhase = SOLTH_JetPhase(shipPhase, floor((jetCode + 0.5) / 64.0), burst.w);
     return axis * (t * lengthM * 100.0) + radial * radiusCm - offsetW;
 }
 
-// Returns the burst's noise coordinates: two tiles around the puff, the gas drifting outward, offset per ship
-float2 SOLTH_BurstNoiseUv(float2 uv, float phase, float timeS)
+// Returns the burst's noise coordinates: two tiles around the puff offset by the jet's phase; along the puff the noise
+// rides with the gas (a parcel emitted at time e keeps v = floor(time / tile) - e / tile, seamless on the tiling
+// texture), one tile per longest life (life.y), so the gas carries its texture from the port to the tip over its life
+float2 SOLTH_BurstNoiseUv(float2 uv, float jetPhase, float timeS, float u, float4 life)
 {
-    return float2(uv.x * 2.0 + phase, uv.y * 0.8 - frac(timeS * 1.5));
-}
-
-// Returns the burst's opacity: soft edges, fading in from the port and out at the tip, noise-dissolved and flickering
-// with a per-ship phase; the gas is never hot (no ramp, no core, no diamonds)
-float SOLTH_BurstOpacity(float4 interp0, float noise, float phase, float timeS, float4 burst)
-{
-    const float t = interp0.x;
-    const float facing = sqrt(saturate(1.0 - interp0.y * interp0.y));
-    const float along = saturate(1.0 - t) * saturate(t * 6.0 + 0.2);
-    const float flicker = 1.0 - burst.z * (0.5 + 0.5 * sin(6.2831853 * frac(timeS * burst.y + phase)));
-    return burst.x * interp0.w * interp0.z * facing * along * lerp(0.35, 1.0, saturate(noise)) * flicker;
+    const float lifeS = lerp(life.x, life.y, SOLTH_Unit(u));
+    const float tileS = max(life.y, 1.0e-3);
+    return float2(uv.x * 2.0 + jetPhase, saturate(uv.y) * lifeS / tileS - frac(timeS / tileS));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

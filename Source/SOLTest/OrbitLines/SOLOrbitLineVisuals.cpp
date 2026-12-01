@@ -94,6 +94,17 @@ void ASOLOrbitLineVisuals::BeginVerificationOverride()
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Reattaches the lines to the settings after a verification run (the saved choice was never changed)
+void ASOLOrbitLineVisuals::EndVerificationOverride()
+{
+    mIsVerificationOverride = false;
+    if (Settings != nullptr)
+    {
+        SetLinesEnabled(Settings->AreOrbitLinesShown());
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Records whether the NPC lanes draw; writes the shared occluders at once when they turn on with the lines hidden
 void ASOLOrbitLineVisuals::SetLanesDrawn(const bool bLanesDrawn)
 {

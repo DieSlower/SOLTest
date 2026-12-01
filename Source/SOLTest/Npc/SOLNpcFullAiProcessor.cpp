@@ -148,11 +148,18 @@ void USOLNpcFullAiProcessor::ScatterChunk(const FChunkView& view) const
         }
 
         // Position = rail plus deviation, so it moves by the deviation's change; the step's achieved acceleration
-        // feeds the plume (SDD 51 section 4.2), none on a respawn (the deviation was reset, not flown)
+        // feeds the plume (SDD 51 section 4.2), none on a respawn (the deviation was reset, not flown); a respawn also
+        // unsets both gas-burst smoothers (NaN, SDD 55 4.3, 4.4, M6), so the new ship's first sample re-seeds them from
+        // its raw thrust and rate: no translation grow-in from zero and no rotation puff
         FSOLNpcDeviationFragment& deviation = view.Deviations[entity];
         view.Attitudes[entity].AchievedAccelMps2 = ship->bRespawned != 0 ? FVector3f::ZeroVector
             : FVector3f(SOLNpcAi::AchievedAccelMps2(deviation.DeviationVelocityMps, ship->NewDeviationVelocityMps,
                 mInputs.RealDeltaS));
+        if (ship->bRespawned != 0)
+        {
+            view.Attitudes[entity].BurstThrustLocalG = FVector3f(std::numeric_limits<float>::quiet_NaN());
+            view.Attitudes[entity].BurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN());
+        }
         view.States[entity].PositionM += ship->NewDeviationM - deviation.DeviationM;
         deviation.DeviationM = ship->NewDeviationM;
         deviation.DeviationVelocityMps = ship->NewDeviationVelocityMps;

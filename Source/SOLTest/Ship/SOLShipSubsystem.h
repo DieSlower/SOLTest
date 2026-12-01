@@ -241,6 +241,16 @@ public:
     // Returns how many pilot resets happened (the pawn turns its boost toggle off when this changes)
     uint32 GetPilotResetCount() const { return mPilotResetCount; }
 
+    // Returns the real seconds the last flight step ran over (its world-tick delta; 0 before the first step)
+    double GetLastStepRealDeltaS() const { return mLastStepRealDeltaS; }
+
+    // Returns the time-warp factor the last flight step ran at (sim seconds per real second, at least 1)
+    double GetLastStepWarpFactor() const { return mLastWarpFactor; }
+
+    // Returns how many times SetState teleported the player ship (the pawn re-seeds its translation and rotation puff
+    // smoothers when this changes, SDD 55 section 4.4)
+    uint32 GetTeleportCount() const { return mTeleportCount; }
+
     // Orders the autopilot (SDD 18) to fly to a point above a body on the ship's current side and enters AUTO, with
     // the pilot input of the last frame latched (SDD 19 section 3.3); false if invalid. bWarPower (the War power move,
     // SDD 50 D22) makes this one order ignore the lane rules and fly at full thrust with boost
@@ -457,11 +467,13 @@ private:
     FSOLSurfaceLockParams mSurfaceLockParams;              // Surface-lock ranges and time constant (SOLConstants)
     double mSurfaceLockAltitudeM = 0.0;                    // Altitude above the locked body at the last step
     double mLastWarpFactor = 1.0;                          // Sim seconds per real second of the last step
+    double mLastStepRealDeltaS = 0.0;                      // Real seconds of the last step (its world-tick delta)
     FSOLFlightModeState mFlightMode;                       // Player's flight mode and auto input latch (SDD 19)
     FSOLPilotInput mLastPilotInput;                        // Last gated pilot input (latched when AUTO engages)
     FSOLPilotInput mRelatchInput;                          // Input held when control came back (RelatchPilotInput)
     int32 mRelatchFramesLeft = 0;                          // Frames mRelatchInput is still re-applied to the latch
     uint32 mPilotResetCount = 0;                           // Pilot resets so far (jump arrival, spawn)
+    uint32 mTeleportCount = 0;                             // SetState teleports so far (jumps, smoke placements)
     uint32 mAutopilotArrivalCount = 0;                     // Autopilot arrivals so far (SDD 20 routes)
     uint32 mAutopilotOrderSerial = 0;                      // Serial of the current / last autopilot order
     uint32 mLanePlanTriedSerial = 0;                       // The order serial the AUTO lane plan was last tried for

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Npc/SOLNpcRail.h"
+#include "Visuals/SOLThrusterMath.h"
 
 #include "CoreMinimal.h"
 #include "MassEntityQuery.h"
@@ -37,6 +38,15 @@ struct FSOLNpcCpuShip
     FVector3f ThrustLocalG = FVector3f::ZeroVector;   // Plume thrust in G in the drawn hull frame (X nose, Y right, Z
                                                       // top, Unreal axes; SDD 51 section 4.2): ships with flame data
                                                       // only, else zero; transient, never saved
+    FSOLBurstInstance BurstCommands;                  // Gas-burst commands (SDD 55 4.3, 4.10): on a hull-drawn Full
+                                                      // ship the translation of its smoothed BurstThrustLocalG, on a
+                                                      // hull-drawn Mid ship that of its raw ThrustLocalG (Q3), zero
+                                                      // otherwise, past the burst gate (SDD 55 4.6,
+                                                      // SOLThruster::NpcHasBurstCommands), with sol.ThrusterBursts 0
+                                                      // and above 1x warp;
+                                                      // rotation fields from the smoothed angular acceleration (drawn
+                                                      // hull frame, NpcDrawnHullRate) on a hull-drawn Full ship
+                                                      // only (SDD 55 4.4, Q20: none on Mid); transient, never saved
     uint8 bHidden = 0;                                // Dead (waiting to respawn): not drawn
     uint8 bFlameData = 0;                             // Live and inside the plume gate, however drawn (SDD 54 4.7,
                                                       // Q7): heading, top and ThrustLocalG collected (zero thrust
@@ -103,7 +113,18 @@ public:
                                                       // ships nearer than this, however they are drawn
                                                       // (SOLThruster::NpcThrustGateM of the view, SDD 51 4.2, SDD 54
                                                       // 4.7)
-        bool bMidBudgetForced = false;                // The Mid budget shrank the Mid radius (demotions are forced)
+        double BurstGateM = 0.0;                      // Collect: burst commands only for hulls nearer than this
+                                                      // (SOLThruster::NpcBurstGateM of the view, SDD 55 4.6, 7; the
+                                                      // smoothers step regardless)
+        bool bMidBudgetForced = false;               // The Mid budget shrank the Mid radius (demotions are forced)
+        double RealDeltaS = 0.0;                      // Collect: the NPC frame's real delta (the Full AI's clock), the
+                                                      // gas-burst smoothers' step (SDD 55 4.3)
+        bool bThrusterBursts = true;                  // Collect: sol.ThrusterBursts on and the time warp at 1x (read
+                                                      // on the game thread, M5); false writes zero burst commands and
+                                                      // unsets the smoothers
+        bool bReseedBurstRotation = false;            // Collect: a time jump this frame (SDD 55 4.3, 4.4): both burst
+                                                      // smoothers (translation too, despite the name) re-seed from
+                                                      // the ship's thrust and rate (no false puff)
         TConstArrayView<double> GroupOpenStartRailS;  // Per lane column: its slot's open window in rail time (SDD 53
         TConstArrayView<double> GroupCloseRailS;      // 5.4; NaN = none, so its ships are docked); empty = no network,
                                                       // every lane ship in space. A docked lane ship is never promoted
@@ -155,7 +176,8 @@ private:
         FSOLNpcStateFragment* States = nullptr;
         FSOLNpcDeviationFragment* Deviations = nullptr;
         FSOLNpcCombatFragment* Combats = nullptr;      // Select: respawn on leaving Full; Collect: read only
-        const FSOLNpcAttitudeFragment* Attitudes = nullptr; // Collect: Full chunks only (else nullptr)
+        FSOLNpcAttitudeFragment* Attitudes = nullptr; // Collect: Full chunks only (else nullptr); the burst smoother
+                                                      // is written per entity (its own fragment, no shared state)
         const FMassEntityHandle* Entities = nullptr;
         FSOLNpcChunkWakeFragment* Wake = nullptr;
         int32 Count = 0;
@@ -190,8 +212,9 @@ private:
 
     FMassEntityQuery mEvaluateQuery;            // All NPCs, chunk-filtered: rail (ro), deviation, state, wake (rw)
     FMassEntityQuery mSelectQuery;              // All NPCs, chunk-filtered: state, deviation, combat, wake (rw)
-    FMassEntityQuery mCollectQuery;             // Mid or Full NPCs: rail, combat, attitude (optional) (ro), state,
-                                                // deviation (rw)
+    FMassEntityQuery mCollectQuery;             // Mid or Full NPCs: rail, combat (ro), state, deviation, attitude
+                                                // (optional) (rw)
+    double mBurstWeight = 0.0;                  // Collect: this frame's burst EMA weight (one exp per frame)
     TArray<FChunkView> mChunks;                 // This pass's chunks (reused every frame)
     TArray<FTierMove> mMoves;                   // Select's archetype moves (reused; sized to the visited ships)
     int32 mMoveCount = 0;

@@ -1977,6 +1977,16 @@ namespace SOL
         // With -SOLSmokePlayerThruster (-game only): interleaved sol.PlayerPlume 1 / 0 cost windows under a War power
         // order instead of the checks
         inline constexpr const TCHAR* SMOKE_PLAYER_THRUSTER_PROFILE = TEXT("SOLSmokePlayerThrusterProfile");
+        // With -SOLSmokePlayerThrusterProfile: the windows fly a repeating manoeuvre (reverse, strafes, vertical
+        // thrust, pitch / yaw / roll starts and stops) instead of the War power order (SDD 55 7, the gas-burst view)
+        inline constexpr const TCHAR* SMOKE_PLAYER_THRUSTER_MANOEUVRE = TEXT("SOLSmokePlayerThrusterManoeuvre");
+        // Gas-burst look capture (SDD 55 part 55j): HUD-free screenshot sequences of the player's and NPC puffs into
+        // the folder given by -SOLThrusterLookDir=, one section per run (-SOLThrusterLookPart=), an optional in-memory
+        // quality preset (-SOLThrusterLookQuality=, a smoke slot run: the player's settings are never written), quit
+        inline constexpr const TCHAR* SMOKE_THRUSTER_LOOK = TEXT("SOLSmokeThrusterLook");
+        inline constexpr const TCHAR* SMOKE_THRUSTER_LOOK_DIR = TEXT("SOLThrusterLookDir=");
+        inline constexpr const TCHAR* SMOKE_THRUSTER_LOOK_PART = TEXT("SOLThrusterLookPart=");
+        inline constexpr const TCHAR* SMOKE_THRUSTER_LOOK_QUALITY = TEXT("SOLThrusterLookQuality=");
         // One frozen synthetic curved ribbon drawn by the Niagara set and then by the strip pool, near and at 25 km,
         // with screenshots for the renderer parity diff (SDD 51 part 51e step 5, -game with a real RHI), then quit
         inline constexpr const TCHAR* SMOKE_RIBBON_PARITY = TEXT("SOLSmokeRibbonParity");
@@ -2003,6 +2013,10 @@ namespace SOL
         // the jump map's dots, a hidden ship's icon and selection, the screenshot GPU check at 0.8 / 1.5 / 3 px, then
         // quit
         inline constexpr const TCHAR* SMOKE_NPC_PIXEL = TEXT("SOLSmokeNpcPixel");
+        // The sim date -SOLSmokeNpcPixel starts at unless -SOLSimDate= is given: the 0.8 px shot looks away from Earth
+        // past the sparse battle, so the date decides which background stars sit inside its measured window (on some
+        // dates a star lands there and the "nothing drawn" check reads the star); at this date the window is star-free
+        inline constexpr const TCHAR* SMOKE_NPC_PIXEL_SIM_DATE = TEXT("2026-11-27T09:41:25Z");
         // AUTO lane routing and Sun safety (SDD 53 6.4, 6.5): multi-hop plans at three warps, a held lane closing for
         // the Sun, the Sun detour on every AUTO order, the override (radial row) and the stop at the zone, then quit
         inline constexpr const TCHAR* SMOKE_LANE_ROUTE = TEXT("SOLSmokeLaneRoute");
@@ -2846,25 +2860,91 @@ namespace SOL
         inline constexpr double PLAYER_LIGHT_RADIUS_M = PLAYER_HULL_LENGTH_M;
         inline constexpr double PLAYER_FALLBACK_ASPECT = 16.0 / 9.0;  // The plume's pixel rule before a viewport exists
 
-        // Burst port table (Q31, provisional positions on the placeholder hulls, hull frame metres): a bow pair at
-        // (BOW_X, +-BOW_Y, 0) exhausting +X for reverse thrust, and 4 side ports: (SIDE_X, +-SIDE_Y, 0) for lateral
-        // thrust and (SIDE_X, 0, +-SIDE_Z) for vertical thrust, each exhausting outward; no stern ports
-        inline constexpr int32 BURST_PORT_COUNT = 6;
+        // Bow port pair (Q31, provisional positions on the placeholder hulls, hull frame metres): (BOW_X, +-BOW_Y, 0)
+        // exhausting +X for reverse thrust; no stern ports
         inline constexpr double NPC_CONE_BOW_PORT_X_M = 7.5;       // Faction 0 cone: radius (15 m - x) / 5
         inline constexpr double NPC_CONE_BOW_PORT_Y_M = 1.5;
-        inline constexpr double NPC_CONE_SIDE_PORT_X_M = -7.5;
-        inline constexpr double NPC_CONE_SIDE_PORT_Y_M = 4.5;
-        inline constexpr double NPC_CONE_SIDE_PORT_Z_M = 4.5;
         inline constexpr double NPC_BOX_BOW_PORT_X_M = 15.0;       // Faction 1 box: 30 x 15 x 5.4 m
         inline constexpr double NPC_BOX_BOW_PORT_Y_M = 3.75;
-        inline constexpr double NPC_BOX_SIDE_PORT_X_M = 0.0;
-        inline constexpr double NPC_BOX_SIDE_PORT_Y_M = 7.5;
-        inline constexpr double NPC_BOX_SIDE_PORT_Z_M = 2.7;
         inline constexpr double PLAYER_BOW_PORT_X_M = 8.0;         // Player: on the nose cone and the fuselage
         inline constexpr double PLAYER_BOW_PORT_Y_M = 1.2;
-        inline constexpr double PLAYER_SIDE_PORT_X_M = 0.5;
-        inline constexpr double PLAYER_SIDE_PORT_Y_M = 1.5;
-        inline constexpr double PLAYER_SIDE_PORT_Z_M = 1.5;
+
+        // Issue #55 jet set (SDD 55 sections 4.2-4.9, contract 55): 14 jets per hull, each with a translation code (0
+        // none, 1 reverse, 2 lateral +, 3 lateral -, 4 vertical +, 5 vertical -) and a rotation code (0 none, 1 roll +,
+        // 2 roll -, 3 pitch +, 4 pitch -, 5 yaw +, 6 yaw -). Each jet's burst cone carries its JetCode in UV5.y
+        // (Tools/Fx/create_thruster_assets.py)
+        inline constexpr int32 BURST_JET_COUNT = 14;
+        inline constexpr int32 BURST_JET_TRANSLATION[] = { 1, 1, 2, 3, 2, 3, 4, 5, 4, 5, 0, 0, 0, 0 };
+        inline constexpr int32 BURST_JET_ROTATION[] = { 0, 0, 5, 6, 6, 5, 3, 4, 4, 3, 1, 1, 2, 2 };
+        inline constexpr double BURST_SMOOTHING_TAU_S = 0.1;               // Burst source EMA time constant (Q2)
+        inline constexpr double BURST_PHASE_STEP = 0.6180339887498949;     // Ship flicker phase step (golden, Q7)
+        inline constexpr double PLAYER_BURST_PHASE = 0.0;                  // The player's flicker phase (Q7)
+        inline constexpr int32 PLAYER_BODY_VISUALS_SEARCH_FRAMES = 60;     // Frames between searches for the sunlight
+                                                                           // source while it is missing (M1)
+        inline constexpr double BURST_JET_PHASE_STEP = 0.41421356237309515; // Per-jet phase step, sqrt 2 - 1 (Q18)
+        inline constexpr double BURST_LIFE_MIN_S = 0.15;                   // Puff life at intensity 0...
+        inline constexpr double BURST_LIFE_MAX_S = 0.4;                    // ...and at 1 (Q18 (c))
+        inline constexpr double BURST_MIN_IMPULSE = 0.0;                   // Jets under this intensity stay dark (equal
+                                                                           // fires, contract 55 ruling 6; Q17)
+        inline constexpr double BURST_AMBIENT_FLOOR = 0.4;                 // Lit puffs' ambient floor (Q19,
+                                                                           // 0.4 per user look check 2026-11-29)
+        inline constexpr bool BURST_PULSE_GATE = false;                    // Pulse-width gate u *= step(cycle, u), off
+                                                                           // (Q18 (b), a material switch)
+        // Rotation burst references (Q16): the player's angular accelerations
+        inline constexpr double BURST_ROT_REF_ROLL_RADPS2 = SOL::PLAYER_ANGULAR_ACCEL_ROLL_RADPS2;
+        inline constexpr double BURST_ROT_REF_PITCH_RADPS2 = SOL::PLAYER_ANGULAR_ACCEL_PITCH_YAW_RADPS2;
+        inline constexpr double BURST_ROT_REF_YAW_RADPS2 = SOL::PLAYER_ANGULAR_ACCEL_PITCH_YAW_RADPS2;
+        inline constexpr double BURST_ROT_MIN_FRACTION = 0.05;
+        inline constexpr double BURST_ROT_REF_FRACTION = 1.0;
+        // Packed jet pairs (Q15): 12-bit sign-magnitude values, translation x BASE + rotation, exact in a float
+        inline constexpr int32 BURST_PACK_LEVELS = 2047;
+        inline constexpr int32 BURST_PACK_BASE = 4096;
+        static_assert(static_cast<int32>(UE_ARRAY_COUNT(BURST_JET_TRANSLATION)) == BURST_JET_COUNT
+            && static_cast<int32>(UE_ARRAY_COUNT(BURST_JET_ROTATION)) == BURST_JET_COUNT, "one code pair per jet");
+
+        // Jet port stations (Q14, user-approved, provisional on the placeholder hulls, hull frame metres): the bow pair
+        // above (BOW_X, +-BOW_Y, 0); fore and aft stations symmetric about the hull origin, each with side jets at
+        // (X, +-Y, 0) and top / bottom jets at (X, 0, +-Z); roll jets at (ROLL_X, 0, +-ROLL_Z) and
+        // (ROLL_X, +-ROLL_Y, 0)
+        inline constexpr double NPC_CONE_FORE_PORT_X_M = 6.0;      // Faction 0 cone: the local radius (15 m - x) / 5
+        inline constexpr double NPC_CONE_FORE_PORT_Y_M = 1.8;
+        inline constexpr double NPC_CONE_FORE_PORT_Z_M = 1.8;
+        inline constexpr double NPC_CONE_AFT_PORT_X_M = -6.0;
+        inline constexpr double NPC_CONE_AFT_PORT_Y_M = 4.2;
+        inline constexpr double NPC_CONE_AFT_PORT_Z_M = 4.2;
+        inline constexpr double NPC_CONE_ROLL_PORT_X_M = 0.0;
+        inline constexpr double NPC_CONE_ROLL_PORT_Y_M = 3.0;
+        inline constexpr double NPC_CONE_ROLL_PORT_Z_M = 3.0;
+        inline constexpr double NPC_BOX_FORE_PORT_X_M = 10.0;      // Faction 1 box: the side and top / bottom faces
+        inline constexpr double NPC_BOX_FORE_PORT_Y_M = 7.5;
+        inline constexpr double NPC_BOX_FORE_PORT_Z_M = 2.7;
+        inline constexpr double NPC_BOX_AFT_PORT_X_M = -10.0;
+        inline constexpr double NPC_BOX_AFT_PORT_Y_M = 7.5;
+        inline constexpr double NPC_BOX_AFT_PORT_Z_M = 2.7;
+        inline constexpr double NPC_BOX_ROLL_PORT_X_M = 0.0;
+        inline constexpr double NPC_BOX_ROLL_PORT_Y_M = 7.5;
+        inline constexpr double NPC_BOX_ROLL_PORT_Z_M = 2.7;
+        // Player: every port on the 1.5 m fuselage surface (user rule 2026-11-28; values picked in part 55e against the
+        // placeholder parts of ASOLShipPawn, confirmed by the user 2026-11-28): fore and aft at +-1 m, between the canopy (x 1.75 to
+        // 5.25 m) and the tail fin (x -3.75 m and aft), clear of the engines (x -4 m and aft); the roll jets at x 6 m,
+        // ahead of the canopy and of the wing's leading edge (x 0), so the roll L / R puffs fire past the wing. The
+        // aft side ports sit 0.125 m above the wing root, so their puffs skim the wing
+        inline constexpr double PLAYER_FORE_PORT_X_M = 1.0;
+        inline constexpr double PLAYER_FORE_PORT_Y_M = 1.5;
+        inline constexpr double PLAYER_FORE_PORT_Z_M = 1.5;
+        inline constexpr double PLAYER_AFT_PORT_X_M = -1.0;
+        inline constexpr double PLAYER_AFT_PORT_Y_M = 1.5;
+        inline constexpr double PLAYER_AFT_PORT_Z_M = 1.5;
+        inline constexpr double PLAYER_ROLL_PORT_X_M = 6.0;
+        inline constexpr double PLAYER_ROLL_PORT_Y_M = 1.5;
+        inline constexpr double PLAYER_ROLL_PORT_Z_M = 1.5;
+        static_assert(NPC_CONE_BOW_PORT_X_M > NPC_CONE_FORE_PORT_X_M && NPC_CONE_FORE_PORT_X_M > 0.0
+            && NPC_CONE_FORE_PORT_X_M == -NPC_CONE_AFT_PORT_X_M && NPC_BOX_BOW_PORT_X_M > NPC_BOX_FORE_PORT_X_M
+            && NPC_BOX_FORE_PORT_X_M > 0.0 && NPC_BOX_FORE_PORT_X_M == -NPC_BOX_AFT_PORT_X_M
+            && PLAYER_BOW_PORT_X_M > PLAYER_FORE_PORT_X_M && PLAYER_FORE_PORT_X_M > 0.0
+            && PLAYER_FORE_PORT_X_M == -PLAYER_AFT_PORT_X_M, "bow ahead of fore, fore and aft symmetric (Q14)");
+        static_assert(NPC_CONE_AFT_PORT_X_M > NPC_NOZZLE_X_M && NPC_BOX_AFT_PORT_X_M > NPC_NOZZLE_X_M
+            && PLAYER_AFT_PORT_X_M > PLAYER_NOZZLE_X_M, "no stern jets: every port ahead of the main nozzles");
 
         // Material look (section 4.4, Q25 start values, tuned in part 51f). They reach the thruster materials as the
         // vector parameters of SOL::ThrusterMaterialParams (SOLThrusterMirror::MaterialVectors, the asset defaults
@@ -2880,6 +2960,11 @@ namespace SOL
         inline constexpr double STREAK_PAN_TILES_PER_S = 2.5;      // Streak pan rate at b = 1, proportional to b
         inline constexpr double CONE_FADE_LOW_PX = 0.5;            // Cone and burst alpha 0 at this length (ref px)...
         inline constexpr double CONE_FADE_HIGH_PX = 1.0;           // ...rising linearly to 1 here (section 4.5)
+        inline constexpr double BURST_CPU_GATE_PX = 1.0;           // NPC burst commands only for hulls whose
+                                                                   // full-strength puff is longer than this x k (ref
+                                                                   // px; SDD 55 4.6, 7: puffs under ~1 px unseen)
+        static_assert(CONE_FADE_LOW_PX <= BURST_CPU_GATE_PX && BURST_CPU_GATE_PX <= CONE_FADE_HIGH_PX,
+            "the NPC burst CPU gate sits inside the puff's pixel fade");
         inline constexpr double GLOW_DIAMETER_NOZZLE_RADII = 2.5;  // Nozzle glow diameter (Q25)
         inline constexpr double GLOW_FADE_LOW_PX = 0.5;            // Glow alpha 0 at this true diameter (ref px)...
         inline constexpr double GLOW_FADE_HIGH_PX = 1.0;           // ...1 here (Q13)
@@ -2887,9 +2972,14 @@ namespace SOL
         inline constexpr double BURST_MAX_OPACITY = 0.25;          // Gas burst opacity at strength 1 (Q32)
         inline constexpr double BURST_BASE_RADIUS_LENGTHS = 0.12;  // Puff radius at the port, in burst lengths...
         inline constexpr double BURST_TAIL_RADIUS_LENGTHS = 0.4;   // ...and at its end (the gas spreads)
-        inline constexpr double BURST_FLICKER_HZ = 9.0;            // Puff flicker rate (per-instance phase)
-        inline constexpr double BURST_FLICKER_DEPTH = 0.35;        // Fraction of the opacity the flicker takes away
-        inline constexpr double BURST_EMISSIVE = 0.6;              // Grey-white gas, faintly self-lit (unlit material)
+        // Sides of each burst cone (Tools/Fx/create_thruster_assets.py, 2 rings of sides + 1 vertices). NPC hulls keep
+        // 6; the player's puff is seen close (the 3.33 m puff's 1.33 m tail radius is 44 px at 30 m on the 1080p
+        // reference), where 6 sides read as facets: 16 sides keep the chord sagitta r (1 - cos(pi / 16)) = 0.019 r
+        // under 1 px up to a 52 px tail radius (look-check fix 2026-11-29)
+        inline constexpr int32 BURST_CONE_SIDES_NPC = 6;
+        inline constexpr int32 BURST_CONE_SIDES_PLAYER = 16;
+        inline constexpr double BURST_FLICKER_HZ = 9.0;            // Puff pulse rate (per-jet phase, SDD 55 Q18)
+        inline constexpr double BURST_FLICKER_DEPTH = 0.35;        // Fraction of the opacity the pulse takes away
         inline constexpr FLinearColor BURST_COLOUR = FLinearColor(0.82f, 0.85f, 0.90f);
         // Physical Niagara flame pool (R7), the player's two flames included: when more NPC flames pass the Niagara
         // threshold than there are free components, the overflow is drawn by the strip pool (a pool limit, not an LOD
@@ -2950,13 +3040,11 @@ namespace SOL
         // (the mesh pool, the player); the material reads the sum of both, so either source works
         inline constexpr int32 CUSTOM_COLOUR = 0;                  // c in [0, 1]
         inline constexpr int32 CUSTOM_BRIGHTNESS = 1;              // b in [0, 1]; 0 = no plume, no glow
-        inline constexpr int32 CUSTOM_PLUME_LENGTH_M = 2;          // True plume length L_p in metres (not the drawn
-                                                                   // scale: the material undoes the hull inflation)
-        inline constexpr int32 CUSTOM_BURST_REVERSE = 3;           // Reverse burst strength in [0, 1] (bow ports)
-        inline constexpr int32 CUSTOM_BURST_LATERAL = 4;           // Right minus left burst strength in [-1, 1]: > 0
-                                                                   // fires the left-side port (gas -Y)
-        inline constexpr int32 CUSTOM_BURST_VERTICAL = 5;          // Up minus down burst strength in [-1, 1]: > 0
-                                                                   // fires the bottom port (gas -Z)
+        // Issue #55 layout (SDD 55 section 4.9, Q8, Q15)
+        inline constexpr int32 CUSTOM_BURST_PHASE = 2;             // Ship flicker phase in [0, 1)
+        inline constexpr int32 CUSTOM_JETS_X = 3;                  // PackJetPair(Reverse, Roll)
+        inline constexpr int32 CUSTOM_JETS_Y = 4;                  // PackJetPair(Lateral, Pitch)
+        inline constexpr int32 CUSTOM_JETS_Z = 5;                  // PackJetPair(Vertical, Yaw)
         inline constexpr int32 CUSTOM_DATA_FLOATS = 6;
 
         // Material slot names of the thruster meshes (the player mesh has no hull slot)
@@ -2983,11 +3071,18 @@ namespace SOL
         inline constexpr const TCHAR* GLOW = TEXT("ThrusterGlow");             // (diameter radii, min drawn px,
                                                                                //  emissive, ref height)
         inline constexpr const TCHAR* GLOW_FADE = TEXT("ThrusterGlowFade");    // (low px, high px, 0, 0)
-        inline constexpr const TCHAR* BURST = TEXT("ThrusterBurst");           // (max opacity, flicker Hz, flicker
-                                                                               //  depth, emissive)
+        inline constexpr const TCHAR* BURST = TEXT("ThrusterBurst");           // (max opacity, pulse Hz, pulse
+                                                                               //  depth, jet phase step)
         inline constexpr const TCHAR* BURST_SHAPE = TEXT("ThrusterBurstShape"); // (base radius, tail radius in
                                                                                //  lengths, low px, high px)
         inline constexpr const TCHAR* BURST_COLOUR = TEXT("ThrusterBurstColour");
+        inline constexpr const TCHAR* BURST_LIFE = TEXT("ThrusterBurstLife");   // Issue #55: (life min s, life max s,
+                                                                               //  minimum impulse, pulse gate 0 / 1)
+        inline constexpr const TCHAR* BURST_AMBIENT = TEXT("ThrusterBurstAmbient"); // Issue #55: lit puffs' ambient
+                                                                               //  floor (scalar, Q19)
+        inline constexpr const TCHAR* BURST_SUNLIGHT = TEXT("ThrusterBurstSunlight"); // Issue #55: sunlight left at
+                                                                               //  the ship (scalar, default 1; the
+                                                                               //  player's MID only, M1)
         inline constexpr const TCHAR* NOISE_TEXTURE = TEXT("ThrusterNoise");   // Texture parameter
         inline constexpr const TCHAR* FLAME = TEXT("ThrusterFlame");           // (flame length factor, tail width
                                                                                //  ratio, sharp low px, sharp high px)
@@ -3050,6 +3145,8 @@ namespace SOL
     inline constexpr const TCHAR* PLAYER_PLUME_CVAR = TEXT("sol.PlayerPlume");
     // 0 hides every thruster flame and skips their work in both renderers (A/B profiling, SDD 51 R9, R10)
     inline constexpr const TCHAR* THRUSTER_RIBBONS_CVAR = TEXT("sol.ThrusterRibbons");
+    // 0 writes every thruster gas-burst value as 0 and skips the burst smoothers (A/B profiling, SDD 55 4.10)
+    inline constexpr const TCHAR* THRUSTER_BURSTS_CVAR = TEXT("sol.ThrusterBursts");
     // Overrides the on-screen length (reference px) from which an NPC flame is drawn by Niagara; below 0 the
     // preset's RibbonNiagaraMinPx, a huge value sends every NPC flame to the strip pool (SDD 51 R7 verification)
     inline constexpr const TCHAR* THRUSTER_RIBBON_NIAGARA_PX_CVAR = TEXT("sol.ThrusterRibbonNiagaraPx");

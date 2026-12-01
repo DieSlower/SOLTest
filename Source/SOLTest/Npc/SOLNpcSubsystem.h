@@ -171,6 +171,23 @@ public:
     // Returns this frame's CPU-simulated (Mid and Full) ships, for the renderer
     TConstArrayView<FSOLNpcCpuShip> GetCpuShips() const { return mCpuShips; }
 
+    // Returns whether the thruster gas bursts are on (sol.ThrusterBursts, game thread only; SDD 55 4.10)
+    static bool AreThrusterBurstsEnabled();
+
+    // The last Collect pass's gas-burst inputs (SDD 55 4.4), for the thruster smoke's rotation checks
+    struct FBurstFrame
+    {
+        uint32 CollectCount = 0;            // Collect passes run so far (a frame without an NPC update adds none)
+        double RealDeltaS = 0.0;            // The smoothers' step
+        bool bThrusterBursts = true;        // sol.ThrusterBursts as Collect read it
+        bool bReseedRotation = false;       // A time jump: every burst smoother (translation and rotation) re-seeded
+        double BurstGateM = 0.0;            // The burst gate Collect used (SOLThruster::NpcBurstGateM of the view)
+        FVector3d ViewpointM = FVector3d::ZeroVector;   // The viewpoint Collect measured it from
+    };
+
+    // Returns the last Collect pass's gas-burst inputs
+    const FBurstFrame& GetBurstFrame() const { return mBurstFrame; }
+
     // Returns this frame's lane slot windows and active flags, per slot (empty without a lane network)
     TConstArrayView<FSOLNpcLaneSlotWindow> GetLaneSlotWindows() const { return mLaneSlotWindows; }
 
@@ -336,8 +353,9 @@ private:
     int32 mLastSeenCVarCombatModel = SOL::NPC_COMBAT_DEFAULT_MODEL;
 
     // The sim clock's time-set count last seen: a change (any SetJulianDate) marks a lane network time jump
-    // (SDD 53 4.3)
+    // (SDD 53 4.3) and re-seeds the translation and rotation puff smoothers (SDD 55 4.3, 4.4)
     uint32 mSeenClockTimeSetCount = 0;
+    FBurstFrame mBurstFrame;                // The last Collect pass's gas-burst inputs (GetBurstFrame)
 
     // Lane network wiring (SDD 53 4.5, parts 53c2a, 53c2b). Lane ships sit in ship blocks owned by slots; blocks move
     // at the network's epoch steps (StepLaneBlocks), and every slot that owns blocks is held

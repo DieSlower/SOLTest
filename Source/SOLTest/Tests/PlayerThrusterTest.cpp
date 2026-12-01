@@ -23,7 +23,8 @@
 // nose, Y right, Z top as the pawn draws the ship), the transient FSOLShipStateFragment::ThrustLocalG, the player's
 // plume floats and hull light (SOLThruster::PlayerPlume: the 20 m hull, War power colour, the clamp above G_REF, the
 // light from b and c, gated by the caller's on / off), and the hull light component on lighting channel 2, which only
-// the player's hull parts share (SOLShipSunlight::AddToPlayerHullLightChannel)
+// the player's hull parts share (SOLShipSunlight::AddToPlayerHullLightChannel). SOLTest.PlayerThruster.BurstSequence
+// (the pawn's gas-burst sequence, SDD 55) was added test-after in parts 55h / 55i, see its own comment
 
 // Helpers here carry names unique across the test files so unity builds do not collide
 namespace
@@ -56,7 +57,7 @@ namespace
     FSOLPlayerPlume PlayerThrPlume(const FVector3f& thrustG, const bool bWarPower = false,
         const bool bLightEnabled = true)
     {
-        return SOLThruster::PlayerPlume(thrustG, bWarPower, PLAYERTHR_VIEW_M, PLAYERTHR_FOCAL_PX, bLightEnabled);
+        return SOLThruster::PlayerPlume(thrustG, bWarPower, PLAYERTHR_VIEW_M, PLAYERTHR_FOCAL_PX, bLightEnabled, 1.0);
     }
 }
 
@@ -197,9 +198,22 @@ bool FSOLPlayerThrusterLightTest::RunTest(const FString& /*parameters*/)
 
     // Far away (the nozzle glow under its 0.5 px fade): no plume floats, the light still follows b
     const FSOLPlayerPlume far = SOLThruster::PlayerPlume(FVector3f(3.0f, 0.0f, 0.0f), false, 1.0e9, PLAYERTHR_FOCAL_PX,
-        true);
+        true, 1.0);
     TestEqual(TEXT("far: plume cut"), far.Plume.Brightness, 0.0f);
     TestTrue(TEXT("far: light still on"), far.bLightVisible && far.LightIntensityCd > 0.0f);
+
+    // The glow gate is quality-scaled (Q6, review LOW): the glow drawn at 1.5 x GLOW_FADE_LOW_PX shows at factor 1 and
+    // is cut at factor 2 (its material edge is then at 2 x the low edge); a bad factor reads as 1
+    namespace T = SOL::Thruster;
+    const double glowM = T::GLOW_DIAMETER_NOZZLE_RADII * T::PLAYER_NOZZLE_RADIUS_M;
+    const double gateDistanceM = PLAYERTHR_FOCAL_PX * glowM / (1.5 * T::GLOW_FADE_LOW_PX);
+    const FVector3f burn(3.0f, 0.0f, 0.0f);
+    TestTrue(TEXT("glow at 1.5 x low edge, factor 1: plume kept"), SOLThruster::PlayerPlume(burn, false,
+        gateDistanceM, PLAYERTHR_FOCAL_PX, true, 1.0).Plume.Brightness > 0.0f);
+    TestEqual(TEXT("glow at 1.5 x low edge, factor 2: plume cut"), SOLThruster::PlayerPlume(burn, false,
+        gateDistanceM, PLAYERTHR_FOCAL_PX, true, 2.0).Plume.Brightness, 0.0f);
+    TestTrue(TEXT("glow at 1.5 x low edge, NaN factor reads as 1: plume kept"), SOLThruster::PlayerPlume(burn, false,
+        gateDistanceM, PLAYERTHR_FOCAL_PX, true, std::numeric_limits<double>::quiet_NaN()).Plume.Brightness > 0.0f);
     return true;
 }
 
@@ -269,6 +283,122 @@ bool FSOLPlayerThrusterHullLightTest::RunTest(const FString& /*parameters*/)
         (PLAYER_NOZZLE_X_M - PLAYER_LIGHT_AFT_OF_NOZZLES_M) * SOL::METERS_TO_CM, 0.0,
         PLAYER_NOZZLE_Z_M * SOL::METERS_TO_CM, 1.0e-3));
     TestFalse(TEXT("hidden until the plume burns"), light->IsVisible());
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Test-after (parts 55h / 55i, written by the implementer with the production code, not against a separate spec): the
+// pawn's per-frame burst sequence, SmoothAngularAccel on the ship's angular rate (NaN seed, tau 0.1 s) then
+// PlayerBursts of the step's thrust and that acceleration at the chase view (SDD 55 sections 4.4, 4.5, Q16). A ship
+// already spinning shows no puff on the seed frame (a possess, jump or teleport), a pitch turn at the full 3 rad/s^2
+// reaches the full +pitch puff, a steady turn goes quiet, the stop fires the opposite couple. The translation part
+// (look-check fix 2026-11-29, also implementer-written test-after, its literals worked out in double outside the code)
+// steps SmoothBurstThrust on the step's hull-frame thrust (NaN seed, tau 0.1 s) before PlayerBursts: a full reverse
+// burn from rest ramps in (no one-frame pop), holds at its steady value and ramps out on release; a fresh seed while
+// thrusting takes the thrust at once (no grow-in)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLPlayerThrusterBurstSequenceTest, "SOLTest.PlayerThruster.BurstSequence",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The pawn's smoother and burst composition over a turn's start, steady spin and stop at 60 fps
+bool FSOLPlayerThrusterBurstSequenceTest::RunTest(const FString& /*parameters*/)
+{
+    using namespace SOL::Thruster;
+    const double dtS = 1.0 / 60.0;
+    const float pitchAccel = static_cast<float>(SOL::PLAYER_ANGULAR_ACCEL_PITCH_YAW_RADPS2);
+    FVector3f ema(std::numeric_limits<float>::quiet_NaN());
+    FVector3f rate(0.0f, 0.5f, 0.0f);
+
+    // Steps one frame of the pawn's sequence and returns its bursts
+    const auto step = [&ema, &rate, dtS](const FVector3f& thrustG)
+    {
+        const FSOLAngularAccelStep smoothed = SOLThruster::SmoothAngularAccel(ema, rate, dtS, BURST_SMOOTHING_TAU_S);
+        ema = smoothed.RateEmaRadPerS;
+        return SOLThruster::PlayerBursts(thrustG, smoothed.AccelRadPerS2, PLAYERTHR_VIEW_M, PLAYERTHR_FOCAL_PX, 1.0);
+    };
+
+    // The seed frame of a ship already pitching at 0.5 rad/s: no puff at all
+    const FSOLBurstInstance seed = step(FVector3f::ZeroVector);
+    TestTrue(TEXT("seed frame: no puff"), seed.Roll == 0.0f && seed.Pitch == 0.0f && seed.Yaw == 0.0f
+        && seed.Reverse == 0.0f && seed.Lateral == 0.0f && seed.Vertical == 0.0f);
+
+    // A pitch turn at the full envelope for 0.5 s: the +pitch puff reaches full, roll and yaw stay 0
+    FSOLBurstInstance start;
+    for (int32 frame = 0; frame < 30; ++frame)
+    {
+        rate.Y += pitchAccel * static_cast<float>(dtS);
+        start = step(FVector3f::ZeroVector);
+    }
+    TestTrue(TEXT("turn start: +pitch near full"), start.Pitch > 0.95f && start.Pitch <= 1.0f);
+    TestTrue(TEXT("turn start: roll and yaw 0"), start.Roll == 0.0f && start.Yaw == 0.0f);
+
+    // The steady spin: quiet within 1 s
+    FSOLBurstInstance steady;
+    for (int32 frame = 0; frame < 60; ++frame)
+    {
+        steady = step(FVector3f::ZeroVector);
+    }
+    TestTrue(TEXT("steady spin: no pitch puff"), steady.Pitch == 0.0f);
+
+    // The stop (braking at the full envelope): the opposite couple
+    FSOLBurstInstance stop;
+    for (int32 frame = 0; frame < 15 && rate.Y > 0.0f; ++frame)
+    {
+        rate.Y = FMath::Max(rate.Y - pitchAccel * static_cast<float>(dtS), 0.0f);
+        stop = step(FVector3f::ZeroVector);
+    }
+    TestTrue(TEXT("turn stop: -pitch puff"), stop.Pitch < -0.5f);
+
+    // Translation, smoothed like the NPCs' (weight 1 - exp(-1/6) = 0.153518 per 60 fps frame): the reverse strength is
+    // (1.5 x (1 - exp(-n / 6)) - 0.05) / 1.45 after n frames of a 1.5 G reverse burn from rest
+    FVector3f thrustEma(std::numeric_limits<float>::quiet_NaN());
+    const auto translate = [&thrustEma, dtS](const FVector3f& thrustG)
+    {
+        thrustEma = SOLThruster::SmoothBurstThrust(thrustEma, thrustG, dtS, BURST_SMOOTHING_TAU_S);
+        return SOLThruster::PlayerBursts(thrustEma, FVector3f::ZeroVector, PLAYERTHR_VIEW_M, PLAYERTHR_FOCAL_PX, 1.0);
+    };
+    const FSOLBurstInstance rest = translate(FVector3f::ZeroVector);
+    TestTrue(TEXT("translation seed at rest: no puff"), rest.Reverse == 0.0f && rest.Lateral == 0.0f
+        && rest.Vertical == 0.0f);
+    const FVector3f reverseG(-static_cast<float>(SOL::PLAYER_THRUST_REVERSE_G), 0.0f, 0.0f);
+    const double holdExpected[] = { 0.1243292501131578, 0.61943506085712863, 0.99302971000094609,
+        0.99995303455541806 };
+    const int32 holdFrames[] = { 1, 6, 30, 60 };
+    int32 frame = 0;
+    for (int32 index = 0; index < static_cast<int32>(UE_ARRAY_COUNT(holdFrames)); ++index)
+    {
+        FSOLBurstInstance held;
+        while (frame < holdFrames[index])
+        {
+            held = translate(reverseG);
+            ++frame;
+        }
+        TestNearlyEqual(*FString::Printf(TEXT("reverse hold frame %d: ramp"), holdFrames[index]),
+            static_cast<double>(held.Reverse), holdExpected[index], 1.0e-4);
+        TestTrue(*FString::Printf(TEXT("reverse hold frame %d: no other axis"), holdFrames[index]),
+            held.Lateral == 0.0f && held.Vertical == 0.0f);
+    }
+
+    // The release from the 60-frame hold: 1.4999319 G decays by exp(-n / 6) and the puff is 0 once under 0.05 G
+    const FSOLBurstInstance release1 = translate(FVector3f::ZeroVector);
+    TestNearlyEqual(TEXT("release frame 1"), static_cast<double>(release1.Reverse), 0.84114823587561249, 1.0e-4);
+    FSOLBurstInstance release;
+    for (int32 index = 1; index < 6; ++index)
+    {
+        release = translate(FVector3f::ZeroVector);
+    }
+    TestNearlyEqual(TEXT("release frame 6"), static_cast<double>(release.Reverse), 0.34606490290067449, 1.0e-4);
+    for (int32 index = 6; index < 21; ++index)
+    {
+        release = translate(FVector3f::ZeroVector);
+    }
+    TestTrue(TEXT("release frame 21: quiet"), release.Reverse == 0.0f);
+
+    // A fresh (NaN) seed while strafing at 2 G: the full lateral puff on the seed frame (no grow-in)
+    thrustEma = FVector3f(std::numeric_limits<float>::quiet_NaN());
+    const FSOLBurstInstance seeded = translate(FVector3f(0.0f, static_cast<float>(SOL::PLAYER_THRUST_LATERAL_G),
+        0.0f));
+    TestNearlyEqual(TEXT("seed while strafing: full lateral puff"), static_cast<double>(seeded.Lateral), 1.0, 1.0e-6);
     return true;
 }
 

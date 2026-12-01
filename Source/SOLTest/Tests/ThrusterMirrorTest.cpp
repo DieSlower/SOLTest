@@ -9,8 +9,17 @@
 
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialInterface.h"
+#include "MeshDescription.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "StaticMeshAttributes.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraRibbonRendererProperties.h"
@@ -93,6 +102,140 @@ namespace
         }
         return false;
     }
+
+    // The Burst section of a thruster mesh as read back from its mesh description (issue #55, part 55e)
+    struct FThrMirrorBurstSection
+    {
+        int32 Triangles = 0;
+        int32 Vertices = 0;                     // Distinct mesh vertices (the cones' shared ring vertices)
+        int32 VertexInstances = 0;              // Per-corner instances (Geometry Script writes 3 per triangle)
+        int32 UvChannels = 0;
+        TMap<int32, int32> TrianglesPerCode;    // UV5.y jet code (rounded) -> triangles carrying it on every corner
+        int32 MixedTriangles = 0;               // Triangles whose corners carry different codes
+    };
+
+    //////////////////////////////////////////////////////////////////////////
+    // Reads the Burst slot's triangles of a mesh description: counts, and the UV5.y jet code of each triangle
+    bool ThrMirrorReadBurstSection(const UStaticMesh& mesh, FThrMirrorBurstSection& out)
+    {
+#if WITH_EDITOR
+        const FMeshDescription* description = mesh.GetMeshDescription(0);
+        if (description == nullptr)
+        {
+            return false;
+        }
+        const FStaticMeshConstAttributes attributes(*description);
+        const TVertexInstanceAttributesConstRef<FVector2f> uvs = attributes.GetVertexInstanceUVs();
+        const TPolygonGroupAttributesConstRef<FName> slots = attributes.GetPolygonGroupMaterialSlotNames();
+        out.UvChannels = uvs.GetNumChannels();
+        if (out.UvChannels < 6)
+        {
+            return false;
+        }
+
+        // Every triangle of the polygon group whose slot is Burst
+        TSet<FVertexInstanceID> instances;
+        bool bFound = false;
+        for (const FPolygonGroupID group : description->PolygonGroups().GetElementIDs())
+        {
+            if (slots[group] != FName(SOL::ThrusterMaterialParams::SLOT_BURST))
+            {
+                continue;
+            }
+            bFound = true;
+            for (const FTriangleID triangle : description->GetPolygonGroupTriangles(group))
+            {
+                const TArrayView<const FVertexInstanceID> corners = description->GetTriangleVertexInstances(triangle);
+                const int32 code = FMath::RoundToInt(uvs.Get(corners[0], 5).Y);
+                bool bSame = true;
+                for (const FVertexInstanceID corner : corners)
+                {
+                    instances.Add(corner);
+                    bSame &= FMath::RoundToInt(uvs.Get(corner, 5).Y) == code;
+                }
+                ++out.Triangles;
+                if (bSame)
+                {
+                    ++out.TrianglesPerCode.FindOrAdd(code);
+                }
+                else
+                {
+                    ++out.MixedTriangles;
+                }
+            }
+        }
+        out.VertexInstances = instances.Num();
+        TSet<FVertexID> vertices;
+        for (const FVertexInstanceID instance : instances)
+        {
+            vertices.Add(description->GetVertexInstanceVertex(instance));
+        }
+        out.Vertices = vertices.Num();
+        return bFound;
+#else
+        return false;
+#endif
+    }
+
+    // One jet's cone geometry as its vertices carry it (Section.vertex in Tools/Fx/create_thruster_assets.py): the
+    // anchor in UV2.xy / UV3.x and the axis in UV4.xy / UV5.x, mesh local units
+    struct FThrMirrorJetGeometry
+    {
+        FVector3d Anchor = FVector3d::ZeroVector;
+        FVector3d Axis = FVector3d::ZeroVector;
+        int32 Corners = 0;
+        bool bConsistent = true;                // Every corner of the jet carries the same anchor and axis
+    };
+
+    //////////////////////////////////////////////////////////////////////////
+    // Reads each Burst-slot jet's anchor and axis back from a mesh description, keyed by its UV5.y jet code
+    bool ThrMirrorReadBurstJets(const UStaticMesh& mesh, TMap<int32, FThrMirrorJetGeometry>& out)
+    {
+#if WITH_EDITOR
+        const FMeshDescription* description = mesh.GetMeshDescription(0);
+        if (description == nullptr)
+        {
+            return false;
+        }
+        const FStaticMeshConstAttributes attributes(*description);
+        const TVertexInstanceAttributesConstRef<FVector2f> uvs = attributes.GetVertexInstanceUVs();
+        const TPolygonGroupAttributesConstRef<FName> slots = attributes.GetPolygonGroupMaterialSlotNames();
+        if (uvs.GetNumChannels() < 6)
+        {
+            return false;
+        }
+        for (const FPolygonGroupID group : description->PolygonGroups().GetElementIDs())
+        {
+            if (slots[group] != FName(SOL::ThrusterMaterialParams::SLOT_BURST))
+            {
+                continue;
+            }
+            for (const FTriangleID triangle : description->GetPolygonGroupTriangles(group))
+            {
+                for (const FVertexInstanceID corner : description->GetTriangleVertexInstances(triangle))
+                {
+                    const FVector2f uv2 = uvs.Get(corner, 2);
+                    const FVector2f uv3 = uvs.Get(corner, 3);
+                    const FVector2f uv4 = uvs.Get(corner, 4);
+                    const FVector2f uv5 = uvs.Get(corner, 5);
+                    const FVector3d anchor(uv2.X, uv2.Y, uv3.X);
+                    const FVector3d axis(uv4.X, uv4.Y, uv5.X);
+                    FThrMirrorJetGeometry& jet = out.FindOrAdd(FMath::RoundToInt(uv5.Y));
+                    if (jet.Corners == 0)
+                    {
+                        jet.Anchor = anchor;
+                        jet.Axis = axis;
+                    }
+                    jet.bConsistent &= jet.Anchor.Equals(anchor, 1.0e-4) && jet.Axis.Equals(axis, 1.0e-4);
+                    ++jet.Corners;
+                }
+            }
+        }
+        return out.Num() > 0;
+#else
+        return false;
+#endif
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -122,8 +265,12 @@ bool FSOLThrusterMaterialMirrorTest::RunTest(const FString& /*parameters*/)
         T::CONE_FADE_HIGH_PX, SOL::NPC_LANE_REFERENCE_HEIGHT_PX, 0.0));
     TestTrue(TEXT("Glow = (diameter radii, min drawn px, emissive, reference height)"), ThrMirrorPacked(v.Glow,
         T::GLOW_DIAMETER_NOZZLE_RADII, T::GLOW_MIN_DRAWN_PX, T::GLOW_EMISSIVE, SOL::NPC_LANE_REFERENCE_HEIGHT_PX));
-    TestTrue(TEXT("Burst = (max opacity 0.25, flicker Hz, depth, emissive)"), ThrMirrorPacked(v.Burst,
-        T::BURST_MAX_OPACITY, T::BURST_FLICKER_HZ, T::BURST_FLICKER_DEPTH, T::BURST_EMISSIVE));
+    // Issue #55 (SDD 55 4.9, part 55e, re-validated by the 55e implementer): w is the jet phase step, no emissive
+    TestTrue(TEXT("Burst = (max opacity 0.25, pulse Hz, depth, jet phase step)"), ThrMirrorPacked(v.Burst,
+        T::BURST_MAX_OPACITY, T::BURST_FLICKER_HZ, T::BURST_FLICKER_DEPTH, T::BURST_JET_PHASE_STEP));
+    TestTrue(TEXT("BurstLife = (life min, life max, minimum impulse, pulse gate 0)"), ThrMirrorPacked(v.BurstLife,
+        T::BURST_LIFE_MIN_S, T::BURST_LIFE_MAX_S, T::BURST_MIN_IMPULSE, T::BURST_PULSE_GATE ? 1.0 : 0.0));
+    TestEqual(TEXT("BurstAmbient = BURST_AMBIENT_FLOOR"), v.BurstAmbient, static_cast<float>(T::BURST_AMBIENT_FLOOR));
 
     // PlumeColour at the contract's c points (and the clamp, NaN as 0)
     for (const float c : { 0.0f, 0.175f, 0.35f, 0.675f, 1.0f, -0.5f, 1.5f, THRMIRROR_NAN })
@@ -427,17 +574,86 @@ bool FSOLThrusterMaterialAssetsTest::RunTest(const FString& /*parameters*/)
         TestTrue(TEXT("glow: ThrusterGlowFade default"), ThrMirrorDefaultEquals(*glow, GLOW_FADE, v.GlowFade));
     }
 
-    // Burst: translucent (not hot additive), the burst defaults
+    // Burst (rewritten for issue #55 by the part 55e implementer, test-after per plan 55e step 4, not a separate
+    // author; the emissive assertion was flipped test-after by the 55e continuation once the user chose the emissive
+    // floor for Q19): translucent (not additive), lit, the emissive pin fed only by the ambient floor term
+    // ThrusterBurstAmbient x ThrusterBurstColour x SUN_ILLUMINANCE_LUX / pi (no port glow), forward-shaded per pixel (a
+    // puff kilometres away is outside the translucency lighting volume), the burst defaults incl. the life vector and
+    // the ambient floor scalar
     const UMaterialInterface* burst = LoadObject<UMaterialInterface>(nullptr, SOL::Paths::THRUSTER_BURST_MATERIAL);
     if (TestNotNull(TEXT("M_SOLThrusterBurst loads"), burst))
     {
         TestTrue(TEXT("burst: translucent, not additive (Q7)"), burst->GetBlendMode() == BLEND_Translucent);
-        TestTrue(TEXT("burst: unlit"), burst->GetShadingModels().IsUnlit());
-        TestTrue(TEXT("burst: ThrusterBurst default"), ThrMirrorDefaultEquals(*burst, BURST, v.Burst));
+        TestTrue(TEXT("burst: lit (default lit, Q19)"), burst->GetShadingModels().HasOnlyShadingModel(MSM_DefaultLit));
+        const UMaterial* base = burst->GetMaterial_Concurrent();
+        if (TestNotNull(TEXT("burst: base material"), base))
+        {
+            TestTrue(TEXT("burst: forward-shaded per pixel"),
+                base->TranslucencyLightingMode == TLM_SurfacePerPixelLighting);
+#if WITH_EDITORONLY_DATA
+            TestTrue(TEXT("burst: base colour connected"), base->GetEditorOnlyData()->BaseColor.IsConnected());
+
+            // Review fixes: the lit cold gas has no highlight (M3: Specular 0, Roughness 1 constants) and its normal is
+            // the world-space cone radial from the vertex shader (M2: Normal connected, tangent-space normal off)
+            const UMaterialExpressionConstant* specular = Cast<UMaterialExpressionConstant>(
+                base->GetEditorOnlyData()->Specular.Expression);
+            const UMaterialExpressionConstant* roughness = Cast<UMaterialExpressionConstant>(
+                base->GetEditorOnlyData()->Roughness.Expression);
+            TestTrue(TEXT("burst: Specular constant 0 (M3)"), specular != nullptr && specular->R == 0.0f);
+            TestTrue(TEXT("burst: Roughness constant 1 (M3)"), roughness != nullptr && roughness->R == 1.0f);
+            TestTrue(TEXT("burst: Normal connected (M2)"), base->GetEditorOnlyData()->Normal.IsConnected());
+            TestFalse(TEXT("burst: tangent-space normal off (M2, a world-space radial)"), base->bTangentSpaceNormal);
+
+            // Emissive = (ambient scalar x colour vector) x the constant SUN_ILLUMINANCE_LUX / pi, nothing else
+            const UMaterialExpressionMultiply* emissive = Cast<UMaterialExpressionMultiply>(
+                base->GetEditorOnlyData()->EmissiveColor.Expression);
+            if (TestNotNull(TEXT("burst: emissive is the ambient floor product (Q19)"), emissive))
+            {
+                const UMaterialExpressionMultiply* floorColour =
+                    Cast<UMaterialExpressionMultiply>(emissive->A.Expression);
+                const UMaterialExpressionConstant* sun = Cast<UMaterialExpressionConstant>(emissive->B.Expression);
+                TestTrue(TEXT("burst: emissive scale = SUN_ILLUMINANCE_LUX / pi"), sun != nullptr
+                    && FMath::IsNearlyEqual(sun->R, SOL::SUN_ILLUMINANCE_LUX / UE_PI, 1.0e-6f));
+                if (TestNotNull(TEXT("burst: emissive floor colour = ambient x colour"), floorColour))
+                {
+                    const UMaterialExpressionScalarParameter* ambientNode =
+                        Cast<UMaterialExpressionScalarParameter>(floorColour->A.Expression);
+                    const UMaterialExpressionVectorParameter* colourNode =
+                        Cast<UMaterialExpressionVectorParameter>(floorColour->B.Expression);
+                    TestTrue(TEXT("burst: emissive reads ThrusterBurstAmbient"), ambientNode != nullptr
+                        && ambientNode->ParameterName == FName(BURST_AMBIENT));
+                    TestTrue(TEXT("burst: emissive reads ThrusterBurstColour"), colourNode != nullptr
+                        && colourNode->ParameterName == FName(BURST_COLOUR));
+                }
+            }
+#endif
+        }
+        TestTrue(TEXT("burst: ThrusterBurst default (w = jet phase step)"), ThrMirrorDefaultEquals(*burst, BURST,
+            v.Burst));
         TestTrue(TEXT("burst: ThrusterBurstShape default"), ThrMirrorDefaultEquals(*burst, BURST_SHAPE,
             v.BurstShape));
         TestTrue(TEXT("burst: ThrusterBurstColour default"), ThrMirrorColourDefaultEquals(*burst, BURST_COLOUR,
             v.BurstColour));
+        TestTrue(TEXT("burst: ThrusterBurstLife default"), ThrMirrorDefaultEquals(*burst, BURST_LIFE, v.BurstLife));
+        float ambient = -1.0f;
+        TestTrue(TEXT("burst: ThrusterBurstAmbient scalar exists"), burst->GetScalarParameterValue(
+            FHashedMaterialParameterInfo(FName(BURST_AMBIENT)), ambient));
+        TestEqual(TEXT("burst: ThrusterBurstAmbient default BURST_AMBIENT_FLOOR (0.4, Q19)"), ambient, v.BurstAmbient);
+        float sunlight = -1.0f;
+        TestTrue(TEXT("burst: ThrusterBurstSunlight scalar exists (M1)"), burst->GetScalarParameterValue(
+            FHashedMaterialParameterInfo(FName(SOL::ThrusterMaterialParams::BURST_SUNLIGHT)), sunlight));
+        TestEqual(TEXT("burst: ThrusterBurstSunlight default 1 (M1: NPC puffs fully sunlit)"), sunlight, 1.0f);
+    }
+
+    // The shader's packed-pair layout defines equal the C++ constants (layout, not tunables, so the .ush holds them)
+    FString shaderText;
+    if (TestTrue(TEXT("SOLThruster.ush loads"), FFileHelper::LoadFileToString(shaderText,
+        *FPaths::Combine(FPaths::ProjectDir(), TEXT("Shaders/Private/SOLThruster.ush")))))
+    {
+        TestTrue(TEXT("ush: SOLTH_PACK_LEVELS = BURST_PACK_LEVELS"), shaderText.Contains(FString::Printf(
+            TEXT("#define SOLTH_PACK_LEVELS %d.0"), SOL::Thruster::BURST_PACK_LEVELS)));
+        TestTrue(TEXT("ush: SOLTH_PACK_BASE = BURST_PACK_BASE"), shaderText.Contains(FString::Printf(
+            TEXT("#define SOLTH_PACK_BASE %d.0"), SOL::Thruster::BURST_PACK_BASE)));
     }
 
     // Trail (R10): the Niagara flame material, additive, unlit, two-sided, Niagara ribbon usage, the flame look
@@ -489,6 +705,141 @@ bool FSOLThrusterMaterialAssetsTest::RunTest(const FString& /*parameters*/)
         TestTrue(TEXT("player: slots Glow, Burst, no hull"), ThrMirrorHasSlot(*player, SLOT_GLOW)
             && ThrMirrorHasSlot(*player, SLOT_BURST) && !ThrMirrorHasSlot(*player, SLOT_HULL));
         TestFalse(TEXT("player: no Plume slot (removed by R10)"), ThrMirrorHasSlot(*player, TEXT("Plume")));
+    }
+
+    // Burst sections (issue #55, part 55e implementer, test-after): 14 cones, one per jet, each of the script's
+    // BURST_CONE_SIDES_* sides (2 x sides triangles, 2 rings of sides + 1 vertices), every triangle carrying one jet's
+    // code in UV5.y, the codes exactly JetCode(0..13). NPC hulls 6 sides (14 x 12 triangles, 14 x 14 = 196 vertices);
+    // the player 16 since the look-check fix of 2026-11-29 (14 x 32 = 448 triangles, 14 x 34 = 476 vertices: its
+    // close-range puffs showed the 6-sided facets)
+    const int32 jets = SOL::Thruster::BURST_JET_COUNT;
+    struct FThrMirrorMeshEntry
+    {
+        const UStaticMesh* Mesh;
+        const TCHAR* Name;
+        int32 Sides;
+    };
+    const FThrMirrorMeshEntry burstMeshes[] = {
+        { cone, TEXT("cone"), SOL::Thruster::BURST_CONE_SIDES_NPC },
+        { box, TEXT("box"), SOL::Thruster::BURST_CONE_SIDES_NPC },
+        { player, TEXT("player"), SOL::Thruster::BURST_CONE_SIDES_PLAYER },
+    };
+    TestEqual(TEXT("NPC burst cones keep 6 sides (196 burst vertices per hull)"), SOL::Thruster::BURST_CONE_SIDES_NPC,
+        6);
+    TestEqual(TEXT("player burst cones have 16 sides"), SOL::Thruster::BURST_CONE_SIDES_PLAYER, 16);
+    for (const FThrMirrorMeshEntry& entry : burstMeshes)
+    {
+        const int32 burstSegments = entry.Sides;
+        FThrMirrorBurstSection section;
+        if (entry.Mesh == nullptr || !TestTrue(FString::Printf(TEXT("%s: Burst section read back (6 UV channels)"),
+            entry.Name), ThrMirrorReadBurstSection(*entry.Mesh, section)))
+        {
+            continue;
+        }
+        AddInfo(FString::Printf(TEXT("%s burst section: %d triangles, %d vertices, %d vertex instances, %d jet codes"),
+            entry.Name, section.Triangles, section.Vertices, section.VertexInstances, section.TrianglesPerCode.Num()));
+        TestEqual(FString::Printf(TEXT("%s: burst triangles = 14 cones x %d"), entry.Name, 2 * burstSegments),
+            section.Triangles, jets * 2 * burstSegments);
+        TestEqual(FString::Printf(TEXT("%s: burst vertices = 14 cones x %d"), entry.Name, 2 * (burstSegments + 1)),
+            section.Vertices, jets * 2 * (burstSegments + 1));
+        TestEqual(FString::Printf(TEXT("%s: no triangle mixes jet codes"), entry.Name), section.MixedTriangles, 0);
+        TestEqual(FString::Printf(TEXT("%s: 14 distinct jet codes"), entry.Name), section.TrianglesPerCode.Num(),
+            jets);
+        for (int32 jet = 0; jet < jets; ++jet)
+        {
+            const int32* count = section.TrianglesPerCode.Find(SOLThruster::JetCode(jet));
+            TestTrue(FString::Printf(TEXT("%s: jet %d's code %d on one cone"), entry.Name, jet,
+                SOLThruster::JetCode(jet)), count != nullptr && *count == 2 * burstSegments);
+        }
+    }
+
+    // Each cone's anchor and axis read back per jet (review fix; the script's Section.vertex layout): the axis lies
+    // along the mesh-local image of the jet's hull gas direction with its sign (the cone: local Z = hull X, local Y =
+    // hull Y, local X = -hull Z, CONE_AXIS_TO_NOSE; box and player: the hull axes), the local units per metre of each
+    // axis are one value over all jets, and the anchor is the jet's port (SOLThruster::BurstJetPortM) in those units
+    struct FThrMirrorJetMesh
+    {
+        const UStaticMesh* Mesh;
+        const TCHAR* Name;
+        ESOLBurstHull Hull;
+        int32 LocalAxis[3];                     // Hull axis -> mesh-local axis
+        double LocalSign[3];
+        int32 Sides;                            // Burst cone sides (SOL::Thruster::BURST_CONE_SIDES_*)
+    };
+    const FThrMirrorJetMesh jetMeshes[] = {
+        { cone, TEXT("cone"), ESOLBurstHull::NpcCone, { 2, 1, 0 }, { 1.0, 1.0, -1.0 },
+            SOL::Thruster::BURST_CONE_SIDES_NPC },
+        { box, TEXT("box"), ESOLBurstHull::NpcBox, { 0, 1, 2 }, { 1.0, 1.0, 1.0 },
+            SOL::Thruster::BURST_CONE_SIDES_NPC },
+        { player, TEXT("player"), ESOLBurstHull::Player, { 0, 1, 2 }, { 1.0, 1.0, 1.0 },
+            SOL::Thruster::BURST_CONE_SIDES_PLAYER },
+    };
+    for (const FThrMirrorJetMesh& entry : jetMeshes)
+    {
+        const int32 burstSegments = entry.Sides;
+        TMap<int32, FThrMirrorJetGeometry> geometry;
+        if (entry.Mesh == nullptr || !TestTrue(FString::Printf(TEXT("%s: jet anchors and axes read back"),
+            entry.Name), ThrMirrorReadBurstJets(*entry.Mesh, geometry)))
+        {
+            continue;
+        }
+
+        // Pass 1: every jet's axis along the mapped local axis with the right sign; the units per metre per axis
+        double unitsPerMetre[3] = { 0.0, 0.0, 0.0 };
+        for (int32 jet = 0; jet < jets; ++jet)
+        {
+            const FThrMirrorJetGeometry* found = geometry.Find(SOLThruster::JetCode(jet));
+            if (!TestNotNull(FString::Printf(TEXT("%s jet %d: geometry"), entry.Name, jet), found))
+            {
+                continue;
+            }
+            TestTrue(FString::Printf(TEXT("%s jet %d: one anchor and axis on all %d corners"), entry.Name, jet,
+                found->Corners), found->bConsistent && found->Corners == 2 * burstSegments * 3);
+            const FVector3f gas = SOLThruster::BurstJetGasDir(jet);
+            for (int32 hullAxis = 0; hullAxis < 3; ++hullAxis)
+            {
+                const int32 local = entry.LocalAxis[hullAxis];
+                const double value = found->Axis[local];
+                if (gas[hullAxis] == 0.0f)
+                {
+                    TestTrue(FString::Printf(TEXT("%s jet %d: axis has no local %d part (%s)"), entry.Name, jet,
+                        local, *found->Axis.ToString()), FMath::Abs(value) < 1.0e-6);
+                    continue;
+                }
+                TestTrue(FString::Printf(TEXT("%s jet %d: axis sign on local %d (%s, gas %s)"), entry.Name, jet,
+                    local, *found->Axis.ToString(), *gas.ToString()),
+                    value * entry.LocalSign[hullAxis] * gas[hullAxis] > 0.0);
+                if (unitsPerMetre[local] == 0.0)
+                {
+                    unitsPerMetre[local] = FMath::Abs(value);
+                }
+                TestTrue(FString::Printf(TEXT("%s jet %d: one scale on local %d (%.6f vs %.6f)"), entry.Name, jet,
+                    local, FMath::Abs(value), unitsPerMetre[local]),
+                    FMath::IsNearlyEqual(FMath::Abs(value), unitsPerMetre[local], 1.0e-4 * unitsPerMetre[local]));
+            }
+        }
+        TestTrue(FString::Printf(TEXT("%s: every local axis has a scale (%.6f, %.6f, %.6f)"), entry.Name,
+            unitsPerMetre[0], unitsPerMetre[1], unitsPerMetre[2]),
+            unitsPerMetre[0] > 0.0 && unitsPerMetre[1] > 0.0 && unitsPerMetre[2] > 0.0);
+
+        // Pass 2: each anchor is its jet's port in those units
+        for (int32 jet = 0; jet < jets; ++jet)
+        {
+            const FThrMirrorJetGeometry* found = geometry.Find(SOLThruster::JetCode(jet));
+            if (found == nullptr)
+            {
+                continue;
+            }
+            const FVector3d port = SOLThruster::BurstJetPortM(entry.Hull, jet);
+            for (int32 hullAxis = 0; hullAxis < 3; ++hullAxis)
+            {
+                const int32 local = entry.LocalAxis[hullAxis];
+                const double expected = entry.LocalSign[hullAxis] * port[hullAxis] * unitsPerMetre[local];
+                TestTrue(FString::Printf(TEXT("%s jet %d: anchor local %d = port %s (%.6f vs %.6f)"), entry.Name,
+                    jet, local, *port.ToString(), found->Anchor[local], expected),
+                    FMath::IsNearlyEqual(found->Anchor[local], expected, 1.0e-4 * (1.0 + FMath::Abs(expected))));
+            }
+        }
     }
 
     // Ribbon system: the array, count and flame header user parameters

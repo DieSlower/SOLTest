@@ -358,37 +358,12 @@ FVector3f SOLThruster::HullThrustLocalG(const FVector3d& thrustMps2, const FVect
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Returns a hull-drawn ship's plume floats (zero when off or when the glow is under its low pixel edge)
+// Returns a hull-drawn ship's plume floats at quality factor 1 (zero when off or when the glow is at or under its low
+// pixel edge)
 FSOLPlumeInstance SOLThruster::PlumeInstance(const double gMain, const bool bWarPower, const double hullLengthM,
     const double nozzleRadiusM, const double distanceM, const double focalRefPx)
 {
-    const double lengthM = PlumeLengthM(hullLengthM, gMain);
-    const double glowPx = PixelLength(SOL::Thruster::GLOW_DIAMETER_NOZZLE_RADII * nozzleRadiusM, distanceM, focalRefPx);
-    if (!(lengthM > 0.0) || !(glowPx >= SOL::Thruster::GLOW_FADE_LOW_PX))
-    {
-        return FSOLPlumeInstance();
-    }
-    FSOLPlumeInstance plume;
-    plume.Colour = static_cast<float>(PlumeColourScalar(gMain, bWarPower));
-    plume.Brightness = static_cast<float>(PlumeBrightness(gMain));
-    plume.LengthM = static_cast<float>(lengthM);
-    return plume;
-}
-
-//////////////////////////////////////////////////////////////////////////
-// Writes the per-ship floats in the material layout (bursts zero), at most out.Num() of them
-void SOLThruster::PlumeCustomData(const FSOLPlumeInstance& plume, TArrayView<float> out)
-{
-    namespace P = SOL::ThrusterMaterialParams;
-    float values[P::CUSTOM_DATA_FLOATS] = {};
-    values[P::CUSTOM_COLOUR] = plume.Colour;
-    values[P::CUSTOM_BRIGHTNESS] = plume.Brightness;
-    values[P::CUSTOM_PLUME_LENGTH_M] = plume.LengthM;
-    const int32 count = FMath::Min(out.Num(), static_cast<int32>(P::CUSTOM_DATA_FLOATS));
-    for (int32 index = 0; index < count; ++index)
-    {
-        out[index] = values[index];
-    }
+    return PlumeInstance(gMain, bWarPower, hullLengthM, nozzleRadiusM, distanceM, focalRefPx, 1.0);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1111,14 +1086,15 @@ FVector3d SOLThruster::ShipThrustLocalMps2(const FQuat4d& orientation, const FVe
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Returns the player's plume floats from the forward G on its hull and its hull light from the uncut brightness
+// Returns the player's plume floats from the forward G on its hull (glow gate quality-scaled, Q6) and its hull light
+// from the uncut brightness
 FSOLPlayerPlume SOLThruster::PlayerPlume(const FVector3f& thrustLocalG, const bool bWarPower, const double distanceM,
-    const double focalRefPx, const bool bLightEnabled)
+    const double focalRefPx, const bool bLightEnabled, const double qualityScale)
 {
     FSOLPlayerPlume result;
     const double gMain = static_cast<double>(thrustLocalG.X);
     result.Plume = PlumeInstance(gMain, bWarPower, SOL::Thruster::PLAYER_HULL_LENGTH_M,
-        SOL::Thruster::PLAYER_NOZZLE_RADIUS_M, distanceM, focalRefPx);
+        SOL::Thruster::PLAYER_NOZZLE_RADIUS_M, distanceM, focalRefPx, qualityScale);
     const float brightness = static_cast<float>(PlumeBrightness(gMain));
     result.bLightVisible = bLightEnabled && brightness > 0.0f;
     if (result.bLightVisible)
@@ -1128,4 +1104,699 @@ FSOLPlayerPlume SOLThruster::PlayerPlume(const FVector3f& thrustLocalG, const bo
         result.LightColour = PlumeLightColour(PlumeColourScalar(gMain, bWarPower));
     }
     return result;
+}
+
+// Issue #55 gas bursts (SDD 55 sections 4.2-4.9, contract Docs/Plans/55-thruster-gas-bursts-contract.md): the burst
+// sources' smoothing, the 14-jet table and its mixing, the ship-level pixel gate and the packed per-ship floats
+
+namespace
+{
+    // One hull's jet stations in the hull frame, metres (SOL::Thruster, SDD 55 Q14)
+    struct FBurstStations
+    {
+        double BowX;
+        double BowY;
+        double ForeX;
+        double ForeY;
+        double ForeZ;
+        double AftX;
+        double AftY;
+        double AftZ;
+        double RollX;
+        double RollY;
+        double RollZ;
+    };
+
+    // The stations by ESOLBurstHull (NpcCone, NpcBox, Player)
+    constexpr FBurstStations BURST_STATIONS[] = {
+        { SOL::Thruster::NPC_CONE_BOW_PORT_X_M, SOL::Thruster::NPC_CONE_BOW_PORT_Y_M,
+            SOL::Thruster::NPC_CONE_FORE_PORT_X_M, SOL::Thruster::NPC_CONE_FORE_PORT_Y_M,
+            SOL::Thruster::NPC_CONE_FORE_PORT_Z_M, SOL::Thruster::NPC_CONE_AFT_PORT_X_M,
+            SOL::Thruster::NPC_CONE_AFT_PORT_Y_M, SOL::Thruster::NPC_CONE_AFT_PORT_Z_M,
+            SOL::Thruster::NPC_CONE_ROLL_PORT_X_M, SOL::Thruster::NPC_CONE_ROLL_PORT_Y_M,
+            SOL::Thruster::NPC_CONE_ROLL_PORT_Z_M },
+        { SOL::Thruster::NPC_BOX_BOW_PORT_X_M, SOL::Thruster::NPC_BOX_BOW_PORT_Y_M,
+            SOL::Thruster::NPC_BOX_FORE_PORT_X_M, SOL::Thruster::NPC_BOX_FORE_PORT_Y_M,
+            SOL::Thruster::NPC_BOX_FORE_PORT_Z_M, SOL::Thruster::NPC_BOX_AFT_PORT_X_M,
+            SOL::Thruster::NPC_BOX_AFT_PORT_Y_M, SOL::Thruster::NPC_BOX_AFT_PORT_Z_M,
+            SOL::Thruster::NPC_BOX_ROLL_PORT_X_M, SOL::Thruster::NPC_BOX_ROLL_PORT_Y_M,
+            SOL::Thruster::NPC_BOX_ROLL_PORT_Z_M },
+        { SOL::Thruster::PLAYER_BOW_PORT_X_M, SOL::Thruster::PLAYER_BOW_PORT_Y_M,
+            SOL::Thruster::PLAYER_FORE_PORT_X_M, SOL::Thruster::PLAYER_FORE_PORT_Y_M,
+            SOL::Thruster::PLAYER_FORE_PORT_Z_M, SOL::Thruster::PLAYER_AFT_PORT_X_M,
+            SOL::Thruster::PLAYER_AFT_PORT_Y_M, SOL::Thruster::PLAYER_AFT_PORT_Z_M,
+            SOL::Thruster::PLAYER_ROLL_PORT_X_M, SOL::Thruster::PLAYER_ROLL_PORT_Y_M,
+            SOL::Thruster::PLAYER_ROLL_PORT_Z_M }
+    };
+    static_assert(UE_ARRAY_COUNT(BURST_STATIONS) == static_cast<SIZE_T>(ESOLBurstHull::Player) + 1,
+        "one station set per burst hull");
+
+    // The hull-frame gas direction of each jet as signed axes, +X, +X, -Y, +Y, -Y, +Y, -Z, +Z, -Z, +Z, -Y, +Y, -Z, +Z
+    constexpr int8 BURST_JET_GAS[][3] = {
+        { 1, 0, 0 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 },
+        { 0, 0, -1 }, { 0, 0, 1 }, { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }
+    };
+    static_assert(static_cast<int32>(UE_ARRAY_COUNT(BURST_JET_GAS)) == SOL::Thruster::BURST_JET_COUNT,
+        "one gas direction per jet");
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns true for a jet index inside the jet table
+    bool BurstJetInRange(const int32 jetIndex)
+    {
+        return jetIndex >= 0 && jetIndex < SOL::Thruster::BURST_JET_COUNT;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a burst command clamped to [lowest, 1], NaN as 0
+    float BurstCommand(const float value, const float lowest)
+    {
+        return FMath::IsNaN(value) ? 0.0f : FMath::Clamp(value, lowest, 1.0f);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the commands with Reverse clamped to [0, 1] and the five signed fields to [-1, 1], NaN as 0
+    FSOLBurstInstance BurstClampCommands(const FSOLBurstInstance& commands)
+    {
+        FSOLBurstInstance clamped;
+        clamped.Reverse = BurstCommand(commands.Reverse, 0.0f);
+        clamped.Lateral = BurstCommand(commands.Lateral, -1.0f);
+        clamped.Vertical = BurstCommand(commands.Vertical, -1.0f);
+        clamped.Roll = BurstCommand(commands.Roll, -1.0f);
+        clamped.Pitch = BurstCommand(commands.Pitch, -1.0f);
+        clamped.Yaw = BurstCommand(commands.Yaw, -1.0f);
+        return clamped;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a quality factor, 1 for a zero, negative, NaN or infinite one
+    double BurstQualityScale(const double qualityScale)
+    {
+        return FMath::IsFinite(qualityScale) && qualityScale > 0.0 ? qualityScale : 1.0;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns one in-range jet's intensity from clamped commands: the jet's translation and rotation demands (each
+    // clipped at 0) summed and clipped at 1, then 0 under the minimum impulse (equal fires)
+    float BurstJetIntensityClamped(const int32 jetIndex, const FSOLBurstInstance& commands, const float minImpulse)
+    {
+        float translation = 0.0f;
+        switch (SOL::Thruster::BURST_JET_TRANSLATION[jetIndex])
+        {
+        case 1:
+            translation = commands.Reverse;
+            break;
+        case 2:
+            translation = commands.Lateral;
+            break;
+        case 3:
+            translation = -commands.Lateral;
+            break;
+        case 4:
+            translation = commands.Vertical;
+            break;
+        case 5:
+            translation = -commands.Vertical;
+            break;
+        default:
+            break;
+        }
+        float rotation = 0.0f;
+        switch (SOL::Thruster::BURST_JET_ROTATION[jetIndex])
+        {
+        case 1:
+            rotation = commands.Roll;
+            break;
+        case 2:
+            rotation = -commands.Roll;
+            break;
+        case 3:
+            rotation = commands.Pitch;
+            break;
+        case 4:
+            rotation = -commands.Pitch;
+            break;
+        case 5:
+            rotation = commands.Yaw;
+            break;
+        case 6:
+            rotation = -commands.Yaw;
+            break;
+        default:
+            break;
+        }
+        const float u = FMath::Min(FMath::Max(translation, 0.0f) + FMath::Max(rotation, 0.0f), 1.0f);
+        return u < minImpulse ? 0.0f : u;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether every entry of a jet code table lies in 0..maxCode (the compile-time guard of the lookups below)
+    constexpr bool BurstJetCodesInRange(const int32 (&codes)[SOL::Thruster::BURST_JET_COUNT], const int32 maxCode)
+    {
+        for (int32 jetIndex = 0; jetIndex < SOL::Thruster::BURST_JET_COUNT; ++jetIndex)
+        {
+            if (codes[jetIndex] < 0 || codes[jetIndex] > maxCode)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    // BurstMaxIntensityClamped indexes translations[6] and rotations[7] by these codes
+    static_assert(BurstJetCodesInRange(SOL::Thruster::BURST_JET_TRANSLATION, 5), "translation jet codes are 0..5");
+    static_assert(BurstJetCodesInRange(SOL::Thruster::BURST_JET_ROTATION, 6), "rotation jet codes are 0..6");
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the largest jet intensity of clamped commands: the largest summed demand over the jets' code pairs (each
+    // demand clipped at 0, looked up by code instead of switched per jet, the hot path of BurstFloats), then clipped at
+    // 1 and 0 under the minimum impulse; equal to the largest BurstJetIntensityClamped, as both clips are monotonic
+    float BurstMaxIntensityClamped(const FSOLBurstInstance& commands, const float minImpulse)
+    {
+        // Per code, the demand the per-jet switches pick (code 0 is no demand)
+        const float translations[6] = { 0.0f, FMath::Max(commands.Reverse, 0.0f), FMath::Max(commands.Lateral, 0.0f),
+            FMath::Max(-commands.Lateral, 0.0f), FMath::Max(commands.Vertical, 0.0f),
+            FMath::Max(-commands.Vertical, 0.0f) };
+        const float rotations[7] = { 0.0f, FMath::Max(commands.Roll, 0.0f), FMath::Max(-commands.Roll, 0.0f),
+            FMath::Max(commands.Pitch, 0.0f), FMath::Max(-commands.Pitch, 0.0f), FMath::Max(commands.Yaw, 0.0f),
+            FMath::Max(-commands.Yaw, 0.0f) };
+        float largest = 0.0f;
+        for (int32 jetIndex = 0; jetIndex < SOL::Thruster::BURST_JET_COUNT; ++jetIndex)
+        {
+            largest = FMath::Max(largest, translations[SOL::Thruster::BURST_JET_TRANSLATION[jetIndex]]
+                + rotations[SOL::Thruster::BURST_JET_ROTATION[jetIndex]]);
+        }
+        const float u = FMath::Min(largest, 1.0f);
+        return u < minImpulse ? 0.0f : u;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a translation axis's signed strength: + for positive thrust, - for negative, 0 for none
+    float BurstSignedStrength(const float positiveG, const float negativeG, const float minG, const float refG)
+    {
+        if (positiveG > 0.0f)
+        {
+            return SOLThruster::BurstStrength(positiveG, minG, refG);
+        }
+        if (negativeG > 0.0f)
+        {
+            return -SOLThruster::BurstStrength(negativeG, minG, refG);
+        }
+        return 0.0f;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns one EMA step previous + (current - previous) x weight, in double on float state
+    double BurstEmaStep(const float previous, const float current, const double weight)
+    {
+        const double previousD = static_cast<double>(previous);
+        return previousD + (static_cast<double>(current) - previousD) * weight;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a value's 12-bit sign-magnitude field: m = round(min(|v|, 1) x LEVELS) (half up), plus the sign bit
+    // (LEVELS + 1) when v < 0 and m > 0; NaN as 0
+    int32 BurstPackField(const float value)
+    {
+        if (FMath::IsNaN(value))
+        {
+            return 0;
+        }
+        const double levels = static_cast<double>(SOL::Thruster::BURST_PACK_LEVELS);
+        const int32 magnitude = static_cast<int32>(
+            FMath::FloorToDouble(FMath::Min(FMath::Abs(static_cast<double>(value)), 1.0) * levels + 0.5));
+        return value < 0.0f && magnitude > 0 ? magnitude + SOL::Thruster::BURST_PACK_LEVELS + 1 : magnitude;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a 12-bit sign-magnitude field's value in [-1, 1], in the float operations of SOLThrusterMirror
+    float BurstUnpackField(const float field)
+    {
+        const float signBit = static_cast<float>(SOL::Thruster::BURST_PACK_LEVELS + 1);
+        const float negative = field >= signBit ? 1.0f : 0.0f;
+        return (field - signBit * negative) * (1.0f - 2.0f * negative)
+            / static_cast<float>(SOL::Thruster::BURST_PACK_LEVELS);
+    }
+
+    // The largest packed value, BASE^2 - 1 (2^24 - 1, exact in a float)
+    constexpr int32 BURST_PACK_MAX = SOL::Thruster::BURST_PACK_BASE * SOL::Thruster::BURST_PACK_BASE - 1;
+    static_assert(BURST_PACK_MAX <= (1 << 24) - 1, "a packed pair is an integer exact in a 32-bit float");
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the EMA weight of one step, 1 - exp(-dt / tau): 0 for a dt of 0, negative or NaN (whatever tau) and for tau
+// +inf, 1 for tau 0, negative or NaN and for dt +inf (contract 55 A1, ruling 5)
+double SOLThruster::BurstSmoothingWeight(const double dtS, const double tauS)
+{
+    if (!(dtS > 0.0))
+    {
+        return 0.0;
+    }
+    if (tauS > 0.0 && !FMath::IsFinite(tauS))
+    {
+        return 0.0;
+    }
+    if (!(tauS > 0.0) || !FMath::IsFinite(dtS))
+    {
+        return 1.0;
+    }
+    return 1.0 - FMath::Exp(-dtS / tauS);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the EMA step of a vector (double maths on the float state); a non-finite current sample is ignored, a
+// non-finite previous value is replaced by the sample, both non-finite give zero
+FVector3f SOLThruster::SmoothBurstThrust(const FVector3f& previous, const FVector3f& current, const double dtS,
+    const double tauS)
+{
+    return SmoothBurstThrustByWeight(previous, current, BurstSmoothingWeight(dtS, tauS));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the EMA step of a vector with a precomputed weight (the Collect pass's one weight per frame); the same rules
+// as SmoothBurstThrust, a weight that is not positive (NaN included) keeps the previous value, one at or above 1 takes
+// the sample
+FVector3f SOLThruster::SmoothBurstThrustByWeight(const FVector3f& previous, const FVector3f& current,
+    const double weight)
+{
+    const bool bPreviousFinite = PlumeIsFiniteF(previous);
+    if (!PlumeIsFiniteF(current))
+    {
+        return bPreviousFinite ? previous : FVector3f::ZeroVector;
+    }
+    if (!bPreviousFinite)
+    {
+        return current;
+    }
+    if (!(weight > 0.0))
+    {
+        return previous;
+    }
+    if (weight >= 1.0)
+    {
+        return current;
+    }
+    return FVector3f(static_cast<float>(BurstEmaStep(previous.X, current.X, weight)),
+        static_cast<float>(BurstEmaStep(previous.Y, current.Y, weight)),
+        static_cast<float>(BurstEmaStep(previous.Z, current.Z, weight)));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the EMA of the angular rate and the mean slope of that EMA over the step (SDD 55 section 4.4), computed in
+// double from the float state so a ramp converges to its exact slope; the NaN seed, a bad rate and degenerate time
+// constants give no acceleration (contract 55 R1)
+FSOLAngularAccelStep SOLThruster::SmoothAngularAccel(const FVector3f& previousRateEma, const FVector3f& rateRadPerS,
+    const double dtS, const double tauS)
+{
+    return SmoothAngularAccelByWeight(previousRateEma, rateRadPerS, dtS, tauS, BurstSmoothingWeight(dtS, tauS));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns SmoothAngularAccel's step with a precomputed BurstSmoothingWeight(dtS, tauS) (the Collect pass's one weight
+// per frame); dtS and tauS still pick the seed, pause and degenerate branches, the weight is used only for the EMA step
+FSOLAngularAccelStep SOLThruster::SmoothAngularAccelByWeight(const FVector3f& previousRateEma,
+    const FVector3f& rateRadPerS, const double dtS, const double tauS, const double weight)
+{
+    FSOLAngularAccelStep step;
+    if (!PlumeIsFiniteF(rateRadPerS))
+    {
+        step.RateEmaRadPerS = previousRateEma;
+        return step;
+    }
+    if (!PlumeIsFiniteF(previousRateEma))
+    {
+        step.RateEmaRadPerS = rateRadPerS;
+        return step;
+    }
+    const bool bStepRuns = dtS > 0.0;
+    if (!(tauS > 0.0))
+    {
+        // No smoothing: the rate is taken as it is, or held when the step is degenerate too (ruling 5)
+        step.RateEmaRadPerS = bStepRuns ? rateRadPerS : previousRateEma;
+        return step;
+    }
+    if (!FMath::IsFinite(tauS))
+    {
+        step.RateEmaRadPerS = previousRateEma;
+        return step;
+    }
+    if (!bStepRuns)
+    {
+        // The pause: the EMA held, the filter's instantaneous slope (rate - previous) / tau
+        step.RateEmaRadPerS = previousRateEma;
+        const FVector3d slope = (FVector3d(rateRadPerS) - FVector3d(previousRateEma)) / tauS;
+        step.AccelRadPerS2 = FVector3f(slope);
+        return step;
+    }
+    if (!FMath::IsFinite(dtS))
+    {
+        step.RateEmaRadPerS = rateRadPerS;
+        return step;
+    }
+
+    // The EMA step and its mean slope, both from the unrounded double EMA
+    const FVector3d previousD(previousRateEma);
+    const FVector3d emaD(BurstEmaStep(previousRateEma.X, rateRadPerS.X, weight),
+        BurstEmaStep(previousRateEma.Y, rateRadPerS.Y, weight), BurstEmaStep(previousRateEma.Z, rateRadPerS.Z, weight));
+    step.RateEmaRadPerS = FVector3f(emaD);
+    step.AccelRadPerS2 = FVector3f((emaD - previousD) / dtS);
+    return step;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the translation strengths of a hull-frame thrust: Reverse from -X, Lateral and Vertical signed from Y and Z,
+// each on the minG-refG ramp; a non-finite component zeroes only its own axis; rotation fields 0
+FSOLBurstInstance SOLThruster::TranslationBursts(const FVector3f& burstLocalG, const float minG, const float refG)
+{
+    const FSOLThrustAxes axes = ThrustAxes(burstLocalG);
+    FSOLBurstInstance bursts;
+    bursts.Reverse = axes.Reverse > 0.0f ? BurstStrength(axes.Reverse, minG, refG) : 0.0f;
+    bursts.Lateral = BurstSignedStrength(axes.Right, axes.Left, minG, refG);
+    bursts.Vertical = BurstSignedStrength(axes.Up, axes.Down, minG, refG);
+    return bursts;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the rotation strengths per axis, sign(a) x clamp((|a| / ref - minF) / (refF - minF), 0, 1); a non-finite
+// axis or a reference axis 0, negative or NaN gives 0 on that axis
+FVector3f SOLThruster::RotationBursts(const FVector3f& angularAccelRadPerS2, const FVector3f& refRadPerS2,
+    const float minFraction, const float refFraction)
+{
+    FVector3f strengths = FVector3f::ZeroVector;
+    if (!FMath::IsFinite(minFraction) || !FMath::IsFinite(refFraction) || !(refFraction > minFraction))
+    {
+        return strengths;
+    }
+    for (int32 axis = 0; axis < 3; ++axis)
+    {
+        const float accel = angularAccelRadPerS2[axis];
+        const float reference = refRadPerS2[axis];
+        if (!FMath::IsFinite(accel) || !(reference > 0.0f) || accel == 0.0f)
+        {
+            continue;
+        }
+        const float strength = FMath::Clamp((FMath::Abs(accel) / reference - minFraction) / (refFraction - minFraction),
+            0.0f, 1.0f);
+        strengths[axis] = accel > 0.0f ? strength : -strength;
+    }
+    return strengths;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a jet's translation code; -1 for an index out of range
+int32 SOLThruster::BurstJetTranslation(const int32 jetIndex)
+{
+    return BurstJetInRange(jetIndex) ? SOL::Thruster::BURST_JET_TRANSLATION[jetIndex] : INDEX_NONE;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a jet's rotation code; -1 for an index out of range
+int32 SOLThruster::BurstJetRotation(const int32 jetIndex)
+{
+    return BurstJetInRange(jetIndex) ? SOL::Thruster::BURST_JET_ROTATION[jetIndex] : INDEX_NONE;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a jet's UV5.y jet code, jetIndex x 64 + rotation x 8 + translation; -1 for an index out of range
+int32 SOLThruster::JetCode(const int32 jetIndex)
+{
+    if (!BurstJetInRange(jetIndex))
+    {
+        return INDEX_NONE;
+    }
+    return jetIndex * 64 + SOL::Thruster::BURST_JET_ROTATION[jetIndex] * 8
+        + SOL::Thruster::BURST_JET_TRANSLATION[jetIndex];
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a jet's unit hull-frame gas direction; zero out of range
+FVector3f SOLThruster::BurstJetGasDir(const int32 jetIndex)
+{
+    if (!BurstJetInRange(jetIndex))
+    {
+        return FVector3f::ZeroVector;
+    }
+    const int8* gas = BURST_JET_GAS[jetIndex];
+    return FVector3f(static_cast<float>(gas[0]), static_cast<float>(gas[1]), static_cast<float>(gas[2]));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a jet's port in the hull frame, metres, from the station constants (SDD 55 section 4.2 table); zero for an
+// index or hull out of range
+FVector3d SOLThruster::BurstJetPortM(const ESOLBurstHull hull, const int32 jetIndex)
+{
+    const int32 hullIndex = static_cast<int32>(hull);
+    if (!BurstJetInRange(jetIndex) || hullIndex < 0 || hullIndex >= static_cast<int32>(UE_ARRAY_COUNT(BURST_STATIONS)))
+    {
+        return FVector3d::ZeroVector;
+    }
+    const FBurstStations& s = BURST_STATIONS[hullIndex];
+    switch (jetIndex)
+    {
+    case 0:
+        return FVector3d(s.BowX, s.BowY, 0.0);      // Bow right
+    case 1:
+        return FVector3d(s.BowX, -s.BowY, 0.0);     // Bow left
+    case 2:
+        return FVector3d(s.ForeX, -s.ForeY, 0.0);   // Fore left
+    case 3:
+        return FVector3d(s.ForeX, s.ForeY, 0.0);    // Fore right
+    case 4:
+        return FVector3d(s.AftX, -s.AftY, 0.0);     // Aft left
+    case 5:
+        return FVector3d(s.AftX, s.AftY, 0.0);      // Aft right
+    case 6:
+        return FVector3d(s.ForeX, 0.0, -s.ForeZ);   // Fore bottom
+    case 7:
+        return FVector3d(s.ForeX, 0.0, s.ForeZ);    // Fore top
+    case 8:
+        return FVector3d(s.AftX, 0.0, -s.AftZ);     // Aft bottom
+    case 9:
+        return FVector3d(s.AftX, 0.0, s.AftZ);      // Aft top
+    case 10:
+        return FVector3d(s.RollX, 0.0, s.RollZ);    // Roll top
+    case 11:
+        return FVector3d(s.RollX, 0.0, -s.RollZ);   // Roll bottom
+    case 12:
+        return FVector3d(s.RollX, s.RollY, 0.0);    // Roll right
+    default:
+        return FVector3d(s.RollX, -s.RollY, 0.0);   // Roll left (13)
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns one jet's intensity clamp(max(0, T . f_i) + max(0, W . r_i), 0, 1) of the clamped commands; 0 under
+// minImpulse (equal fires) and out of range
+float SOLThruster::JetIntensity(const int32 jetIndex, const FSOLBurstInstance& commands, const float minImpulse)
+{
+    return BurstJetInRange(jetIndex) ? BurstJetIntensityClamped(jetIndex, BurstClampCommands(commands), minImpulse)
+        : 0.0f;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Writes all jets' intensities into out, at most out.Num() of them
+void SOLThruster::MixJets(const FSOLBurstInstance& commands, const float minImpulse, TArrayView<float> out)
+{
+    const FSOLBurstInstance clamped = BurstClampCommands(commands);
+    const int32 count = FMath::Min(out.Num(), SOL::Thruster::BURST_JET_COUNT);
+    for (int32 jetIndex = 0; jetIndex < count; ++jetIndex)
+    {
+        out[jetIndex] = BurstJetIntensityClamped(jetIndex, clamped, minImpulse);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the largest jet intensity of the commands
+float SOLThruster::MaxJetIntensity(const FSOLBurstInstance& commands, const float minImpulse)
+{
+    return BurstMaxIntensityClamped(BurstClampCommands(commands), minImpulse);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a puff's life from its intensity, lerp(minS, maxS, saturate(u)), NaN as 0
+float SOLThruster::PuffLifetimeS(const float strength, const float minS, const float maxS)
+{
+    const float u = strength >= 0.0f ? FMath::Min(strength, 1.0f) : 0.0f;
+    return minS + (maxS - minS) * u;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the clamped commands, or all zero when the largest jet puff is at or under the quality-scaled low pixel edge
+// (alpha 0 there, as the shader) or a length, distance or focal length is bad
+FSOLBurstInstance SOLThruster::BurstFloats(const FSOLBurstInstance& commands, const double hullLengthM,
+    const double distanceM, const double focalRefPx, const double qualityScale, const float minImpulse)
+{
+    // A full-intensity puff at or under the edge means every puff is (the length and pixel size only grow with the
+    // intensity), so the commands are not looked at: the same result, cheaper for the far hulls
+    const double lowPx = SOL::Thruster::CONE_FADE_LOW_PX * BurstQualityScale(qualityScale);
+    if (!(PixelLength(BurstLengthM(hullLengthM, 1.0f), distanceM, focalRefPx) > lowPx))
+    {
+        return FSOLBurstInstance();
+    }
+    const FSOLBurstInstance clamped = BurstClampCommands(commands);
+    const double puffPx = PixelLength(BurstLengthM(hullLengthM, BurstMaxIntensityClamped(clamped, minImpulse)),
+        distanceM, focalRefPx);
+    if (!(puffPx > lowPx))
+    {
+        return FSOLBurstInstance();
+    }
+    return clamped;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the distance at which a full-strength NPC puff is the quality-scaled CPU gate's length (0 for bad inputs)
+double SOLThruster::NpcBurstGateM(const double hullLengthM, const double focalRefPx, const double qualityScale)
+{
+    return PlumeMaxDistanceM(BurstLengthM(hullLengthM, 1.0f), focalRefPx,
+        SOL::Thruster::BURST_CPU_GATE_PX * BurstQualityScale(qualityScale));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether gas bursts are shown at a time-warp factor: the space dust's rule, at most
+// SOL::SpaceDust::MAX_TIME_WARP (1x) and finite (M5)
+bool SOLThruster::BurstsShownAtWarp(const double warpFactor)
+{
+    return FMath::IsFinite(warpFactor) && warpFactor <= SOL::SpaceDust::MAX_TIME_WARP;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a Full NPC's AI rate in the drawn hull frame: the drawn hull mirrors the AI's ecliptic frame through
+// EclipticToUnreal (local Y left becomes right), which flips the sense of roll and yaw and keeps pitch's (H1)
+FVector3f SOLThruster::NpcDrawnHullRate(const FVector3d& aiRateRadPerS)
+{
+    return FVector3f(static_cast<float>(-aiRateRadPerS.X), static_cast<float>(aiRateRadPerS.Y),
+        static_cast<float>(-aiRateRadPerS.Z));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Writes the rotation strengths of an angular acceleration on the shared references (Q16: roll 4, pitch and yaw 3
+// rad/s^2, 5 % to full) into a burst command's Roll, Pitch and Yaw; its translation fields are kept
+void SOLThruster::SetShipRotationBursts(FSOLBurstInstance& commands, const FVector3f& angularAccelRadPerS2)
+{
+    namespace T = SOL::Thruster;
+    const FVector3f rotation = RotationBursts(angularAccelRadPerS2,
+        FVector3f(static_cast<float>(T::BURST_ROT_REF_ROLL_RADPS2), static_cast<float>(T::BURST_ROT_REF_PITCH_RADPS2),
+            static_cast<float>(T::BURST_ROT_REF_YAW_RADPS2)),
+        static_cast<float>(T::BURST_ROT_MIN_FRACTION), static_cast<float>(T::BURST_ROT_REF_FRACTION));
+    commands.Roll = rotation.X;
+    commands.Pitch = rotation.Y;
+    commands.Yaw = rotation.Z;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the player's burst values: the translation and rotation strengths on the player constants, gated on the
+// player hull (both inputs arrive smoothed: the pawn steps its thrust and angular-rate smoothers, SDD 55 section 4.5)
+FSOLBurstInstance SOLThruster::PlayerBursts(const FVector3f& thrustLocalG, const FVector3f& angularAccelRadPerS2,
+    const double distanceM, const double focalRefPx, const double qualityScale)
+{
+    namespace T = SOL::Thruster;
+    FSOLBurstInstance commands = TranslationBursts(thrustLocalG, static_cast<float>(T::BURST_MIN_G),
+        static_cast<float>(T::BURST_REF_G));
+    SetShipRotationBursts(commands, angularAccelRadPerS2);
+    return BurstFloats(commands, T::PLAYER_HULL_LENGTH_M, distanceM, focalRefPx, qualityScale,
+        static_cast<float>(T::BURST_MIN_IMPULSE));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a ship's flicker phase frac(index x BURST_PHASE_STEP) in [0, 1) (in double, returned as float); 0 for a
+// negative index
+float SOLThruster::BurstPhase(const int32 npcIndex)
+{
+    if (npcIndex < 0)
+    {
+        return 0.0f;
+    }
+    const double turns = static_cast<double>(npcIndex) * SOL::Thruster::BURST_PHASE_STEP;
+    const float phase = static_cast<float>(turns - FMath::FloorToDouble(turns));
+    return phase < 1.0f ? phase : 0.0f;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the burst material's ThrusterBurstShape, (base radius, tail radius, low px x k, high px x k)
+FVector4f SOLThruster::BurstShapeVector(const double qualityScale)
+{
+    const double scale = BurstQualityScale(qualityScale);
+    return FVector4f(static_cast<float>(SOL::Thruster::BURST_BASE_RADIUS_LENGTHS),
+        static_cast<float>(SOL::Thruster::BURST_TAIL_RADIUS_LENGTHS),
+        static_cast<float>(SOL::Thruster::CONE_FADE_LOW_PX * scale),
+        static_cast<float>(SOL::Thruster::CONE_FADE_HIGH_PX * scale));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the glow material's ThrusterGlowFade, (low px x k, high px x k, 0, 0)
+FVector4f SOLThruster::GlowFadeVector(const double qualityScale)
+{
+    const double scale = BurstQualityScale(qualityScale);
+    return FVector4f(static_cast<float>(SOL::Thruster::GLOW_FADE_LOW_PX * scale),
+        static_cast<float>(SOL::Thruster::GLOW_FADE_HIGH_PX * scale), 0.0f, 0.0f);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a hull-drawn ship's plume floats, zero when off or when the glow is at or under its quality-scaled low pixel
+// edge (alpha 0 there, as the shader; Q6)
+FSOLPlumeInstance SOLThruster::PlumeInstance(const double gMain, const bool bWarPower, const double hullLengthM,
+    const double nozzleRadiusM, const double distanceM, const double focalRefPx, const double qualityScale)
+{
+    const double lengthM = PlumeLengthM(hullLengthM, gMain);
+    const double glowPx = PixelLength(SOL::Thruster::GLOW_DIAMETER_NOZZLE_RADII * nozzleRadiusM, distanceM, focalRefPx);
+    if (!(lengthM > 0.0) || !(glowPx > SOL::Thruster::GLOW_FADE_LOW_PX * BurstQualityScale(qualityScale)))
+    {
+        return FSOLPlumeInstance();
+    }
+    FSOLPlumeInstance plume;
+    plume.Colour = static_cast<float>(PlumeColourScalar(gMain, bWarPower));
+    plume.Brightness = static_cast<float>(PlumeBrightness(gMain));
+    plume.LengthM = static_cast<float>(lengthM);
+    return plume;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the packed per-axis pair: the translation field x BURST_PACK_BASE + the rotation field, an integer exact in
+// a float
+float SOLThruster::PackJetPair(const float translation, const float rotation)
+{
+    return static_cast<float>(BurstPackField(translation) * SOL::Thruster::BURST_PACK_BASE + BurstPackField(rotation));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the (translation, rotation) pair of a packed float, rounded to the nearest integer first; zero for a
+// negative, NaN or infinite value or one above BASE^2 - 1
+FVector2f SOLThruster::UnpackJetPair(const float packed)
+{
+    if (!(packed >= 0.0f) || !(packed <= static_cast<float>(BURST_PACK_MAX)))
+    {
+        return FVector2f::ZeroVector;
+    }
+    const int32 whole = static_cast<int32>(FMath::FloorToDouble(static_cast<double>(packed) + 0.5));
+    const int32 translationField = whole / SOL::Thruster::BURST_PACK_BASE;
+    const int32 rotationField = whole - translationField * SOL::Thruster::BURST_PACK_BASE;
+    return FVector2f(BurstUnpackField(static_cast<float>(translationField)),
+        BurstUnpackField(static_cast<float>(rotationField)));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether a ship's per-ship floats are not all idle: a lit plume (b) or any non-zero burst value
+bool SOLThruster::HasThrusterFloats(const FSOLPlumeInstance& plume, const FSOLBurstInstance& bursts)
+{
+    return plume.Brightness != 0.0f || bursts.Reverse != 0.0f || bursts.Lateral != 0.0f || bursts.Vertical != 0.0f
+        || bursts.Roll != 0.0f || bursts.Pitch != 0.0f || bursts.Yaw != 0.0f;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Writes the per-ship floats in the SOL::ThrusterMaterialParams layout (c, b, phase, the three packed pairs), at most
+// out.Num() of them; the plume length is not sent
+void SOLThruster::ThrusterCustomData(const FSOLPlumeInstance& plume, const FSOLBurstInstance& bursts,
+    const float burstPhase, TArrayView<float> out)
+{
+    namespace P = SOL::ThrusterMaterialParams;
+    float values[P::CUSTOM_DATA_FLOATS] = {};
+    values[P::CUSTOM_COLOUR] = plume.Colour;
+    values[P::CUSTOM_BRIGHTNESS] = plume.Brightness;
+    values[P::CUSTOM_BURST_PHASE] = burstPhase;
+    values[P::CUSTOM_JETS_X] = PackJetPair(bursts.Reverse, bursts.Roll);
+    values[P::CUSTOM_JETS_Y] = PackJetPair(bursts.Lateral, bursts.Pitch);
+    values[P::CUSTOM_JETS_Z] = PackJetPair(bursts.Vertical, bursts.Yaw);
+    const int32 count = FMath::Min(out.Num(), static_cast<int32>(P::CUSTOM_DATA_FLOATS));
+    for (int32 index = 0; index < count; ++index)
+    {
+        out[index] = values[index];
+    }
 }

@@ -10,6 +10,8 @@
 #include "CoreMinimal.h"
 #include "Mass/EntityElementTypes.h"
 
+#include <limits>
+
 #include "SOLNpcFragments.generated.h"
 
 /** Immutable rail of one NPC ship (SDD 11 section 3.3), written at spawn. */
@@ -80,6 +82,14 @@ struct FSOLNpcAttitudeFragment : public FMassFragment
     FVector3d AngularVelocityRadPerS = FVector3d::ZeroVector; // Ship-local axes: X roll, Y pitch, Z yaw
     FVector3f AchievedAccelMps2 = FVector3f::ZeroVector;      // Last step's deviation acceleration (universe axes), the
                                                               // Full plume's AI share (SDD 51 section 4.2); transient
+    // Smoothed gas-burst thrust, G, drawn hull frame (SDD 55 4.3, Q3, Q12): the Collect pass's EMA of the plume
+    // thrust; NaN = unset, so the first sample seeds it from the raw thrust (no grow-in from zero); NaN on creation
+    // (promotion), respawn, a time jump and while not stepped (no flame data, bursts off, warp above 1x); transient
+    FVector3f BurstThrustLocalG = FVector3f(std::numeric_limits<float>::quiet_NaN());
+    // Smoothed angular rate of the rotation puffs, rad/s, drawn hull frame with SDD 2 signs (SDD 55 4.4,
+    // SOLThruster::NpcDrawnHullRate): NaN = unset, so the first sample seeds it with no puff; NaN on creation, respawn,
+    // a time jump and while not stepped (no flame data, bursts off, warp above 1x); transient
+    FVector3f BurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN());
 };
 
 /** The ship's group (lane, cluster or battle) as a const shared fragment, so chunks are grouped and culled by group. */

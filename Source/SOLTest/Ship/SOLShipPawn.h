@@ -29,6 +29,7 @@
 #include "Npc/SOLNpcTunnelSmoke.h"
 #include "Npc/SOLThrusterSmoke.h"
 #include "Ship/SOLPlayerThrusterSmoke.h"
+#include "Ship/SOLThrusterLookSmoke.h"
 #include "Visuals/SOLThrusterRibbonParitySmoke.h"
 #include "Ship/SOLShipSmokeInput.h"
 #include "Ship/SOLSurfaceLockSmoke.h"
@@ -42,6 +43,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 
+#include <limits>
+
 #include "SOLShipPawn.generated.h"
 
 class APlayerController;
@@ -52,7 +55,9 @@ class UPointLightComponent;
 class UInputAction;
 class UInputMappingContext;
 class ULocalPlayer;
+class UMaterialInstanceDynamic;
 class UMaterialInterface;
+class ASOLBodyVisuals;
 class USOLAnchorSubsystem;
 class USOLCombatSubsystem;
 class USOLActionListWidget;
@@ -391,6 +396,18 @@ public:
     const FSOLPlayerPlume& GetPlayerPlume() const { return mPlayerPlume; }
     const FVector3f& GetPlumeThrustG() const { return mPlumeThrustG; }
 
+    // Returns the gas-burst values pushed last, the smoothed angular acceleration (rad/s^2, ship-local roll, pitch,
+    // yaw) and smoothed hull-frame thrust (G; NaN while unset) they came from and the quality factor of their fade
+    // edges (verification, SDD 55 sections 4.4-4.6)
+    const FSOLBurstInstance& GetPlayerBursts() const { return mPlayerBursts; }
+    const FVector3f& GetBurstAngularAccel() const { return mBurstAngularAccel; }
+    const FVector3f& GetBurstThrustG() const { return mBurstThrustEmaG; }
+    double GetThrusterQualityScale() const { return mAppliedFadeQualityScale; }
+
+    // Returns the thruster mesh's own burst and glow material instances (verification); null before BeginPlay
+    const UMaterialInstanceDynamic* GetThrusterBurstMaterial() const { return ThrusterBurstMaterial; }
+    const UMaterialInstanceDynamic* GetThrusterGlowMaterial() const { return ThrusterGlowMaterial; }
+
     // Returns the thruster mesh and the hull light (verification); null before BeginPlay builds the mesh
     const UStaticMeshComponent* GetThrusterMesh() const { return ThrusterMesh; }
     const UPointLightComponent* GetPlumeLight() const { return PlumeLight; }
@@ -563,8 +580,22 @@ private:
     // Places the actor at the observer's render location with the ship's orientation after the universe update
     void FollowShip();
 
-    // Drives the thruster mesh's plume floats and the hull light from the last step's thrust (SDD 51 part 51d)
+    // Drives the thruster mesh's plume and gas-burst floats and the hull light from the last step's thrust and angular
+    // rate (SDD 51 part 51d, SDD 55 sections 4.4-4.6)
     void UpdateThrusterPlume();
+
+    // Returns the gas-burst values of this frame: translation from the smoothed thrust, rotation from the smoothed
+    // angular acceleration (both smoothers stepped here, re-seeded after a teleport or pilot reset); zero with
+    // sol.ThrusterBursts 0
+    // and while the last flight step ran above 1x warp (re-seeded back at 1x, M5)
+    FSOLBurstInstance UpdatePlayerBursts(double distanceM, double focalRefPx, double qualityScale);
+
+    // Rewrites the thruster mesh's burst and glow fade edges for a quality factor, only when it changed (SDD 55 4.6)
+    void UpdateThrusterFades(double qualityScale);
+
+    // Writes the ship's sunlight transmittance to the burst material, only when it changed, so the lit puffs darken to
+    // their ambient floor in planet shadow (M1)
+    void UpdateBurstSunlight();
 
     // Feeds the two nozzles' ribbons from the step's raw thrust (SDD 51 R5: always, no pixel gate; render-space metres
     // after this frame's placement, the offsets and exhaust in world axes), from UpdateThrusterPlume
@@ -821,6 +852,13 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UStaticMeshComponent> ThrusterMesh;
 
+    /** The thruster mesh's own burst and glow instances, their pixel-fade edges scaled by quality (SDD 55 Q5, Q6). */
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> ThrusterBurstMaterial;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> ThrusterGlowMaterial;
+
     UPROPERTY(Transient)
     TObjectPtr<UInputMappingContext> MappingContext;
 
@@ -1044,6 +1082,7 @@ private:
     TUniquePtr<FSOLNpcPixelSmoke> mSmokeNpcPixel;           // Verification-only NPC sub-pixel ship script (SDD 54)
     TUniquePtr<FSOLThrusterSmoke> mSmokeThruster;           // Verification-only NPC thruster plume script (SDD 51)
     TUniquePtr<FSOLPlayerThrusterSmoke> mSmokePlayerThruster; // Verification-only player plume script (SDD 51 51d)
+    TUniquePtr<FSOLThrusterLookSmoke> mSmokeThrusterLook;   // Verification-only gas-burst look capture (SDD 55 55j)
     TUniquePtr<FSOLThrusterRibbonParitySmoke> mSmokeRibbonParity; // Verification-only ribbon renderer parity (51e)
     TUniquePtr<FSOLLaneMergeSmoke> mSmokeLaneMerge;         // Verification-only lane merge readout script (V6)
     TUniquePtr<FSOLAutoLanesSmoke> mSmokeAutoLanes;         // Verification-only AUTO lane rules script (V7)
@@ -1067,6 +1106,16 @@ private:
     FSOLShipControl mControl;                               // Control composed from the input state
     FSOLPlayerPlume mPlayerPlume;                           // Plume floats and hull light pushed last (SDD 51 51d)
     FVector3f mPlumeThrustG = FVector3f::ZeroVector;        // ...and the step thrust they came from
+    FSOLBurstInstance mPlayerBursts;                        // Gas-burst values pushed last (SDD 55 section 4.5)
+    FVector3f mBurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN()); // Rotation smoother; NaN unset
+    FVector3f mBurstAngularAccel = FVector3f::ZeroVector;   // ...and its last smoothed angular acceleration (rad/s^2)
+    FVector3f mBurstThrustEmaG = FVector3f(std::numeric_limits<float>::quiet_NaN()); // Translation smoother (G)
+    double mAppliedFadeQualityScale = 0.0;                  // Quality factor of the burst / glow edges; 0 = never set
+    float mAppliedBurstSunlight = -1.0f;                    // Sunlight scalar on the burst material; -1 = never set
+    int32 mBodyVisualsSearchFrames = 0;                     // Frames until the next search for the body visuals
+    TWeakObjectPtr<const ASOLBodyVisuals> mBodyVisuals;     // Source of the ship's sunlight transmittance (not owned)
+    uint32 mSeenBurstTeleportCount = 0;                     // Ship teleports already applied to the burst smoothers
+    uint32 mSeenBurstPilotResetCount = 0;                   // ...and pilot resets (jump arrival, spawn)
     bool mIsPlumeShown = true;                              // sol.PlayerPlume as last applied
     int32 mPlumeQualityOverride = INDEX_NONE;               // Verification override of the light gating's preset...
     bool mIsPlumeVrOverride = false;                        // ...and VR flag

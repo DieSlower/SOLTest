@@ -193,7 +193,7 @@ Medium x4.6, High x2.2, Epic and Cinematic x1) before `PixelRadiusM`; the 1 px c
   above it, so no setting can put a hull under the dot's full size. A quality scale (Q12) only raises the thresholds,
   so it keeps the guarantee.
 - **Look at the switch:** a 4 px hull hands over to a 4 px full-brightness dot (as it handed over at 3 px before). The
-  plume glow is already gone there (4.7), so nothing else pops.
+  plume glow is already gone there (4.7, at Epic and Cinematic; since #55 the glow's fade edges scale with the quality factor, so it is gone there at every preset, SDD 55 Q6), so nothing else pops.
 - **Hand-over blend start moves out to the 1 px distance:** the lane ship CPU point hand-over blends from the
   mirror's float position at the Mid radius to the double position at `hullStartM`
   (`SOLNpcTrafficMirror::CpuPointHandOver`), today the instanced radius (200 km). Left at the new hull radius (about
@@ -242,7 +242,7 @@ visible range:
 | Piece | Own rule (SDD 51) | Where it ends (90 degrees, `f` 960) | Against the hull switch (4 px = 8.3 km) |
 |---|---|---|---|
 | Flame of the hardest-burning lane ship (1.65 G: `L_p` 9.66 m, flame 29.0 m) | Epic: full at 4 px, gone at 1 px of flame length | full to 7.0 km, gone at 27.8 km | still at about 0.7 alpha at the switch: **would pop** |
-| Nozzle glow (2.5 x 1.5 m = 3.75 m) | alpha 0 at 0.5 px, 1 at 1 px of diameter | gone at 7.2 km | glow px = hull px x 3.75 / 34.47; at 4 px hull the glow is 0.44 px, **already 0** |
+| Nozzle glow (2.5 x 1.5 m = 3.75 m) | alpha 0 at 0.5 px, 1 at 1 px of diameter | gone at 7.2 km | glow px = hull px x 3.75 / 34.47; at 4 px hull the glow is 0.44 px, **already 0** at Epic and Cinematic only (SDD 55 Q6 scales the edges by the quality factor, so it holds on every preset since #55) |
 | Gas bursts | not built (#55) | - | - |
 
 Both ratios are independent of the FOV and resolution (all sizes scale with `f`), so the comparison holds everywhere.
@@ -262,7 +262,7 @@ conclusion (the flame is still lit at the hull switch) holds either way.
   position. The set of ships that can grow a flame is the same as today (today every ship inside the gate was a hull),
   so the flame cost does not change.
 - **The glow stays a hull section** (per-instance custom data on the hull ISM): by the numbers above it is invisible
-  before the hull becomes a dot, at any FOV, so a dot or hidden ship needs no glow path.
+  before the hull becomes a dot, at any FOV (at Epic and Cinematic; on Low, Medium and High the fixed 0.5-1 px edges left a popping glow, fixed in #55 by scaling the edges with the quality factor, SDD 55 Q6), so a dot or hidden ship needs no glow path.
 - A flame may show without its ship near the end of its range (a 29 m flame against a 34.5 m hull: the flame is gone at
   27.8 km, the hull at 33.1 km, so in practice they end together); that is the intended "own rule".
 - SDD 51 section 4.5 / Q27 and `GAME_MECHANICS.md` ("never a dot") are amended (section 10).
@@ -384,7 +384,7 @@ Contract: [`Plans/54-hide-subpixel-ships-contract.md`](../Plans/54-hide-subpixel
    about half and full brightness against the mirror's alpha; (e) a hidden ship is still selectable and keeps its
    overlay icon; (f) a dot ship with thrust inside the gate has a flame (Q7). Re-baseline `-SOLSmokeNpcTraffic`,
    the thruster smoke, `-SOLSmokeNpcLanes`, `-SOLSmokeNpcTunnel`, `-SOLSmokeLaneMerge`, `-SOLSmokeAutoLanes` at
-   1280x720 and 1920x1080, and the 1M ramp.
+   1280x720 and 1920x1080, and the 1M ramp. (Note, #55: `-SOLSmokeNpcPixel` pins its sim date to `SOL::CommandLine::SMOKE_NPC_PIXEL_SIM_DATE`, 2026-11-27 09:41:25 UTC, unless `-SOLSimDate=` is given, because on the earlier default date a background star fell inside the 0.8 px shot's measured window and the "nothing drawn" check read the star.)
 7. **Visual check:** PIE screenshots of a battle at 5, 10, 20 and 30 km (hull, dot, fading dot, nothing) at 1080p and
    4K; deleted after use except the README gallery shots.
 

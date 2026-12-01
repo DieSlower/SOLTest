@@ -124,8 +124,8 @@ void USOLNpcTierProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>
     mCollectQuery.AddRequirement<FSOLNpcStateFragment>(EMassFragmentAccess::ReadWrite);
     mCollectQuery.AddRequirement<FSOLNpcDeviationFragment>(EMassFragmentAccess::ReadWrite);
     mCollectQuery.AddRequirement<FSOLNpcCombatFragment>(EMassFragmentAccess::ReadOnly);
-    mCollectQuery.AddRequirement<FSOLNpcAttitudeFragment>(EMassFragmentAccess::ReadOnly,
-        EMassFragmentPresence::Optional);
+    mCollectQuery.AddRequirement<FSOLNpcAttitudeFragment>(EMassFragmentAccess::ReadWrite,
+        EMassFragmentPresence::Optional);   // The burst smoother's state (SDD 55 4.3)
     mCollectQuery.AddConstSharedRequirement<FSOLNpcGroupFragment>();   // The parked-bucket check (AddChunkView)
     mCollectQuery.AddTagRequirement<FSOLNpcMidAiTag>(EMassFragmentPresence::Any);
     mCollectQuery.AddTagRequirement<FSOLNpcFullAiTag>(EMassFragmentPresence::Any);
@@ -174,10 +174,11 @@ void USOLNpcTierProcessor::AddChunkView(FMassExecutionContext& context, const bo
     }
     if (bCollect)
     {
-        // Read only in Collect (the view type is shared with Select, which writes it)
+        // Combat read only in Collect (the view type is shared with Select, which writes it); the attitude is written
+        // (the Full ships' burst smoother)
         view.Rails = context.GetFragmentView<FSOLNpcRailFragment>().GetData();
         view.Combats = const_cast<FSOLNpcCombatFragment*>(context.GetFragmentView<FSOLNpcCombatFragment>().GetData());
-        view.Attitudes = context.GetFragmentView<FSOLNpcAttitudeFragment>().GetData();
+        view.Attitudes = context.GetMutableFragmentView<FSOLNpcAttitudeFragment>().GetData();
         return;
     }
     view.Wake = &context.GetMutableChunkFragment<FSOLNpcChunkWakeFragment>();
@@ -281,6 +282,9 @@ void USOLNpcTierProcessor::Execute(FMassEntityManager& /*entityManager*/, FMassE
             total += view.Count;
         }
         mCpuShips->SetNumUninitialized(total, EAllowShrinking::No);
+
+        // The gas-burst EMA weight, once per frame for every smoother (SDD 55 4.3, Q2)
+        mBurstWeight = SOLThruster::BurstSmoothingWeight(mInputs.RealDeltaS, SOL::Thruster::BURST_SMOOTHING_TAU_S);
         ParallelFor(mChunks.Num(), [this](const int32 chunk)
         {
             CollectChunk(mChunks[chunk]);
@@ -527,12 +531,23 @@ void USOLNpcTierProcessor::CollectChunk(const FChunkView& view) const
         // Flame data (SDD 54 4.7, Q7): every live ship inside the plume gate gets its heading, top and thrust however
         // its hull is drawn (mesh, instanced, dot or hidden), so its flame follows its own pixel rule; a Point-tier
         // ship outside the gate skips the motion evaluation
-        const bool bFlameData = SOLThruster::NpcHasFlameData(FVector3d::DistSquared(state.PositionM,
-            mInputs.ViewpointM), mInputs.PlumeGateM, view.Combats[entity].bAlive != 0);
+        const double viewDistanceSquaredM2 = FVector3d::DistSquared(state.PositionM, mInputs.ViewpointM);
+        const bool bFlameData = SOLThruster::NpcHasFlameData(viewDistanceSquaredM2, mInputs.PlumeGateM,
+            view.Combats[entity].bAlive != 0);
         ship.bFlameData = bFlameData ? 1 : 0;
         ship.HeadingDirection = FVector3f::ZeroVector;
         ship.HeadingTop = FVector3f::ZeroVector;
         ship.ThrustLocalG = FVector3f::ZeroVector;
+        ship.BurstCommands = FSOLBurstInstance();
+
+        // A Full ship whose smoothers do not step this frame (no flame data, bursts off or time warp above 1x) forgets
+        // both, so its next stepped sample re-seeds them from the raw thrust and rate: no false rotation puff from a
+        // stale rate and no translation grow-in from zero (SDD 55 4.3, 4.4)
+        if (view.Attitudes != nullptr && !(bFlameData && mInputs.bThrusterBursts))
+        {
+            view.Attitudes[entity].BurstThrustLocalG = FVector3f(std::numeric_limits<float>::quiet_NaN());
+            view.Attitudes[entity].BurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN());
+        }
         if (state.RenderTier != NPC_RENDER_POINT || bFlameData)
         {
             const FQuat4d* const orientation = view.Attitudes != nullptr ? &view.Attitudes[entity].Orientation
@@ -569,6 +584,49 @@ void USOLNpcTierProcessor::CollectChunk(const FChunkView& view) const
                     ship.ThrustLocalG = SOLThruster::HullThrustLocalG(SOLRender::EclipticToUnreal(thrustMps2),
                         SOLRender::EclipticToUnreal(FVector3d(ship.HeadingDirection)),
                         SOLRender::EclipticToUnreal(FVector3d(ship.HeadingTop)));
+                }
+
+                // Gas bursts (SDD 55 4.3, 4.10; Q1, Q3, Q12): every Full ship with flame data, however drawn, steps its
+                // smoother on the hull-frame thrust (zero while coasting, so it decays), so it is never stale when the
+                // ship becomes a hull; a hull-drawn Full ship bursts on the smoothed vector, a hull-drawn Mid ship on
+                // its raw rail thrust; dots never (the puffs are a hull section). The main plume keeps the raw
+                // ThrustLocalG. Rotation puffs (SDD 55 4.4, Q16, Q20): a Full ship's smoother steps on the AI's
+                // post-step angular rate converted to the drawn hull frame (NpcDrawnHullRate: the AI's ecliptic frame
+                // is the drawn hull's mirror image, H1), so a lane flip or U-turn puffs at its start and stop with the
+                // couple that turns the drawn hull; a time jump re-seeds both smoothers (NaN, seeded from this
+                // sample); a Mid ship has no angular rate and no rotation puff. Commands only for a hull inside the
+                // burst gate (SDD 55 4.6, 7: its full-strength puff over BURST_CPU_GATE_PX x k), so a farther hull
+                // takes the placement pass's idle path (no BurstFloats, no packing, outside the upload range)
+                if (mInputs.bThrusterBursts)
+                {
+                    const bool bBurstHull = SOLThruster::NpcHasBurstCommands(state.RenderTier != NPC_RENDER_POINT,
+                        viewDistanceSquaredM2, mInputs.BurstGateM);
+                    if (view.Attitudes != nullptr)
+                    {
+                        FSOLNpcAttitudeFragment& attitude = view.Attitudes[entity];
+                        const FVector3f unset(std::numeric_limits<float>::quiet_NaN());
+                        attitude.BurstThrustLocalG = SOLThruster::SmoothBurstThrustByWeight(
+                            mInputs.bReseedBurstRotation ? unset : attitude.BurstThrustLocalG, ship.ThrustLocalG,
+                            mBurstWeight);
+                        const FSOLAngularAccelStep rotation = SOLThruster::SmoothAngularAccelByWeight(
+                            mInputs.bReseedBurstRotation ? unset : attitude.BurstRateEmaRadPerS,
+                            SOLThruster::NpcDrawnHullRate(attitude.AngularVelocityRadPerS), mInputs.RealDeltaS,
+                            SOL::Thruster::BURST_SMOOTHING_TAU_S, mBurstWeight);
+                        attitude.BurstRateEmaRadPerS = rotation.RateEmaRadPerS;
+                        if (bBurstHull)
+                        {
+                            ship.BurstCommands = SOLThruster::TranslationBursts(attitude.BurstThrustLocalG,
+                                static_cast<float>(SOL::Thruster::BURST_MIN_G),
+                                static_cast<float>(SOL::Thruster::BURST_REF_G));
+                            SOLThruster::SetShipRotationBursts(ship.BurstCommands, rotation.AccelRadPerS2);
+                        }
+                    }
+                    else if (bBurstHull)
+                    {
+                        ship.BurstCommands = SOLThruster::TranslationBursts(ship.ThrustLocalG,
+                            static_cast<float>(SOL::Thruster::BURST_MIN_G),
+                            static_cast<float>(SOL::Thruster::BURST_REF_G));
+                    }
                 }
             }
         }

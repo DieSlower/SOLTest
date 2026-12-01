@@ -202,7 +202,7 @@ floored at 1 device px per point (R1) and the whole flame faded by its on-screen
 between `4 V` and `V` (R2, R3). The glow keeps its own rule below. Consequence at Low / Medium / High: open question
 R10-Q3.
 
-- **SUPERSEDED by SDD 54 Q7 (issue #54, 2026-11-27):** the flame (ribbon) of an NPC now follows its own pixel rule on every CPU ship with thrust data, including dot-drawn and not-drawn ones; the glow stays a hull section. The Q27 text below is the original rule, kept as history.
+- **SUPERSEDED by SDD 54 Q7 (issue #54, 2026-11-27):** the flame (ribbon) of an NPC now follows its own pixel rule on every CPU ship with thrust data, including dot-drawn and not-drawn ones; the glow stays a hull section. [SDD 55 Q6: the glow's pixel fade edges scale with the graphics quality factor, so the glow is gone where a hull becomes a dot at every preset, not only at Epic.] The Q27 text below is the original rule, kept as history.
 - **The rule (Q27):** plumes and gas bursts appear **only on ships drawn with a hull mesh** (mesh tier or instanced
   hull). **Dot-drawn ships (CPU or GPU points) get none**; there is no plume on points. On hull-drawn ships, the plume's
   own on-screen pixel size decides the fade and visibility of cone and glow. A hull-drawn ship needs thrust data (Mid
@@ -218,6 +218,13 @@ R10-Q3.
   20,000-hull budget) has no hull instance and no plume (Q27).
 
 ### 4.6 Gas bursts (Q7, scope increase)
+
+**As built in issue #55 (SDD 55, which supersedes this section where they differ):** the bursts come from a shared set of
+14 RCS jets for translation and rotation (the 6 ports of Q31 are replaced), the NPC source is smoothed with tau 0.1 s
+(Q30's 0.25 s is replaced), the player's puff translation is smoothed with the same EMA (Q8's "no extra smoothing" holds
+for the flame only), the look is a lit translucent cold gas with an emissive ambient floor of 0.4, the pixel fade edges
+scale with the graphics quality factor (so does the glow's), and NPC hulls get commands only inside the Collect burst gate
+(1 px x the quality factor). The text below is the original SDD 51 design.
 
 - **Who (Q27, Q30):** the player and NPCs **drawn with a hull** (never dots), shown by the same pixel rule on the
   burst's own length.
@@ -688,7 +695,7 @@ from the existing `QualityPreset` (Q12).
 - **Q7 Non-forward thrust:** reverse, lateral and vertical thrust show clear gas bursts (short, nearly transparent puffs,
   visually different from the main flame) for the player and NPCs. NPC per-direction thrust is derived from the
   acceleration vector (velocity change in the ship frame) on all drawn ships. Section 4.6; see Q27, Q30-Q32.
-- **Q8 Player sampling:** the time-weighted mean of the step's substeps, no extra smoothing, tuned in 51f.
+- **Q8 Player sampling:** the time-weighted mean of the step's substeps, no extra smoothing, tuned in 51f. [SDD 55: kept for the flame; the player's gas-burst puffs use the NPCs' 0.1 s EMA.]
 - **Q9 Ramp:** blue-white to 2.5 G, a smoothstep to yellow-white at 3 G, linear in G to red-orange at `G_REF`; colours
   from the mock-up the user chose (section 4.3).
 - **Q10 War power:** two floats, colour `c` and brightness `b`; War power forces `c` to 1 while `b` follows the real G.
@@ -730,9 +737,9 @@ from the existing `QualityPreset` (Q12).
 - **Q29 Cinematic ribbons (superseded by R4, section 11.1):** now no count or distance cap at any preset, only the
   pixel rule. Old answer: no cap at all for every ship within 5 km. The frame-spike risk is a note (section 9).
 - **Q30 NPC burst acceleration:** only ships with a drawn hull, smoothed over about 0.25 s, evaluated in the existing
-  Collect pass (no extra pass), profiled in 51g.
+  Collect pass (no extra pass), profiled in 51g. [SDD 55 Q2: superseded, tau = 0.1 s.]
 - **Q31 Burst ports:** a fixed per-hull port table in `SOLConstants.h`: a bow pair plus 4 side ports (stern ports dropped) (reverse =
-  bow ports, lateral = side ports, vertical = top / bottom ports).
+  bow ports, lateral = side ports, vertical = top / bottom ports). [SDD 55 Q13: superseded by the 14-jet table; the bow pair, the fixed table in `SOLConstants.h` and no stern ports stay.]
 - **Q32 Burst size:** very small next to the main plume, a few metres: about 5 m on a 30 m hull (hull length / 6),
   opacity may scale with G, clamped at 1.5 G; tuned in 51f.
 - **Q33 Glow floor:** 1 px (matches the pixel rule), replacing the 1.2 px draft.

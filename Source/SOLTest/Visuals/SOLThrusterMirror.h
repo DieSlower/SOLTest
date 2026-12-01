@@ -24,9 +24,11 @@ struct FSOLThrusterMaterialVectors
     FVector4f Fade;             // (cone low px, cone high px, reference height px, 0)
     FVector4f Glow;             // (diameter in nozzle radii, min drawn px, emissive, reference height px)
     FVector4f GlowFade;         // (low px, high px, 0, 0)
-    FVector4f Burst;            // (max opacity, flicker Hz, flicker depth, emissive)
+    FVector4f Burst;            // (max opacity, pulse Hz, pulse depth, jet phase step)
     FVector4f BurstShape;       // (base radius, tail radius in burst lengths, low px, high px)
     FLinearColor BurstColour;
+    FVector4f BurstLife;        // (life min s, life max s, minimum impulse, pulse gate 0 / 1)
+    float BurstAmbient;         // Lit puffs' ambient floor (scalar ThrusterBurstAmbient)
     FVector4f Flame;            // (flame length factor, tail width ratio, sharp low px, sharp high px)
     FVector4f Ribbon;           // Strip pool: (min width px, texels per flame, flames per block, points per flame)
 };
@@ -72,11 +74,14 @@ namespace SOLThrusterMirror
         v.GlowFade = FVector4f(static_cast<float>(T::GLOW_FADE_LOW_PX), static_cast<float>(T::GLOW_FADE_HIGH_PX), 0.0f,
             0.0f);
         v.Burst = FVector4f(static_cast<float>(T::BURST_MAX_OPACITY), static_cast<float>(T::BURST_FLICKER_HZ),
-            static_cast<float>(T::BURST_FLICKER_DEPTH), static_cast<float>(T::BURST_EMISSIVE));
+            static_cast<float>(T::BURST_FLICKER_DEPTH), static_cast<float>(T::BURST_JET_PHASE_STEP));
         v.BurstShape = FVector4f(static_cast<float>(T::BURST_BASE_RADIUS_LENGTHS),
             static_cast<float>(T::BURST_TAIL_RADIUS_LENGTHS), static_cast<float>(T::CONE_FADE_LOW_PX),
             static_cast<float>(T::CONE_FADE_HIGH_PX));
         v.BurstColour = T::BURST_COLOUR;
+        v.BurstLife = FVector4f(static_cast<float>(T::BURST_LIFE_MIN_S), static_cast<float>(T::BURST_LIFE_MAX_S),
+            static_cast<float>(T::BURST_MIN_IMPULSE), T::BURST_PULSE_GATE ? 1.0f : 0.0f);
+        v.BurstAmbient = static_cast<float>(T::BURST_AMBIENT_FLOOR);
         v.Flame = FVector4f(static_cast<float>(T::FLAME_LENGTH_FACTOR), static_cast<float>(T::FLAME_TAIL_WIDTH_RATIO),
             static_cast<float>(T::FLAME_SHARP_LOW_PX), static_cast<float>(T::FLAME_SHARP_HIGH_PX));
         v.Ribbon = FVector4f(static_cast<float>(T::RIBBON_MIN_WIDTH_PX), static_cast<float>(T::RIBBON_TEXELS_PER_TRAIL),
@@ -277,5 +282,171 @@ namespace SOLThrusterMirror
     inline float LodAlpha(const float px, const float lowPx, const float highPx)
     {
         return FMath::Clamp((px - lowPx) / (highPx - lowPx), 0.0f, 1.0f);
+    }
+
+    // Issue #55 gas bursts (SDD 55 sections 4.7, 4.9, contract 55): the burst stage of Shaders/Private/SOLThruster.ush
+    // (SOLTH_UnpackJetField, SOLTH_UnpackJetPair, SOLTH_JetStrength, SOLTH_JetPhase, SOLTH_BurstVertex's pixel alpha,
+    // SOLTH_BurstOpacity), copied statement for statement. The shader's float compares are fast math (DXC without
+    // -Gis may fold a NaN test), so its NaN / infinity guards are bit tests (IsFinite); the mirror runs the same test
+
+    // Returns true unless the float's exponent bits are all set (NaN or infinite), a bit test that fast math cannot
+    // fold (SOLTH_IsFinite)
+    inline bool IsFinite(const float value)
+    {
+        uint32 bits;
+        FMemory::Memcpy(&bits, &value, sizeof(bits));
+        return (bits & 0x7f800000u) != 0x7f800000u;
+    }
+
+    // Returns a 12-bit sign-magnitude field's value in [-1, 1]: the sign bit (LEVELS + 1) set means negative
+    // (SOLTH_UnpackJetField)
+    inline float UnpackJetField(const float field)
+    {
+        const float signBit = static_cast<float>(SOL::Thruster::BURST_PACK_LEVELS + 1);
+        const float negative = field >= signBit ? 1.0f : 0.0f;
+        return (field - signBit * negative) * (1.0f - 2.0f * negative)
+            / static_cast<float>(SOL::Thruster::BURST_PACK_LEVELS);
+    }
+
+    // Returns the (translation, rotation) pair of a packed float, rounded to the nearest integer first (an exact
+    // round, never floor(x + 0.5), which ties up above 2^23); zero for a negative, NaN or infinite value or one above
+    // BASE^2 - 1 (SOLTH_UnpackJetPair)
+    inline FVector2f UnpackJetPair(const float packed)
+    {
+        const float base = static_cast<float>(SOL::Thruster::BURST_PACK_BASE);
+        if (!IsFinite(packed) || !(packed >= 0.0f) || !(packed <= base * base - 1.0f))
+        {
+            return FVector2f::ZeroVector;
+        }
+
+        // std::round ties away from zero, HLSL round to even: they differ only on an exact half, which the CPU never
+        // writes (PackJetPair gives integers)
+        const float whole = std::round(packed);
+        const float translationField = std::floor(whole / base);
+        const float rotationField = whole - translationField * base;
+        return FVector2f(UnpackJetField(translationField), UnpackJetField(rotationField));
+    }
+
+    // Returns a jet's intensity from its jet code (jetIndex x 64 + rotation x 8 + translation, rounded to the nearest
+    // integer) and the packed CUSTOM_JETS_X / _Y / _Z floats: saturate(max(0, T . f) + max(0, W . r)), 0 under
+    // minImpulse (equal fires); 0 for a negative, NaN or out-of-range code (SOLTH_JetStrength)
+    inline float JetStrength(const float jetCode, const FVector3f& packed, const float minImpulse)
+    {
+        // An idle ship (all three packed pairs 0, most hulls) fires no jet: skip the decode
+        if (packed.X == 0.0f && packed.Y == 0.0f && packed.Z == 0.0f)
+        {
+            return 0.0f;
+        }
+        if (!IsFinite(jetCode) || !(jetCode >= 0.0f) || !(jetCode < 2048.0f))
+        {
+            return 0.0f;
+        }
+        const int32 code = static_cast<int32>(jetCode + 0.5f);
+        const int32 translationCode = code % 8;
+        const int32 rotationCode = (code / 8) % 8;
+        const FVector2f jetsX = UnpackJetPair(packed.X);
+        const FVector2f jetsY = UnpackJetPair(packed.Y);
+        const FVector2f jetsZ = UnpackJetPair(packed.Z);
+
+        // The translation demand: 1 reverse, 2 lateral +, 3 lateral -, 4 vertical +, 5 vertical -
+        float translation = 0.0f;
+        if (translationCode == 1)
+        {
+            translation = jetsX.X;
+        }
+        else if (translationCode == 2)
+        {
+            translation = jetsY.X;
+        }
+        else if (translationCode == 3)
+        {
+            translation = -jetsY.X;
+        }
+        else if (translationCode == 4)
+        {
+            translation = jetsZ.X;
+        }
+        else if (translationCode == 5)
+        {
+            translation = -jetsZ.X;
+        }
+
+        // The rotation demand: 1 roll +, 2 roll -, 3 pitch +, 4 pitch -, 5 yaw +, 6 yaw -
+        float rotation = 0.0f;
+        if (rotationCode == 1)
+        {
+            rotation = jetsX.Y;
+        }
+        else if (rotationCode == 2)
+        {
+            rotation = -jetsX.Y;
+        }
+        else if (rotationCode == 3)
+        {
+            rotation = jetsY.Y;
+        }
+        else if (rotationCode == 4)
+        {
+            rotation = -jetsY.Y;
+        }
+        else if (rotationCode == 5)
+        {
+            rotation = jetsZ.Y;
+        }
+        else if (rotationCode == 6)
+        {
+            rotation = -jetsZ.Y;
+        }
+        const float u = FMath::Min(FMath::Max(translation, 0.0f) + FMath::Max(rotation, 0.0f), 1.0f);
+        return u < minImpulse ? 0.0f : u;
+    }
+
+    // Returns a jet's pulse phase frac(shipPhase + jetIndex x step); the ship phase for a negative or NaN index
+    // (SOLTH_JetPhase)
+    inline float JetPhase(const float shipPhase, const float jetIndex, const float step)
+    {
+        if (!(jetIndex >= 0.0f))
+        {
+            return shipPhase;
+        }
+        const float turns = shipPhase + jetIndex * step;
+        return turns - std::floor(turns);
+    }
+
+    // Returns the pixel alpha of SOLTH_BurstVertex for a puff burstLengthM x strength long at distanceCm: the linear
+    // fade of its true length in reference px across burstShape.zw (the quality-scaled edges); 0 for no length, 1 at
+    // distance 0 (the shader's "very close" branch)
+    inline float BurstVertexAlpha(const float burstLengthM, const float strength, const float distanceCm,
+        const float focalRefPx, const FVector4f& burstShape)
+    {
+        const float lengthM = burstLengthM * strength;
+        if (!(lengthM > 0.0f))
+        {
+            return 0.0f;
+        }
+        const float lengthPx = distanceCm > 0.0f ? focalRefPx * lengthM * 100.0f / distanceCm : 1.0e30f;
+        return LodAlpha(lengthPx, burstShape.Z, burstShape.W);
+    }
+
+    // Returns a burst pixel's opacity (SOLTH_BurstOpacity): interp0 = (t along, radial fraction, pixel alpha, strength
+    // u), burst = ThrusterBurst (max opacity, pulse Hz, pulse depth, jet phase step), life = ThrusterBurstLife (min s,
+    // max s, minimum impulse, pulse gate 0 / 1). The gas leaves the port over the puff's life lerp(min, max, u), so the
+    // pulse is read at its emission time timeS - t x life (bands carried outward); the optional pulse-width gate keeps
+    // the pixel only while the pulse cycle is at or under u. Facing 1 - r^2 (a finite slope at the silhouette); along,
+    // a smoothstep fade-in from 0 at the port over the first fifth, then linear to the tip
+    inline float BurstOpacity(const FVector4f& interp0, const float noise, const float jetPhase, const float timeS,
+        const FVector4f& burst, const FVector4f& life)
+    {
+        const float t = interp0.X;
+        const float u = interp0.W;
+        const float facing = Unit(1.0f - interp0.Y * interp0.Y);
+        const float rise = Unit(t * 5.0f);
+        const float along = Unit(1.0f - t) * rise * rise * (3.0f - 2.0f * rise);
+        const float lifeS = FMath::Lerp(life.X, life.Y, Unit(u));
+        const float cycleTurns = (timeS - t * lifeS) * burst.Y + jetPhase;
+        const float cycle = cycleTurns - std::floor(cycleTurns);
+        const float pulse = 1.0f - burst.Z * (0.5f + 0.5f * std::sin(6.2831853f * cycle));
+        const float gate = life.W > 0.5f ? (u >= cycle ? 1.0f : 0.0f) : 1.0f;
+        return burst.X * u * interp0.Z * facing * along * FMath::Lerp(0.35f, 1.0f, Unit(noise)) * pulse * gate;
     }
 }

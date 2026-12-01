@@ -303,6 +303,18 @@ NPC ships by their size on screen (issue #54): the same battle ship seen from th
 
 The jump map with 1M NPC ships (issue #54): the map is exempt from the 1 px rule and keeps its 2 px dots, so the whole population shows as the bright ring of dots around the inner planets even though every ship is far under a pixel at this scale.
 
+![Player ship thruster gas bursts](Docs/Images/55-player-gas-bursts.gif)
+
+The player ship's maneuvering jets (issue #55): 14 cold-gas jets (a bow pair, fore and aft side jets left, right, up and down, and four roll jets) fire short grey-white puffs for every translation and rotation command. The same jets serve both, only switched on in a different order, and there is no glow at the ports because these are gas, not fire.
+
+![NPC ships puffing while they turn](Docs/Images/55-npc-turn-puffs.gif)
+
+NPC hull-drawn ships fire the same puffs while they maneuver. Puffs are smoothed over 0.1 s, so a command change never pops, and they hide above 1x time warp.
+
+![Reverse thrust bow puffs](Docs/Images/55-player-reverse-bow-puffs.png)
+
+Reversing: the two bow jets fire forward-pointing puffs to brake the ship.
+
 ## Development effort
 
 <!-- METRICS:BEGIN -->
@@ -310,11 +322,11 @@ Measured from the Claude Code session logs by `Tools/Metrics/update_metrics.py`;
 
 | Metric | So far |
 |---|---|
-| Work time (wall-clock) | 186.7 h |
-| Time spent answering questions | 13.4 h |
-| Tokens | 10,090.9M |
-| Notional API price | $3,934 |
-| Subagents dispatched | 742 |
+| Work time (wall-clock) | 199.2 h |
+| Time spent answering questions | 14.1 h |
+| Tokens | 10,542.6M |
+| Notional API price | $4,109 |
+| Subagents dispatched | 774 |
 <!-- METRICS:END -->
 
 ## Documentation map

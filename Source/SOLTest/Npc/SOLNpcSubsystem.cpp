@@ -176,6 +176,10 @@ namespace
     TAutoConsoleVariable<int32> CVarNpcCombat(TEXT("sol.Npc.Combat"), 1,
         TEXT("NPC-vs-NPC combat: 1 on, 0 off"));
 
+    // sol.ThrusterBursts: the gas-burst puffs on or off (A/B profiling, SDD 55 4.10, the R9 precedent)
+    TAutoConsoleVariable<int32> CVarSOLThrusterBursts(SOL::THRUSTER_BURSTS_CVAR, 1,
+        TEXT("Thruster gas bursts: 1 on, 0 writes every burst value as 0 and skips the burst smoothers"));
+
     // sol.Npc.BattleShips <n>: sets the battle ship count and respawns the population
     FAutoConsoleCommandWithWorldAndArgs GNpcBattleShipsCommand(TEXT("sol.Npc.BattleShips"),
         TEXT("sol.Npc.BattleShips <n>: NPC battle ships near the player (respawns the population)"),
@@ -1550,15 +1554,18 @@ void USOLNpcSubsystem::Update()
     const FVector3d viewpointM = Anchor->GetViewpointM();
     const double railTimeS = SOLNpcRail::RailTimeS(SimClock->GetClock().GetSecondsSinceJ2000(),
         mEpochSecondsSinceJ2000);
+
+    // A clock set this frame (a time jump): the lane network rebuilds and the rotation-puff smoothers re-seed
+    const bool bClockSet = SimClock->GetTimeSetCount() != mSeenClockTimeSetCount;
+    mSeenClockTimeSetCount = SimClock->GetTimeSetCount();
     if (USOLLaneTrafficSubsystem* laneTraffic = GetWorld()->GetSubsystem<USOLLaneTrafficSubsystem>())
     {
         // The lane network's epoch (SDD 53 5.3): nothing while the epoch holds, a step per new epoch, a rebuild on
         // a jump (a clock set, even within the catch-up limit, or a move past it). Then the ship blocks follow it
         // (53c2b): releases and episode takes after a step, an exact re-share after a rebuild, before the frame and
         // the windows are built from the columns
-        if (SimClock->GetTimeSetCount() != mSeenClockTimeSetCount)
+        if (bClockSet)
         {
-            mSeenClockTimeSetCount = SimClock->GetTimeSetCount();
             laneTraffic->MarkNetworkTimeJump();
         }
         StepLaneBlocks(laneTraffic->AdvanceNetwork(SimClock->GetClock().GetSecondsSinceJ2000()));
@@ -1633,6 +1640,11 @@ void USOLNpcSubsystem::Update()
     inputs.RenderHysteresis = mOptions.RenderHysteresis;
     inputs.GroupOpenStartRailS = mGroupOpenStartRailS;
     inputs.GroupCloseRailS = mGroupCloseRailS;
+    inputs.RealDeltaS = realDeltaS;
+    // Gas bursts are hidden above 1x warp like the space dust (M5), so the smoothers unset and re-seed back at 1x
+    inputs.bThrusterBursts = AreThrusterBurstsEnabled()
+        && SOLThruster::BurstsShownAtWarp(SimClock->GetClock().GetWarpFactor());
+    inputs.bReseedBurstRotation = bClockSet;
     TierProcessor->SetOutputs(&mDistancesM, &mCpuShips);
 
     // Runs one tier-processor pass with its own processing context (commands flush when it ends)
@@ -1681,6 +1693,7 @@ void USOLNpcSubsystem::Update()
     const USOLSettingsSubsystem* settings = USOLSettingsSubsystem::Get(this);
     const double qualityScale = SOLLaneNetwork::LaneTunnelQualityScale(settings != nullptr
         ? settings->GetSavedValues().QualityPreset : SOL::NPC_TUNNEL_QUALITY_REFERENCE_PRESET);
+    inputs.BurstGateM = SOLThruster::NpcBurstGateM(SOL::Thruster::NPC_HULL_LENGTH_M, focalRefPx, qualityScale);
     const double meshNominalM = SOLNpcPixel::TierRadiusM(SOL::NPC_HULL_BOUNDING_DIAMETER_M, focalRefPx,
         mOptions.MeshMinPx, qualityScale, inputs.MidRadiusM);
     const double hullNominalM = SOLNpcPixel::TierRadiusM(SOL::NPC_HULL_BOUNDING_DIAMETER_M, focalRefPx,
@@ -1711,6 +1724,12 @@ void USOLNpcSubsystem::Update()
     UpdateFullAi(realDeltaS);
     const double fullAiS = FPlatformTime::Seconds();
     runTierPass(ESOLNpcTierPass::Collect);
+    ++mBurstFrame.CollectCount;
+    mBurstFrame.RealDeltaS = realDeltaS;
+    mBurstFrame.bThrusterBursts = inputs.bThrusterBursts;
+    mBurstFrame.bReseedRotation = inputs.bReseedBurstRotation;
+    mBurstFrame.BurstGateM = inputs.BurstGateM;
+    mBurstFrame.ViewpointM = viewpointM;
     const double endS = FPlatformTime::Seconds();
 
     // Statistics
@@ -1743,6 +1762,13 @@ void USOLNpcSubsystem::Update()
 
     mOnNpcsUpdated.Broadcast();
     LogStats(realDeltaS);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether the thruster gas bursts are on (sol.ThrusterBursts, game thread only)
+bool USOLNpcSubsystem::AreThrusterBurstsEnabled()
+{
+    return CVarSOLThrusterBursts.GetValueOnGameThread() != 0;
 }
 
 //////////////////////////////////////////////////////////////////////////

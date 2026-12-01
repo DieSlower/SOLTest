@@ -300,6 +300,7 @@ void USOLShipSubsystem::SetState(const FSOLShipState& state)
     FSOLShipStateFragment& fragment = mEntityManager->GetFragmentDataChecked<FSOLShipStateFragment>(mPlayerShip);
     fragment.State = state;
     fragment.ContactBodyIndex = INDEX_NONE;
+    ++mTeleportCount;
     Anchor->SetObserverPositionM(SOLRender::EclipticToUnreal(state.PositionM));
 
     // A teleport can change the anchor, and with it the reference frame; re-resolve it now, not at the next step
@@ -546,6 +547,7 @@ void USOLShipSubsystem::StepShips(const float realDeltaSeconds)
         UpdateHeldLaneFinish(inputs);
         FlightProcessor->SetFrameInputs(inputs);
         mLastWarpFactor = inputs.WarpFactor;
+        mLastStepRealDeltaS = realDeltaSeconds;
         UE::Mass::FProcessingContext context(*mEntityManager, realDeltaSeconds);
         context.SetCommandBuffer(mCommandBuffer);
         UE::Mass::Executor::Run(*FlightProcessor, context);

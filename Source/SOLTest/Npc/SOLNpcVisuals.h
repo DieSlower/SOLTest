@@ -50,10 +50,12 @@ class USOLSettingsSubsystem;
  * - Mesh: a small pool of static mesh components for the closest ships; a slot that changes ship resets its scene
  *   velocity, so it has no motion vector from the previous owner.
  * - Plumes (SDD 51, part 51c): both hull layers draw the thruster hull meshes, whose plume, glow and burst sections
- *   read per-ship floats (SOL::ThrusterMaterialParams: c, b, the true plume length; bursts zero until 51g) from the
- *   instance custom data (ISMs) or the custom primitive data (pool), written in the placement pass from each ship's
- *   ThrustLocalG; only instances with a plume this frame or last are rewritten. Dot-drawn ships get no floats (the
- *   glow is a hull section, SDD 54 4.7); the material fades and collapses a section by its true pixel size.
+ *   read per-ship floats (SOL::ThrusterMaterialParams: c, b, the burst phase and the three packed jet pairs, SDD 55
+ *   4.9) from the instance custom data (ISMs) or the custom primitive data (pool), written in the placement pass from
+ *   each ship's ThrustLocalG and BurstCommands (BurstFloats, ThrusterCustomData); only instances with a plume or a
+ *   puff this frame or last are rewritten. Dot-drawn ships get no floats (the glow and puffs are hull sections, SDD 54
+ *   4.7); the material fades and collapses a section by its true pixel size, the burst and glow edges scaled by the
+ *   quality factor through one shared material instance each (SDD 55 Q4, Q6).
  *   sol.NpcPlumes 0 draws the plain shapes (A/B). The thruster flames are fed from the same pass for every ship with
  *   flame data, dot-drawn and hidden ones included (their own pixel rule, SDD 54 4.7, Q7).
  * - Lane lines (SDD 38): each lane with ships is a pair of flowing dashed hologram lines, one world-space ribbon mesh
@@ -124,11 +126,29 @@ public:
 
     // Reads the plume floats the component drawing a CPU ship (index into USOLNpcSubsystem::GetCpuShips) holds since
     // the last redraw: its hull instance's custom data or its pool mesh's custom primitive data (SDD 51 section 4.10);
-    // false for a ship not drawn with a hull (verification, -SOLSmokeThruster)
+    // false for a ship not drawn with a hull (verification, -SOLSmokeThruster). Only c and b: float 2 is the burst
+    // phase since issue #55 (LengthM is returned 0)
     bool GetPushedPlume(int32 cpuShipIndex, FSOLPlumeInstance& outPlume) const;
+
+    // Copies all SOL::ThrusterMaterialParams::CUSTOM_DATA_FLOATS per-ship floats the component drawing a CPU ship holds
+    // since the last redraw into outFloats (which must hold that many); false as GetPushedPlume (verification)
+    bool GetPushedThrusterFloats(int32 cpuShipIndex, TArrayView<float> outFloats) const;
 
     // Returns the 1080p-reference focal length the last redraw judged the plumes' pixel size with (verification)
     double GetPlumeFocalRefPx() const { return mPlumeFocalRefPx; }
+
+    // Returns the quality factor k the last redraw scaled the burst and glow pixel fades with (SDD 55 4.6, Q4, Q6;
+    // verification)
+    double GetThrusterQualityScale() const { return mThrusterQualityScale; }
+
+    // Returns the burst and glow material instances the hull layers draw with (verification; null before BeginPlay or
+    // with a material missing)
+    UMaterialInstanceDynamic* GetBurstMaterial() const { return BurstMaterial; }
+    UMaterialInstanceDynamic* GetGlowMaterial() const { return GlowMaterial; }
+
+    // Counts the Burst and Glow slots of both hull ISMs and the pool meshes (outSlots) and those not drawn with the
+    // shared instance (outWrong); verification
+    void CountThrusterMaterialSlots(int32& outSlots, int32& outWrong) const;
 
     // Returns whether the GPU far layer component is shown since the last redraw (SDD 54 4.6; verification)
     bool IsFarLayerShown() const { return mIsFarLayerShown; }
@@ -202,6 +222,13 @@ private:
     // shapes (sol.NpcPlumes 0, the A/B baseline); a switch back on rewrites every instance's plume floats
     void ApplyPlumeMeshes(bool bPlumes);
 
+    // Sets the burst and glow material instances on the Burst and Glow slots of both hull ISMs and the mesh pool (a
+    // mesh without the slot, the plain shapes, is skipped)
+    void ApplyThrusterMaterials();
+
+    // Rewrites the burst and glow instances' pixel-fade edges for a quality factor, only when it changed (SDD 55 4.6)
+    void UpdateThrusterFades(double qualityScale);
+
     // Writes the plume floats of the hull instances this frame or last frame had a plume on (the union of both
     // nonzero ranges; every instance outside it already holds zeros)
     void UploadHullPlumes(int32 faction, int32 range);
@@ -247,6 +274,12 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> CpuPointMaterial;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> BurstMaterial;   // M_SOLThrusterBurst, quality-scaled fade (SDD 55 Q4)
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> GlowMaterial;    // M_SOLThrusterGlow, quality-scaled fade (SDD 55 Q6)
 
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> RailTexture;
@@ -310,6 +343,8 @@ private:
     FIntPoint mPlumeWrittenRange[2] = { FIntPoint(1, 0), FIntPoint(1, 0) }; // Last frame's: outside it every
                                                                             // instance holds zeros
     double mPlumeFocalRefPx = 0.0;                    // 1080p-reference focal length of the last redraw
+    double mThrusterQualityScale = 1.0;               // The last redraw's quality factor k (SDD 55 4.6)
+    double mAppliedFadeQualityScale = 0.0;            // k the material fades were last written for (0 = never)
     bool mArePlumeMeshes = true;                      // The thruster hull meshes are applied (sol.NpcPlumes)
     TArray<int32> mLaneShipCounts;                    // Lane ships per group column of the population (SDD 38 D13)
     TArray<FVector4f> mLaneWindowTexels;              // Per lane slot: this frame's row 6 texel (scratch, SDD 53 5.4)

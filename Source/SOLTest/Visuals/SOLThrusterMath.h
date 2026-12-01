@@ -160,6 +160,34 @@ struct FSOLHullThrusters
     FSOLNozzle Nozzles[2];
 };
 
+// The six per-ship burst commands (SDD 55 section 4.2): translation strengths (Reverse in [0, 1], Lateral right minus
+// left and Vertical up minus down in [-1, 1]) and rotation strengths (Roll, Pitch, Yaw in [-1, 1], SDD 2 signs)
+struct FSOLBurstInstance
+{
+    float Reverse = 0.0f;
+    float Lateral = 0.0f;
+    float Vertical = 0.0f;
+    float Roll = 0.0f;
+    float Pitch = 0.0f;
+    float Yaw = 0.0f;
+};
+
+// One step of the rotation smoother (SDD 55 section 4.4): the smoothed angular rate and the smoothed angular
+// acceleration
+struct FSOLAngularAccelStep
+{
+    FVector3f RateEmaRadPerS = FVector3f::ZeroVector;
+    FVector3f AccelRadPerS2 = FVector3f::ZeroVector;
+};
+
+// The hulls that carry a jet table (SDD 55 section 4.2)
+enum class ESOLBurstHull : uint8
+{
+    NpcCone,
+    NpcBox,
+    Player
+};
+
 // Pure math of the issue #51 thruster plume (SDD 51 sections 4.2-4.9, 11.2, contract
 // Docs/Plans/51-thruster-math-contract.md): the plume scalars and colour ramp, shock diamonds, the hull-frame thrust and
 // its burst axes, the pixel-size rule, the one-piece flame (profile, gas-parcel spine, pixel envelope), quality scaling,
@@ -210,14 +238,10 @@ namespace SOLThruster
 
     // Returns the plume floats of a hull-drawn ship (part 51c, R10): PlumeColourScalar, PlumeBrightness and PlumeLengthM
     // of the true hull length; all zero when the plume is off, when the nozzle glow's true diameter
-    // GLOW_DIAMETER_NOZZLE_RADII r_n is under GLOW_FADE_LOW_PX on screen (PixelLength; the glow's alpha is 0 there) and
-    // for a non-finite or non-positive nozzle radius, distance or focal length
+    // GLOW_DIAMETER_NOZZLE_RADII r_n is at or under GLOW_FADE_LOW_PX on screen (PixelLength; the glow's alpha is 0
+    // there) and for a non-finite or non-positive nozzle radius, distance or focal length
     SOLTEST_API FSOLPlumeInstance PlumeInstance(double gMain, bool bWarPower, double hullLengthM, double nozzleRadiusM,
         double distanceM, double focalRefPx);
-
-    // Writes a ship's per-ship floats in the SOL::ThrusterMaterialParams layout into out (at most out.Num()): c, b and
-    // the true plume length, the three burst floats zero (gas bursts are part 51g)
-    SOLTEST_API void PlumeCustomData(const FSOLPlumeInstance& plume, TArrayView<float> out);
 
     // Returns the main and burst axes of a hull-frame thrust in G; a non-finite component zeroes its own two axes
     SOLTEST_API FSOLThrustAxes ThrustAxes(const FVector3f& thrustLocalG);
@@ -331,6 +355,20 @@ namespace SOLThruster
     SOLTEST_API double NpcThrustGateM(double hullLengthM, double nozzleRadiusM, double focalRefPx, bool bFlames,
         double vanishPx);
 
+    // Returns the Collect pass's NPC burst gate (SDD 55 4.6, 7): f BurstLengthM(L_hull, 1) / (BURST_CPU_GATE_PX x k),
+    // the distance at which a full-strength puff is BURST_CPU_GATE_PX x k reference px long; only hulls strictly inside
+    // it get burst commands. A k that is not positive or finite reads as 1 (as BurstFloats); 0 for a bad length or
+    // focal
+    SOLTEST_API double NpcBurstGateM(double hullLengthM, double focalRefPx, double qualityScale);
+
+    // Returns whether the Collect pass writes burst commands for an NPC (SDD 55 4.6, 7): a hull-drawn ship (not a dot)
+    // strictly inside the burst gate (squared distance below the squared gate); false for a gate that is not positive
+    // and any NaN input. Inline, as Collect calls it per ship
+    FORCEINLINE bool NpcHasBurstCommands(const bool bHullDrawn, const double distanceSquaredM2, const double burstGateM)
+    {
+        return bHullDrawn && burstGateM > 0.0 && distanceSquaredM2 < burstGateM * burstGateM;
+    }
+
     // Returns whether the Collect pass gives an NPC its flame data (heading, top and plume thrust; SDD 54 section 4.7,
     // Q7): a live ship strictly inside the thrust gate (squared distance below the squared gate), however its hull is
     // drawn (mesh, instanced, dot or hidden); false for a dead ship, a gate that is not positive and any NaN input
@@ -413,9 +451,124 @@ namespace SOLThruster
     // Y right, Z top); zero for a non-finite input (part 51d: each flight substep's thrust, then FSOLThrustMean)
     SOLTEST_API FVector3d ShipThrustLocalMps2(const FQuat4d& orientation, const FVector3d& thrustWorldMps2);
 
-    // Returns the player's plume floats (PlumeInstance of the forward G on the PLAYER_HULL_LENGTH_M hull) and hull
-    // light (visible when bLightEnabled and PlumeBrightness of the forward G > 0, PlumeLightIntensity of it with
-    // PLAYER_LIGHT_MAX_INTENSITY_CD, PlumeLightColour of the plume's c; not cut by the pixel size) (part 51d)
+    // Returns the player's plume floats (PlumeInstance of the forward G on the PLAYER_HULL_LENGTH_M hull, its glow gate
+    // scaled by the quality factor as the material's fade edges, Q6) and hull light (visible when bLightEnabled and
+    // PlumeBrightness of the forward G > 0, PlumeLightIntensity of it with PLAYER_LIGHT_MAX_INTENSITY_CD,
+    // PlumeLightColour of the plume's c; not cut by the pixel size) (part 51d)
     SOLTEST_API FSOLPlayerPlume PlayerPlume(const FVector3f& thrustLocalG, bool bWarPower, double distanceM,
-        double focalRefPx, bool bLightEnabled);
+        double focalRefPx, bool bLightEnabled, double qualityScale);
+
+    // Issue #55 gas bursts (SDD 55 sections 4.2-4.9, contract Docs/Plans/55-thruster-gas-bursts-contract.md): the
+    // burst sources' smoothing, the 14-jet table and mixing, the ship-level pixel gate, the packed per-ship floats.
+    // Hull frame X nose, Y right, Z top; rotation in SDD 2 axes (X roll, Y pitch, Z yaw)
+
+    // The smoothers' "unset" state (seed from the next sample) is a vector of quiet NaNs, built at its call sites with
+    // the splat constructor FVector3f(quiet_NaN). That constructor runs the engine's NaN diagnostic, which exists only
+    // when ENABLE_NAN_DIAGNOSTIC is on (UnrealMathUtility.h: UE_BUILD_DEBUG builds only); there logOrEnsureNanError
+    // logs one error per call site, or ensures with GEnsureOnNANDiagnostic set, on this deliberate sentinel. Development, Test and Shipping builds compile it
+    // out. Accepted as is (no unset flag: it would grow the attitude fragment and SDD 55 7's memory figures)
+
+    // Returns the EMA weight of one step, 1 - exp(-dt / tau)
+    SOLTEST_API double BurstSmoothingWeight(double dtS, double tauS);
+
+    // Returns previous + (current - previous) x BurstSmoothingWeight(dt, tau), componentwise (any units)
+    SOLTEST_API FVector3f SmoothBurstThrust(const FVector3f& previous, const FVector3f& current, double dtS,
+        double tauS);
+
+    // Returns previous + (current - previous) x weight with a precomputed BurstSmoothingWeight (one per frame), under
+    // the same finite-value rules as SmoothBurstThrust; a weight that is not positive (or NaN) keeps previous, >= 1
+    // takes current
+    SOLTEST_API FVector3f SmoothBurstThrustByWeight(const FVector3f& previous, const FVector3f& current,
+        double weight);
+
+    // Returns the EMA of the angular rate and the smoothed angular acceleration (newEma - previousEma) / dt, or
+    // (rate - previousEma) / tau at dt 0 (SDD 55 section 4.4)
+    SOLTEST_API FSOLAngularAccelStep SmoothAngularAccel(const FVector3f& previousRateEma, const FVector3f& rateRadPerS,
+        double dtS, double tauS);
+
+    // Returns SmoothAngularAccel with a precomputed BurstSmoothingWeight(dtS, tauS) (one per frame), bit for bit; dtS
+    // and tauS still decide the seed, pause and degenerate cases
+    SOLTEST_API FSOLAngularAccelStep SmoothAngularAccelByWeight(const FVector3f& previousRateEma,
+        const FVector3f& rateRadPerS, double dtS, double tauS, double weight);
+
+    // Returns whether gas bursts are shown at a time-warp factor: at 1x only (finite and at most 1), as the space dust
+    SOLTEST_API bool BurstsShownAtWarp(double warpFactor);
+
+    // Returns a Full NPC's AI angular rate (SDD 2 signs on its right-handed ecliptic attitude, local Y left) in the
+    // drawn hull frame (Unreal axes, local Y right, SDD 2 signs): (-roll, pitch, -yaw)
+    SOLTEST_API FVector3f NpcDrawnHullRate(const FVector3d& aiRateRadPerS);
+
+    // Writes RotationBursts of an angular acceleration on the shared Q16 references (SOL::Thruster::BURST_ROT_*) into
+    // the commands' Roll, Pitch and Yaw (the player and every Full NPC); translation fields kept
+    SOLTEST_API void SetShipRotationBursts(FSOLBurstInstance& commands, const FVector3f& angularAccelRadPerS2);
+
+    // Returns the translation strengths of a hull-frame thrust (G); rotation fields 0
+    SOLTEST_API FSOLBurstInstance TranslationBursts(const FVector3f& burstLocalG, float minG, float refG);
+
+    // Returns the rotation strengths (Roll, Pitch, Yaw) of an angular acceleration against a per-axis reference
+    SOLTEST_API FVector3f RotationBursts(const FVector3f& angularAccelRadPerS2, const FVector3f& refRadPerS2,
+        float minFraction, float refFraction);
+
+    // Returns a jet's translation code; -1 for an index out of range
+    SOLTEST_API int32 BurstJetTranslation(int32 jetIndex);
+
+    // Returns a jet's rotation code; -1 for an index out of range
+    SOLTEST_API int32 BurstJetRotation(int32 jetIndex);
+
+    // Returns a jet's UV5.y jet code, jetIndex x 64 + rotation x 8 + translation; -1 for an index out of range
+    SOLTEST_API int32 JetCode(int32 jetIndex);
+
+    // Returns a jet's unit hull-frame gas direction; zero out of range
+    SOLTEST_API FVector3f BurstJetGasDir(int32 jetIndex);
+
+    // Returns a jet's port position in the hull frame, metres, from the constants
+    SOLTEST_API FVector3d BurstJetPortM(ESOLBurstHull hull, int32 jetIndex);
+
+    // Returns one jet's intensity clamp(max(0, T . f_i) + max(0, W . r_i), 0, 1); 0 under minImpulse and out of range
+    SOLTEST_API float JetIntensity(int32 jetIndex, const FSOLBurstInstance& commands, float minImpulse);
+
+    // Writes all jets' intensities into out (at most out.Num(), BURST_JET_COUNT values)
+    SOLTEST_API void MixJets(const FSOLBurstInstance& commands, float minImpulse, TArrayView<float> out);
+
+    // Returns the largest jet intensity of the commands
+    SOLTEST_API float MaxJetIntensity(const FSOLBurstInstance& commands, float minImpulse);
+
+    // Returns a puff's life from its intensity, lerp(minS, maxS, saturate(u))
+    SOLTEST_API float PuffLifetimeS(float strength, float minS, float maxS);
+
+    // Returns the ship-level gate: the commands (clamped, NaN as 0) or all zero when the largest jet puff is at or
+    // under the quality-scaled low edge, f (L_hull / 6) MaxJetIntensity / d <= CONE_FADE_LOW_PX x qualityScale
+    SOLTEST_API FSOLBurstInstance BurstFloats(const FSOLBurstInstance& commands, double hullLengthM, double distanceM,
+        double focalRefPx, double qualityScale, float minImpulse);
+
+    // Returns the player's burst values: BurstFloats of TranslationBursts and RotationBursts with the player constants
+    SOLTEST_API FSOLBurstInstance PlayerBursts(const FVector3f& thrustLocalG, const FVector3f& angularAccelRadPerS2,
+        double distanceM, double focalRefPx, double qualityScale);
+
+    // Returns a ship's flicker phase in [0, 1) from its population index
+    SOLTEST_API float BurstPhase(int32 npcIndex);
+
+    // Returns the burst material's ThrusterBurstShape at a quality factor
+    SOLTEST_API FVector4f BurstShapeVector(double qualityScale);
+
+    // Returns the glow material's ThrusterGlowFade at a quality factor
+    SOLTEST_API FVector4f GlowFadeVector(double qualityScale);
+
+    // Returns PlumeInstance with the glow gate scaled by the quality factor (Q6): zero when the glow is at or under
+    // GLOW_FADE_LOW_PX x qualityScale; a zero, negative, NaN or infinite factor reads as 1
+    SOLTEST_API FSOLPlumeInstance PlumeInstance(double gMain, bool bWarPower, double hullLengthM, double nozzleRadiusM,
+        double distanceM, double focalRefPx, double qualityScale);
+
+    // Returns the packed per-axis pair (Q15): sign-magnitude 12-bit translation x BURST_PACK_BASE + rotation
+    SOLTEST_API float PackJetPair(float translation, float rotation);
+
+    // Returns the (translation, rotation) pair of a packed float
+    SOLTEST_API FVector2f UnpackJetPair(float packed);
+
+    // Returns whether a ship's per-ship floats are not all idle (the ranged upload's key)
+    SOLTEST_API bool HasThrusterFloats(const FSOLPlumeInstance& plume, const FSOLBurstInstance& bursts);
+
+    // Writes the per-ship floats in the SOL::ThrusterMaterialParams layout, at most out.Num()
+    SOLTEST_API void ThrusterCustomData(const FSOLPlumeInstance& plume, const FSOLBurstInstance& bursts,
+        float burstPhase, TArrayView<float> out);
 }

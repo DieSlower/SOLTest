@@ -26,6 +26,7 @@
 #include "SOLConstants.h"
 #include "SOLTest.h"
 #include "Targeting/SOLTargetingSubsystem.h"
+#include "Traffic/SOLLaneNetworkMath.h"
 #include "UI/SOLActionListWidget.h"
 #include "UI/SOLHudFormat.h"
 #include "UI/SOLOverlayMenuWidget.h"
@@ -49,6 +50,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/InputSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
@@ -331,6 +333,11 @@ void ASOLShipPawn::BeginPlay()
         mSmokePlayerThruster = MakeUnique<FSOLPlayerThrusterSmoke>();
         mSmokePlayerThruster->Start(*this);
     }
+    else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_THRUSTER_LOOK))
+    {
+        mSmokeThrusterLook = MakeUnique<FSOLThrusterLookSmoke>();
+        mSmokeThrusterLook->Start(*this);
+    }
     else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_RIBBON_PARITY))
     {
         mSmokeRibbonParity = MakeUnique<FSOLThrusterRibbonParitySmoke>();
@@ -435,6 +442,7 @@ void ASOLShipPawn::BeginPlay()
     if (mSmokeInput.IsValid() || mSmokeHud.IsValid() || mSmokeMap.IsValid() || mSmokeMapPick.IsValid()
         || mSmokeNpcLanes.IsValid() || mSmokeNpcTunnel.IsValid() || mSmokeNpcTraffic.IsValid()
         || mSmokeNpcPixel.IsValid() || mSmokeThruster.IsValid() || mSmokePlayerThruster.IsValid()
+        || mSmokeThrusterLook.IsValid()
         || mSmokeRibbonParity.IsValid()
         || mSmokeLaneMerge.IsValid() || mSmokeAutoLanes.IsValid() || mSmokeLaneRoute.IsValid()
         || mSmokeMapAlign.IsValid() || mSmokeRoute.IsValid() || mSmokeRouteOverlay.IsValid()
@@ -506,6 +514,7 @@ void ASOLShipPawn::EndPlay(const EEndPlayReason::Type endPlayReason)
     mSmokeNpcPixel.Reset();
     mSmokeThruster.Reset();
     mSmokePlayerThruster.Reset();
+    mSmokeThrusterLook.Reset();
     mSmokeRibbonParity.Reset();
     mSmokeLaneMerge.Reset();
     mSmokeAutoLanes.Reset();
@@ -576,6 +585,10 @@ void ASOLShipPawn::Tick(const float deltaSeconds)
     if (mSmokePlayerThruster.IsValid() && mSmokePlayerThruster->Update(*this, deltaSeconds))
     {
         mSmokePlayerThruster.Reset();
+    }
+    if (mSmokeThrusterLook.IsValid() && mSmokeThrusterLook->Update(*this, deltaSeconds))
+    {
+        mSmokeThrusterLook.Reset();
     }
     if (mSmokeRibbonParity.IsValid() && mSmokeRibbonParity->Update(*this, deltaSeconds))
     {
@@ -1008,6 +1021,11 @@ void ASOLShipPawn::NotifyControllerChanged()
     CreateInputObjects();
     RemoveMappingContext();
 
+    // A possess (or unpossess) re-seeds the rotation and translation puff smoothers, so the next sample shows no false
+    // puff (SDD 55 4.4)
+    mBurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN());
+    mBurstThrustEmaG = FVector3f(std::numeric_limits<float>::quiet_NaN());
+
     APlayerController* playerController = Cast<APlayerController>(GetController());
     if (playerController == nullptr)
     {
@@ -1108,6 +1126,7 @@ void ASOLShipPawn::UpdateViewportFocus()
     if (mSmokeInput.IsValid() || mSmokeHud.IsValid() || mSmokeMap.IsValid() || mSmokeMapPick.IsValid()
         || mSmokeNpcLanes.IsValid() || mSmokeNpcTunnel.IsValid() || mSmokeNpcTraffic.IsValid()
         || mSmokeNpcPixel.IsValid() || mSmokeThruster.IsValid() || mSmokePlayerThruster.IsValid()
+        || mSmokeThrusterLook.IsValid()
         || mSmokeRibbonParity.IsValid()
         || mSmokeLaneMerge.IsValid() || mSmokeAutoLanes.IsValid() || mSmokeLaneRoute.IsValid()
         || mSmokeMapAlign.IsValid() || mSmokeRoute.IsValid() || mSmokeRouteOverlay.IsValid()
@@ -1576,8 +1595,33 @@ void ASOLShipPawn::BuildShipMesh()
     ThrusterMesh->SetupAttachment(ShipRoot);
     ThrusterMesh->RegisterComponent();
     float plume[SOL::ThrusterMaterialParams::CUSTOM_DATA_FLOATS];
-    SOLThruster::PlumeCustomData(FSOLPlumeInstance(), MakeArrayView(plume));
+    SOLThruster::ThrusterCustomData(FSOLPlumeInstance(), FSOLBurstInstance(),
+        static_cast<float>(SOL::Thruster::PLAYER_BURST_PHASE), MakeArrayView(plume));
     ThrusterMesh->SetCustomPrimitiveDataFloatArray(0, MakeArrayView(plume));
+
+    // The player's own burst and glow instances (SDD 55 Q5, Q6: the same quality-scaled fade edges as the NPCs'),
+    // created once and set on the mesh's Burst and Glow slots; the edges are written on the first update
+    namespace P = SOL::ThrusterMaterialParams;
+    UMaterialInterface* burstBase = LoadObject<UMaterialInterface>(nullptr, SOL::Paths::THRUSTER_BURST_MATERIAL);
+    UMaterialInterface* glowBase = LoadObject<UMaterialInterface>(nullptr, SOL::Paths::THRUSTER_GLOW_MATERIAL);
+    ThrusterBurstMaterial = burstBase != nullptr ? UMaterialInstanceDynamic::Create(burstBase, this) : nullptr;
+    ThrusterGlowMaterial = glowBase != nullptr ? UMaterialInstanceDynamic::Create(glowBase, this) : nullptr;
+    const int32 burstSlot = ThrusterMesh->GetMaterialIndex(FName(P::SLOT_BURST));
+    const int32 glowSlot = ThrusterMesh->GetMaterialIndex(FName(P::SLOT_GLOW));
+    if (ThrusterBurstMaterial != nullptr && burstSlot != INDEX_NONE)
+    {
+        ThrusterMesh->SetMaterial(burstSlot, ThrusterBurstMaterial);
+    }
+    if (ThrusterGlowMaterial != nullptr && glowSlot != INDEX_NONE)
+    {
+        ThrusterMesh->SetMaterial(glowSlot, ThrusterGlowMaterial);
+    }
+    if (ThrusterBurstMaterial == nullptr || ThrusterGlowMaterial == nullptr || burstSlot == INDEX_NONE
+        || glowSlot == INDEX_NONE)
+    {
+        UE_LOG(LogSOL, Error, TEXT("ShipPawn %s: thruster burst / glow instances not set (slots %d / %d)"), *GetName(),
+            burstSlot, glowSlot);
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1623,8 +1667,9 @@ void ASOLShipPawn::FollowShip()
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Drives the thruster mesh's plume floats and the hull light from the step's thrust that the ship was just placed with
-// (War power colour while the order flies; the light gated by quality and VR, Q28); sol.PlayerPlume 0 hides both
+// Drives the thruster mesh's plume and gas-burst floats and the hull light from the step's thrust and angular rate that
+// the ship was just placed with (War power colour while the order flies; the light gated by quality and VR, Q28; the
+// bursts per SDD 55 4.4-4.6); sol.PlayerPlume 0 hides them all
 void ASOLShipPawn::UpdateThrusterPlume()
 {
     if (ThrusterMesh == nullptr || PlumeLight == nullptr)
@@ -1640,6 +1685,10 @@ void ASOLShipPawn::UpdateThrusterPlume()
     if (!bShown)
     {
         mPlayerPlume = FSOLPlayerPlume();
+        mPlayerBursts = FSOLBurstInstance();
+        mBurstAngularAccel = FVector3f::ZeroVector;
+        mBurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN()); // Re-seeded when shown again
+        mBurstThrustEmaG = FVector3f(std::numeric_limits<float>::quiet_NaN());
         PlumeLight->SetVisibility(false);
         return;
     }
@@ -1659,13 +1708,26 @@ void ASOLShipPawn::UpdateThrusterPlume()
     const double distanceM = FVector::Dist(Camera->GetComponentLocation(), GetActorLocation()) / SOL::METERS_TO_CM;
     mPlumeThrustG = Ships->GetThrustLocalG();
     const bool bWarPower = Ships->IsAutopilotWarPower();
-    mPlayerPlume = SOLThruster::PlayerPlume(mPlumeThrustG, bWarPower, distanceM,
-        SOLThruster::FocalRefPx(Camera->FieldOfView, aspect), bLightEnabled);
+    const double focalRefPx = SOLThruster::FocalRefPx(Camera->FieldOfView, aspect);
+
+    // The applied preset's quality factor (SDD 55 4.5, 4.6) scales both materials' fade edges (written on a change
+    // only), the glow's CPU gate (Q6, as the material's edge) and the bursts' ship-level gate, as for the NPCs (Q5: no
+    // player exemption)
+    const double qualityScale = SOLLaneNetwork::LaneTunnelQualityScale(Settings != nullptr
+        ? Settings->GetSavedValues().QualityPreset : SOL::NPC_TUNNEL_QUALITY_REFERENCE_PRESET);
+    mPlayerPlume = SOLThruster::PlayerPlume(mPlumeThrustG, bWarPower, distanceM, focalRefPx, bLightEnabled,
+        qualityScale);
     FeedThrusterRibbons(distanceM, bWarPower);
 
-    // Floats to the render thread only when they change; the light likewise
+    // Gas bursts
+    UpdateThrusterFades(qualityScale);
+    UpdateBurstSunlight();
+    mPlayerBursts = UpdatePlayerBursts(distanceM, focalRefPx, qualityScale);
+
+    // Floats to the render thread only when they change (the fixed player flicker phase, Q7); the light likewise
     float plume[SOL::ThrusterMaterialParams::CUSTOM_DATA_FLOATS];
-    SOLThruster::PlumeCustomData(mPlayerPlume.Plume, MakeArrayView(plume));
+    SOLThruster::ThrusterCustomData(mPlayerPlume.Plume, mPlayerBursts,
+        static_cast<float>(SOL::Thruster::PLAYER_BURST_PHASE), MakeArrayView(plume));
     const TArray<float>& pushed = ThrusterMesh->GetCustomPrimitiveData().Data;
     if (pushed.Num() < SOL::ThrusterMaterialParams::CUSTOM_DATA_FLOATS
         || FMemory::Memcmp(pushed.GetData(), plume, sizeof(plume)) != 0)
@@ -1680,6 +1742,98 @@ void ASOLShipPawn::UpdateThrusterPlume()
     {
         PlumeLight->SetIntensity(mPlayerPlume.LightIntensityCd);
         PlumeLight->SetLightColor(mPlayerPlume.LightColour);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns this frame's gas-burst values: translation from the step's hull-frame thrust and rotation from the angular
+// acceleration, both smoothed over the flight step's real delta with tau 0.1 s like the NPCs' (SDD 55 4.4, Q2, Q16;
+// the flame keeps the raw thrust); zero with sol.ThrusterBursts 0
+FSOLBurstInstance ASOLShipPawn::UpdatePlayerBursts(const double distanceM, const double focalRefPx,
+    const double qualityScale)
+{
+    // A teleport (jump, placement) or a pilot reset (jump arrival, spawn) re-seeds the smoothers: no false puff
+    if (Ships->GetTeleportCount() != mSeenBurstTeleportCount
+        || Ships->GetPilotResetCount() != mSeenBurstPilotResetCount)
+    {
+        mSeenBurstTeleportCount = Ships->GetTeleportCount();
+        mSeenBurstPilotResetCount = Ships->GetPilotResetCount();
+        mBurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN());
+        mBurstThrustEmaG = FVector3f(std::numeric_limits<float>::quiet_NaN());
+    }
+    // Off, or the last flight step ran above 1x warp (hidden like the space dust, M5; a long warp substep may also set
+    // the nose kinematically with no spin, SOLFlight's FlyGuidance): not stepped, so they are re-seeded back at 1x
+    if (!USOLNpcSubsystem::AreThrusterBurstsEnabled()
+        || !SOLThruster::BurstsShownAtWarp(Ships->GetLastStepWarpFactor()))
+    {
+        mBurstRateEmaRadPerS = FVector3f(std::numeric_limits<float>::quiet_NaN());
+        mBurstThrustEmaG = FVector3f(std::numeric_limits<float>::quiet_NaN());
+        mBurstAngularAccel = FVector3f::ZeroVector;
+        return FSOLBurstInstance();
+    }
+
+    // The real delta the flight step that produced this rate and thrust ran over (its world-tick delta); a NaN
+    // translation smoother takes the step's thrust as its seed (no grow-in, as the NPCs' M6)
+    const double deltaS = Ships->GetLastStepRealDeltaS();
+    const FSOLAngularAccelStep rotation = SOLThruster::SmoothAngularAccel(mBurstRateEmaRadPerS,
+        FVector3f(Ships->GetState().AngularVelocityRadPerS), deltaS, SOL::Thruster::BURST_SMOOTHING_TAU_S);
+    mBurstRateEmaRadPerS = rotation.RateEmaRadPerS;
+    mBurstAngularAccel = rotation.AccelRadPerS2;
+    mBurstThrustEmaG = SOLThruster::SmoothBurstThrust(mBurstThrustEmaG, mPlumeThrustG, deltaS,
+        SOL::Thruster::BURST_SMOOTHING_TAU_S);
+    return SOLThruster::PlayerBursts(mBurstThrustEmaG, mBurstAngularAccel, distanceM, focalRefPx, qualityScale);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Writes the ship's sunlight transmittance (ASOLBodyVisuals, every body and ring shadow) to the burst material's
+// sunlight scalar when it changed, so the lit puffs darken to the ambient floor in planet shadow (M1); NPCs keep 1
+void ASOLShipPawn::UpdateBurstSunlight()
+{
+    if (ThrusterBurstMaterial == nullptr)
+    {
+        return;
+    }
+
+    // The body visuals actor is found once (searched again about once a second while missing)
+    if (!mBodyVisuals.IsValid() && --mBodyVisualsSearchFrames <= 0)
+    {
+        mBodyVisualsSearchFrames = SOL::Thruster::PLAYER_BODY_VISUALS_SEARCH_FRAMES;
+        for (TActorIterator<ASOLBodyVisuals> it(GetWorld()); it; ++it)
+        {
+            mBodyVisuals = *it;
+            break;
+        }
+    }
+    const double transmittance = mBodyVisuals.IsValid() ? mBodyVisuals->GetShipSunTransmittance() : 1.0;
+    const float sunlight = FMath::IsFinite(transmittance) ? static_cast<float>(FMath::Clamp(transmittance, 0.0, 1.0))
+        : 1.0f;
+    if (sunlight != mAppliedBurstSunlight)
+    {
+        mAppliedBurstSunlight = sunlight;
+        ThrusterBurstMaterial->SetScalarParameterValue(SOL::ThrusterMaterialParams::BURST_SUNLIGHT, sunlight);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Rewrites the thruster mesh's burst and glow fade edges for a quality factor, only when it changed (SDD 55 4.6)
+void ASOLShipPawn::UpdateThrusterFades(const double qualityScale)
+{
+    if (qualityScale == mAppliedFadeQualityScale)
+    {
+        return;
+    }
+    mAppliedFadeQualityScale = qualityScale;
+    namespace P = SOL::ThrusterMaterialParams;
+    if (ThrusterBurstMaterial != nullptr)
+    {
+        const FVector4f shape = SOLThruster::BurstShapeVector(qualityScale);
+        ThrusterBurstMaterial->SetVectorParameterValue(P::BURST_SHAPE, FLinearColor(shape.X, shape.Y, shape.Z,
+            shape.W));
+    }
+    if (ThrusterGlowMaterial != nullptr)
+    {
+        const FVector4f fade = SOLThruster::GlowFadeVector(qualityScale);
+        ThrusterGlowMaterial->SetVectorParameterValue(P::GLOW_FADE, FLinearColor(fade.X, fade.Y, fade.Z, fade.W));
     }
 }
 

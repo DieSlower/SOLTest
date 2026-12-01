@@ -816,7 +816,10 @@ namespace SOLMenuText
             "Boost ({Boost}) is a switch: it stays on until you press it again, black out, jump or respawn. "
             "Your two engine plumes show the main engine's thrust: longer and brighter with more G, blue-white at "
             "normal thrust, yellow-white at full forward thrust (3 G) and red-orange beyond, as with boost, and always "
-            "red-orange while a War Power Move flies. They also light your hull, except at the Low graphics quality."),
+            "red-orange while a War Power Move flies. They also light your hull, except at the Low graphics quality. "
+            "Reverse, sideways and vertical thrust, and the start and stop of a turn, show short grey-white gas puffs "
+            "from small jets on the hull; they fade in and out over a fraction of a second, keep pulsing while a menu "
+            "is open, and are hidden while time runs faster than normal."),
         TEXT("The autopilot (AUTO) flies you to a body and hands back to assisted flight when it arrives. Any thrust, "
             "roll, mouse steering or stop spin of yours takes control back in assisted flight at once, as does "
             "{ToggleAssist}; a key already held when the autopilot starts counts only after you let it go. With NPC "
@@ -985,7 +988,8 @@ namespace SOLMenuText
             "from about 4 pixels across and as detailed models from about 16, so their hulls appear only within a "
             "few kilometres. An NPC ship shows a blue-white engine plume while its main engine burns and the "
             "plume is long enough to see, even when the ship itself is only a dot; it goes dark "
-            "while the ship coasts or flips over mid-lane. "
+            "while the ship coasts or flips over mid-lane. Ships drawn as a hull also show the small gas puffs when "
+            "they thrust sideways, reverse or turn, if the puffs are long enough to see. "
             "Ctrl+F2 shows or hides the stats overlay. "
             "Ctrl+F1 does the same as Esc, for "
             "Play-In-Editor, where Esc stops the game."),

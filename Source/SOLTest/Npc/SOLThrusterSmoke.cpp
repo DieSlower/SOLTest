@@ -16,11 +16,13 @@
 #include "Ship/SOLShipSubsystem.h"
 #include "SOLConstants.h"
 #include "SOLTest.h"
+#include "Traffic/SOLLaneNetworkMath.h"
 #include "Traffic/SOLLaneTrafficMath.h"
 #include "UI/SOLUiProfileCapture.h"
 #include "Universe/SOLAnchorSubsystem.h"
 #include "Universe/SOLBodyRegistrySubsystem.h"
 #include "Universe/SOLRenderPlacement.h"
+#include "Universe/SOLSimClockSubsystem.h"
 #include "Visuals/SOLThrusterMath.h"
 #include "Visuals/SOLThrusterRibbons.h"
 
@@ -33,6 +35,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -68,11 +71,92 @@ namespace
     constexpr double THRSMOKE_MID_TOLERANCE = 0.02;          // P1: b against the rail G's brightness, Mid ships...
     constexpr double THRSMOKE_FULL_TOLERANCE = 0.10;         // ...and Full ships (their AI acceleration added)
     constexpr double THRSMOKE_EDGE_BAND = 0.1;               // P5: ships within 10 % of the 0.5 px cut are skipped
-    constexpr float THRSMOKE_FLOAT_TOLERANCE = 1.0e-4f;      // P5: pushed c and b against the expected floats...
-    constexpr float THRSMOKE_LENGTH_TOLERANCE = 1.0e-3f;     // ...and the plume length (relative)
+    constexpr float THRSMOKE_FLOAT_TOLERANCE = 1.0e-4f;      // P5: pushed c and b against the expected floats (the
+                                                             // phase and packed jets must match exactly)
+    constexpr int32 THRSMOKE_BURSTS_SETTLE_FRAMES = 2;       // P6d: frames after sol.ThrusterBursts 0 before scanning
+    constexpr double THRSMOKE_HANDOVER_PUFF_ALPHA = 0.17;    // P7: a full puff's alpha at the hull promotion at most
+                                                             // this on every preset (SDD 55 4.6: 0.16)
+    constexpr double THRSMOKE_HANDOVER_SPREAD = 1.0e-6;      // ...and the same on every preset within this
+    constexpr double THRSMOKE_HANDOVER_ANCHOR_REL = 0.01;    // P7: the switch distance against the live hull radius
+    constexpr double THRSMOKE_TIME_JUMP_S = 60.0;            // P8f: the clock set's step (sim seconds)
+    constexpr int32 THRSMOKE_TIME_JUMP_AT_FRAME = 10;        // P8f: the TimeJump phase frame that sets the clock...
+    constexpr int32 THRSMOKE_TIME_JUMP_FRAMES = 40;          // ...and the phase's frames (30 scanned after the set)
+    constexpr double THRSMOKE_ROT_WARM_S = 1.0;              // P8b: a late-seeded shadow is compared after this (10
+                                                             // tau: its seed error decays to e^-10)
+    constexpr float THRSMOKE_ROT_TOLERANCE = 0.02f;          // P8b: rotation commands against the oracle's
+    constexpr int32 THRSMOKE_ROT_STEADY_FRAMES = 30;         // P8e: a rate held this many frames...
+    constexpr double THRSMOKE_ROT_STEADY_S = 0.5;            // ...and this long, summed real deltas, not frames x the
+                                                             // current delta (5 tau: a class's largest angular
+                                                             // acceleration, 8 rad/s^2, decays to 0.054, under 5 % of
+                                                             // the reference)...
+    constexpr double THRSMOKE_ROT_STEADY_FRACTION = 0.25;    // ...changing under this fraction of the 5 % puff
+                                                             // threshold per second is a steady turn
+    constexpr double THRSMOKE_ROT_TURNING_RADPS = 0.02;      // P8e: the rate counted as turning
+    constexpr int32 THRSMOKE_MIN_SHIP_FRAMES = 10;           // P6b, P8a: fewer ship-frames than this fail
+    constexpr int32 THRSMOKE_MIN_SEEDS = 3;                  // P8c: fewer first samples than this fail
+    constexpr int32 THRSMOKE_MIN_PAIRS = 2;                  // P8d: fewer opposite-sign couple pairs than this fail
+    constexpr double THRSMOKE_SEED_OUT_S = 0.5;              // P8c sweep: each cycle beyond the flame reach this
+                                                             // long...
+    constexpr double THRSMOKE_SEED_IN_S = 1.5;               // ...then back at the spawn view this long (over P8e's
+                                                             // 0.5 s steady hold, so P8e also covers steady turns soon
+                                                             // after the smoothers re-seed on re-entry)...
+    constexpr int32 THRSMOKE_SEED_CYCLES = 3;                // ...this many times
+    constexpr double THRSMOKE_SEED_OUT_REACH = 2.0;          // The jump out: this many times the farthest of the flame
+                                                             // reach, the glow gate and the hull radius
+    constexpr double THRSMOKE_FLIP_LEAD_MIN_S = 3.5;         // P8g: the Flip window opens this long after the pick at
+    constexpr double THRSMOKE_FLIP_LEAD_MAX_S = 5.5;         // the earliest (after the settle) and the latest
+    constexpr double THRSMOKE_FLIP_SCAN_S = 6.0;             // ...and is scanned this long from the settle's end
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether any of a ship's six burst values is not 0
+    bool ThrusterSmokeHasBurst(const FSOLBurstInstance& bursts)
+    {
+        return bursts.Reverse != 0.0f || bursts.Lateral != 0.0f || bursts.Vertical != 0.0f || bursts.Roll != 0.0f
+            || bursts.Pitch != 0.0f || bursts.Yaw != 0.0f;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether any of a ship's three translation burst values is not 0 (P6b judges translation only)
+    bool ThrusterSmokeHasTranslationBurst(const FSOLBurstInstance& bursts)
+    {
+        return bursts.Reverse != 0.0f || bursts.Lateral != 0.0f || bursts.Vertical != 0.0f;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a ship's rotation commands (Roll, Pitch, Yaw) as a vector
+    FVector3f ThrusterSmokeRotation(const FSOLBurstInstance& bursts)
+    {
+        return FVector3f(bursts.Roll, bursts.Pitch, bursts.Yaw);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the DRAWN hull's orientation (Unreal axes, local Y right) from its ecliptic heading and top: the basis
+    // the renderer draws (SOLLaneTraffic::HullRotation of the EclipticToUnreal vectors, y = z x x), not the AI's own
+    // right-handed ecliptic frame, which is its mirror image (H1)
+    FQuat4d ThrusterSmokeHullOrientation(const FVector3f& heading, const FVector3f& top)
+    {
+        return FQuat4d(SOLLaneTraffic::HullRotation(SOLRender::EclipticToUnreal(FVector3d(heading)),
+            SOLRender::EclipticToUnreal(FVector3d(top)))).GetNormalized();
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the drawn hull-frame angular rate (SDD 2 signs, X roll, Y pitch, Z yaw) that turns one drawn hull
+    // orientation into the next over dt: the inverse of SOLNewtonian::StepNewtonian's (-roll, -pitch, +yaw) rotation
+    // vector in Unreal axes (the player's convention, which the jet table's couples follow)
+    FVector3d ThrusterSmokeDerivedRate(const FQuat4d& previous, const FQuat4d& current, const double dtS)
+    {
+        FQuat4d delta = previous.Inverse() * current;
+        if (delta.W < 0.0)
+        {
+            delta = FQuat4d(-delta.X, -delta.Y, -delta.Z, -delta.W);
+        }
+        const FVector3d rotation = delta.ToRotationVector();
+        return FVector3d(-rotation.X, -rotation.Y, rotation.Z) / dtS;
+    }
 
     // The profile
     constexpr int32 THRSMOKE_PROFILE_PAIRS = 4;              // A/B pairs per view, ordered A B B A A B B A
+    constexpr double THRSMOKE_BATTLE_RIDE_M = 260.0;         // Profile battle view: the ride's distance above its ship
     constexpr int32 THRSMOKE_PROFILE_SETTLE_FRAMES = 60;     // After each switch (mesh change hitch)
     constexpr int32 THRSMOKE_PROFILE_FRAMES = 240;           // The stat dumpave window
     constexpr int32 THRSMOKE_PROFILE_TAIL_FRAMES = 30;       // Frames left for the dump to print
@@ -272,15 +356,54 @@ bool FSOLThrusterSmoke::Update(ASOLShipPawn& pawn, const float deltaSeconds)
     mTotalTimeS += realDeltaSeconds;
     ++mPhaseFrames;
 
+    // The battle ride re-picks a target that died (hidden) or left the CPU set (logged), so the view stays inside it
+    if ((mPhase == ESOLThrusterPhase::ProfileBattleSettle || mPhase == ESOLThrusterPhase::ProfileBattle)
+        && mTarget != INDEX_NONE)
+    {
+        const int32 cpu = FindCpuShip(mTarget);
+        if (cpu == INDEX_NONE || mNpcs->GetCpuShips()[cpu].bHidden != 0)
+        {
+            StartBattleRide();
+        }
+    }
+
     // The ride-along is pinned every frame once it started; the scans run every frame of their phase
     if (mTarget != INDEX_NONE)
     {
         PinRide();
     }
+    else if (mPhase == ESOLThrusterPhase::SeedSweep)
+    {
+        PinSeedSweep();
+    }
     if (mPhase == ESOLThrusterPhase::SpawnScan || mPhase == ESOLThrusterPhase::BurnScan
-        || mPhase == ESOLThrusterPhase::CoastScan)
+        || mPhase == ESOLThrusterPhase::CoastScan || mPhase == ESOLThrusterPhase::MidScan)
     {
         ScanFrame();
+    }
+    else if (mPhase == ESOLThrusterPhase::BurstsOff && mPhaseFrames > THRSMOKE_BURSTS_SETTLE_FRAMES)
+    {
+        ScanBurstsOff();
+    }
+    if (mPhase == ESOLThrusterPhase::TimeJump && mPhaseFrames == THRSMOKE_TIME_JUMP_AT_FRAME)
+    {
+        // P8f: a clock set (a time jump) a little ahead, once the shadows track again after the bursts-off phase; the
+        // next Collect pass re-seeds every rotation smoother
+        if (USOLSimClockSubsystem* clock = pawn.GetWorld()->GetSubsystem<USOLSimClockSubsystem>())
+        {
+            clock->SetJulianDate(FSOLSimClock::J2000JulianDate + (clock->GetClock().GetSecondsSinceJ2000()
+                + THRSMOKE_TIME_JUMP_S) / SOL::SECONDS_PER_DAY);
+        }
+    }
+    if (!mIsRibbons && !mIsProfile)
+    {
+        // The settles too: the ride moves the viewpoint, so ships are promoted or enter the plume gate (P8c seeds)
+        ScanRotation(mPhase == ESOLThrusterPhase::SpawnScan || mPhase == ESOLThrusterPhase::TimeJump
+            || mPhase == ESOLThrusterPhase::SeedSweep || mPhase == ESOLThrusterPhase::BurnSettle
+            || mPhase == ESOLThrusterPhase::BurnScan || mPhase == ESOLThrusterPhase::CoastSettle
+            || mPhase == ESOLThrusterPhase::CoastScan || mPhase == ESOLThrusterPhase::FlipSettle
+            || mPhase == ESOLThrusterPhase::FlipScan || mPhase == ESOLThrusterPhase::MidSettle
+            || mPhase == ESOLThrusterPhase::MidScan);
     }
 
     // The player's held inputs (thrust forward while yawing) every frame of its phase, the screenshot hold included
@@ -328,10 +451,12 @@ bool FSOLThrusterSmoke::Update(ASOLShipPawn& pawn, const float deltaSeconds)
             return false;
         }
     }
-    else if (mPhase == ESOLThrusterPhase::ProfileSpawn || mPhase == ESOLThrusterPhase::ProfileLane)
+    else if (mPhase == ESOLThrusterPhase::ProfileSpawn || mPhase == ESOLThrusterPhase::ProfileBattle
+        || mPhase == ESOLThrusterPhase::ProfileLane)
     {
-        if (!TickProfile(mPhase == ESOLThrusterPhase::ProfileSpawn ? TEXT("spawn") : TEXT("lane"), pawn.GetWorld(),
-            realDeltaSeconds))
+        const TCHAR* view = mPhase == ESOLThrusterPhase::ProfileSpawn ? TEXT("spawn")
+            : mPhase == ESOLThrusterPhase::ProfileBattle ? TEXT("battle") : TEXT("lane");
+        if (!TickProfile(view, pawn.GetWorld(), realDeltaSeconds))
         {
             return false;
         }
@@ -357,6 +482,20 @@ bool FSOLThrusterSmoke::Update(ASOLShipPawn& pawn, const float deltaSeconds)
             : mPhase == ESOLThrusterPhase::RibbonPlayer ? TEXT("ribbon_player")
             : mPhase == ESOLThrusterPhase::RibbonTurnSettle ? TEXT("ribbon_turn") : TEXT("ribbon_far");
         LogRibbons(name, THRSMOKE_RIBBON_FAR_LOG_M);
+        if (mPhase == ESOLThrusterPhase::RibbonTurnSettle)
+        {
+            // P6c in the ribbon run (reported): the U-turn ship's burst commands and pushed jet floats
+            const int32 cpu = FindCpuShip(mTarget);
+            float pushed[SOL::ThrusterMaterialParams::CUSTOM_DATA_FLOATS] = {};
+            const bool bPushed = cpu != INDEX_NONE && mVisuals->GetPushedThrusterFloats(cpu, MakeArrayView(pushed));
+            const FSOLBurstInstance commands = cpu != INDEX_NONE ? mNpcs->GetCpuShips()[cpu].BurstCommands
+                : FSOLBurstInstance();
+            UE_LOG(LogSOL, Log, TEXT("SmokeThruster P6c (reported): U-turn ship %d commands reverse %.3f lateral %.3f "
+                "vertical %.3f; pushed jets %s (%.0f, %.0f, %.0f)"), mTarget, commands.Reverse, commands.Lateral,
+                commands.Vertical, bPushed ? TEXT("read") : TEXT("not read"),
+                pushed[SOL::ThrusterMaterialParams::CUSTOM_JETS_X], pushed[SOL::ThrusterMaterialParams::CUSTOM_JETS_Y],
+                pushed[SOL::ThrusterMaterialParams::CUSTOM_JETS_Z]);
+        }
         TakeShot(name, !bFar);
         mIsShotTaken = true;
         mShotHoldS = THRSMOKE_RIBBON_SHOT_HOLD_S;
@@ -393,15 +532,15 @@ FSOLThrusterSmoke::ESOLThrusterPhase FSOLThrusterSmoke::NextPhase(const ESOLThru
     {
         return ESOLThrusterPhase::Done;
     }
-    if (phase == ESOLThrusterPhase::SpawnScan && mLane == INDEX_NONE)
+    if (phase == ESOLThrusterPhase::BurstsOff && mLane == INDEX_NONE)
     {
         return ESOLThrusterPhase::Done;
     }
-    if (phase == ESOLThrusterPhase::CoastScan || phase == ESOLThrusterPhase::ProfileLane)
+    if (phase == ESOLThrusterPhase::MidScan || phase == ESOLThrusterPhase::ProfileLane)
     {
         return ESOLThrusterPhase::Done;
     }
-    if (phase == ESOLThrusterPhase::ProfileSpawn && mLane == INDEX_NONE)
+    if (phase == ESOLThrusterPhase::ProfileBattle && mLane == INDEX_NONE)
     {
         return ESOLThrusterPhase::Done;
     }
@@ -416,8 +555,16 @@ double FSOLThrusterSmoke::GetPhaseDuration(const ESOLThrusterPhase phase)
     {
     case ESOLThrusterPhase::BurnSettle:
     case ESOLThrusterPhase::CoastSettle:
+    case ESOLThrusterPhase::FlipSettle:
+    case ESOLThrusterPhase::MidRespawn:
+    case ESOLThrusterPhase::MidSettle:
+    case ESOLThrusterPhase::ProfileBattleSettle:
     case ESOLThrusterPhase::ProfileLaneSettle:
         return THRSMOKE_SETTLE_S;
+    case ESOLThrusterPhase::SeedSweep:
+        return THRSMOKE_SEED_CYCLES * (THRSMOKE_SEED_OUT_S + THRSMOKE_SEED_IN_S);
+    case ESOLThrusterPhase::FlipScan:
+        return THRSMOKE_FLIP_SCAN_S;
     case ESOLThrusterPhase::Shot:
         return THRSMOKE_SHOT_S;
     case ESOLThrusterPhase::RibbonSpawn:
@@ -449,10 +596,14 @@ int32 FSOLThrusterSmoke::GetPhaseFrames(const ESOLThrusterPhase phase)
     case ESOLThrusterPhase::SpawnScan:
     case ESOLThrusterPhase::BurnScan:
     case ESOLThrusterPhase::CoastScan:
+    case ESOLThrusterPhase::MidScan:
         return THRSMOKE_SCAN_FRAMES;
     case ESOLThrusterPhase::PlumesOff:
     case ESOLThrusterPhase::PlumesOn:
+    case ESOLThrusterPhase::BurstsOff:
         return THRSMOKE_SWITCH_FRAMES;
+    case ESOLThrusterPhase::TimeJump:
+        return THRSMOKE_TIME_JUMP_FRAMES;
     default:
         return 0;
     }
@@ -481,6 +632,10 @@ void FSOLThrusterSmoke::EnterPhase(const ESOLThrusterPhase phase)
     case ESOLThrusterPhase::PlumesOn:
         ThrusterSmokeSetCvar(SOL::NPC_PLUME_CVAR, 1);
         break;
+    case ESOLThrusterPhase::BurstsOff:
+        mBurstsOnBefore = CountPushedPuffs();
+        ThrusterSmokeSetCvar(SOL::THRUSTER_BURSTS_CVAR, 0);
+        break;
     case ESOLThrusterPhase::Shot:
         TakeShot(TEXT("lane"));
         break;
@@ -488,22 +643,77 @@ void FSOLThrusterSmoke::EnterPhase(const ESOLThrusterPhase phase)
     {
         // A hull-drawn distance inside the glow's plume-float gate (at the default radii the Full radius lies beyond
         // both, so every hull checked here is a Full ship)
-        const FSOLNpcStats& stats = mNpcs->GetStats();
-        const double gateM = SOLThruster::PlumeMaxDistanceM(SOL::Thruster::GLOW_DIAMETER_NOZZLE_RADII
-            * SOL::Thruster::NPC_NOZZLE_RADIUS_M, mVisuals->GetPlumeFocalRefPx(), SOL::Thruster::GLOW_FADE_LOW_PX);
-        const double distanceM = THRSMOKE_COAST_VIEW_FRACTION * FMath::Min(stats.InstancedRadiusM, gateM);
-        UE_LOG(LogSOL, Log, TEXT("SmokeThruster: coast ride at %.0f m (Full radius %.0f m, hull radius %.0f m, plume "
-            "gate %.0f m)"), distanceM, stats.FullRadiusM, stats.InstancedRadiusM, gateM);
         const int32 target = PickTarget(false, false, THRSMOKE_COAST_HOLD_S, THRSMOKE_COAST_FRACTION);
         if (target == INDEX_NONE)
         {
             Check(TEXT("coast-target"), false, TEXT("no Earth-Mars lane ship holds Coast or Flip"));
             break;
         }
-        StartRide(target, distanceM);
+        StartRide(target, GetHullRideDistanceM());
+        break;
+    }
+    case ESOLThrusterPhase::SeedSweep:
+    {
+        // P8c: the jump out reaches beyond the flame reach, the glow gate and the hull radius of every ship near the
+        // spawn view (out of the ecliptic), so each return samples their Full hulls with flame data for the first time
+        const FSOLNpcStats& stats = mNpcs->GetStats();
+        const double glowGateM = SOLThruster::PlumeMaxDistanceM(SOL::Thruster::GLOW_DIAMETER_NOZZLE_RADII
+            * SOL::Thruster::NPC_NOZZLE_RADIUS_M, mVisuals->GetPlumeFocalRefPx(),
+            SOL::Thruster::GLOW_FADE_LOW_PX * mVisuals->GetThrusterQualityScale());
+        const double reachM = FMath::Max3(mNpcs->ViewPlumeGateM(), glowGateM, stats.InstancedRadiusM);
+        const FSOLShipState state = mShips->GetState();
+        mSeedOriginM = state.PositionM;
+        mSeedVelocityMps = state.VelocityMps;
+        mSeedRailS = mNpcs->GetRailFrame().RailTimeS;
+        mSeedOutM = SOLRender::EclipticToUnreal(FVector3d(0.0, 0.0, THRSMOKE_SEED_OUT_REACH * reachM));
+        mSeedReturns = 0;
+        mIsSeedOut = false;
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster: seed sweep, %d jumps of %.0f m out and back (flame reach %.0f m, glow "
+            "gate %.0f m, hull radius %.0f m)"), THRSMOKE_SEED_CYCLES, THRSMOKE_SEED_OUT_REACH * reachM,
+            mNpcs->ViewPlumeGateM(), glowGateM, stats.InstancedRadiusM);
+        break;
+    }
+    case ESOLThrusterPhase::FlipSettle:
+    {
+        // P8g: a ship whose Flip window opens after the settle, ridden at the coast distance (a Full hull)
+        const int32 target = PickFlipTarget(THRSMOKE_FLIP_LEAD_MIN_S, THRSMOKE_FLIP_LEAD_MAX_S);
+        mTarget = INDEX_NONE;
+        if (target == INDEX_NONE)
+        {
+            UE_LOG(LogSOL, Warning, TEXT("SmokeThruster: no Earth-Mars lane ship opens its Flip window within "
+                "%.1f-%.1f s; P8g not sampled"), THRSMOKE_FLIP_LEAD_MIN_S, THRSMOKE_FLIP_LEAD_MAX_S);
+            break;
+        }
+        StartRide(target, GetHullRideDistanceM());
+        break;
+    }
+    case ESOLThrusterPhase::MidRespawn:
+    {
+        // Every hull-drawn ship Mid: the Full AI budget 0 in memory only (a Mid hull otherwise needs the Full radius,
+        // 5 km at its smallest, inside the about 6 km glow gate); never written to a setting, never set back (the
+        // option respawns the population; the script ends after the Mid scan)
+        mTarget = INDEX_NONE;
+        mNpcs->SetOptionValue(SOLNpcScale::EDemoOption::FullAiBudget, 0.0);
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster: Full AI budget %d in memory (respawn)"),
+            mNpcs->GetOptions().FullAiBudget);
+        break;
+    }
+    case ESOLThrusterPhase::MidSettle:
+    {
+        const FSOLNpcStats& stats = mNpcs->GetStats();
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster: Mid view, Full radius %.0f m, %d Full and %d Mid ships"),
+            stats.FullRadiusM, stats.Full, stats.Mid);
+        const int32 target = PickTarget(true, false, THRSMOKE_BURN_HOLD_S, THRSMOKE_BURN_FRACTION);
+        if (target == INDEX_NONE)
+        {
+            Check(TEXT("mid-target"), false, TEXT("no Earth-Mars lane ship holds Accelerate or Brake"));
+            break;
+        }
+        StartRide(target, THRSMOKE_BURN_VIEW_M);
         break;
     }
     case ESOLThrusterPhase::ProfileSpawn:
+    case ESOLThrusterPhase::ProfileBattle:
     case ESOLThrusterPhase::ProfileLane:
         mProfileWindow = 0;
         mProfileFrame = 0;
@@ -544,6 +754,9 @@ void FSOLThrusterSmoke::EnterPhase(const ESOLThrusterPhase phase)
         }
         break;
     }
+    case ESOLThrusterPhase::ProfileBattleSettle:
+        StartBattleRide();
+        break;
     case ESOLThrusterPhase::ProfileLaneSettle:
     {
         const int32 target = PickTarget(true, true, THRSMOKE_PROFILE_HOLD_S, THRSMOKE_BURN_FRACTION);
@@ -619,9 +832,39 @@ void FSOLThrusterSmoke::ExitPhase(const ESOLThrusterPhase phase)
         mBurnTarget = mTarget;
         mHasBurnTarget = cpu != INDEX_NONE && mVisuals->GetPushedPlume(cpu, plume);
         mOnBrightness = mHasBurnTarget ? plume.Brightness : 0.0f;
-        mOnLengthM = mHasBurnTarget ? plume.LengthM : 0.0f;
+
+        // Float 2 is the ship's flicker phase since issue #55 (it held the plume length before)
+        float pushed[SOL::ThrusterMaterialParams::CUSTOM_DATA_FLOATS];
+        mOnPhaseError = mHasBurnTarget && mVisuals->GetPushedThrusterFloats(cpu, MakeArrayView(pushed))
+            ? FMath::Abs(pushed[SOL::ThrusterMaterialParams::CUSTOM_BURST_PHASE]
+                - SOLThruster::BurstPhase(mNpcs->GetCpuShips()[cpu].NpcIndex)) : 1.0f;
         break;
     }
+    case ESOLThrusterPhase::SeedSweep:
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster: seed sweep done, %d returns, %d first samples on a hull so far"),
+            mSeedReturns, mRot.Seeds);
+        break;
+    case ESOLThrusterPhase::FlipScan:
+        mTarget = INDEX_NONE;
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster: flip ride done, %d Full hull lane ship-frames in the Flip window so "
+            "far"), mRot.FlipSeen);
+        break;
+    case ESOLThrusterPhase::MidRespawn:
+        // The respawned population's rails (the lane's indices are found again)
+        if (!BuildLane())
+        {
+            Check(TEXT("mid-population"), false, FString::Printf(TEXT("%d rails after the respawn, Earth-Mars lane not "
+                "found"), mNpcs->GetRails().Num()));
+        }
+        break;
+    case ESOLThrusterPhase::BurstsOff:
+        ThrusterSmokeSetCvar(SOL::THRUSTER_BURSTS_CVAR, 1);
+        Check(TEXT("P6d-bursts-off"), mBurstsOnBefore > 0 && mBurstsOffHulls > 0 && mBurstsOffNonZero == 0,
+            FString::Printf(TEXT("sol.%s 0: "
+            "%d hull ship-frames scanned, %d with a burst command or a pushed jet float not 0 (%d hulls held a puff "
+            "when it was switched off)"), TEXT("ThrusterBursts"), mBurstsOffHulls, mBurstsOffNonZero,
+            mBurstsOnBefore));
+        break;
     default:
         break;
     }
@@ -658,19 +901,78 @@ void FSOLThrusterSmoke::Finish(ASOLShipPawn& pawn)
             "pushed plume floats (none by construction, reported); %d hull-drawn ship-frames"), s.Dots,
             s.DotThrustNoData, s.DotBurning, s.DotGlows, s.Hulls));
         Check(TEXT("P5-pushed-floats"), s.FloatChecked[1] > 0 && s.FloatLit[1] > 0 && s.FloatMismatch[0] == 0
-            && s.FloatMismatch[1] == 0, FString::Printf(TEXT("hull ship-frames against PlumeInstance of their own "
-            "thrust: pool %d (%d lit, %d mismatched), instanced %d (%d lit, %d mismatched); worst b error %.6f, worst "
-            "length error %.4f m; %d near the 0.5 px cut skipped"), s.FloatChecked[0], s.FloatLit[0],
-            s.FloatMismatch[0], s.FloatChecked[1], s.FloatLit[1], s.FloatMismatch[1], s.FloatWorstB,
-            s.FloatWorstLengthM, s.FloatEdge));
-        Check(TEXT("P4-mesh-switch"), mHasBurnTarget && mOnBrightness > 0.0f && mOnLengthM > 0.0f,
+            && s.FloatMismatch[1] == 0, FString::Printf(TEXT("hull ship-frames against ThrusterCustomData of their "
+            "own thrust, bursts and phase at k %.2f: pool %d (%d lit, %d mismatched), instanced %d (%d lit, %d "
+            "mismatched), %d of the mismatches in a jet float or the phase; worst b error %.6f; %d near the glow cut "
+            "and %d near the puff cut skipped"), mVisuals->GetThrusterQualityScale(), s.FloatChecked[0], s.FloatLit[0],
+            s.FloatMismatch[0], s.FloatChecked[1], s.FloatLit[1], s.FloatMismatch[1], s.FloatPackedMismatch,
+            s.FloatWorstB, s.FloatEdge, s.BurstEdge));
+        Check(TEXT("P4-mesh-switch"), mHasBurnTarget && mOnBrightness > 0.0f && mOnPhaseError == 0.0f,
             FString::Printf(TEXT("burning ship %d: sol.NpcPlumes 0 floats %s (b %.4f); back on after %d frames b %.4f, "
-            "L %.2f m"), mBurnTarget, mOffReadable ? TEXT("readable") : TEXT("not readable"), mOffBrightness,
-            THRSMOKE_SWITCH_FRAMES, mOnBrightness, mOnLengthM));
+            "phase error %.6f"), mBurnTarget, mOffReadable ? TEXT("readable") : TEXT("not readable"), mOffBrightness,
+            THRSMOKE_SWITCH_FRAMES, mOnBrightness, mOnPhaseError));
+
+        // P6 (issue #55 gas bursts): uploads of burst-only ships, a phase per ship, none on dots (P6a); none on a
+        // braking or accelerating lane ship inside the burst gate (P6b, the hull faces its thrust; a Full ship's AI
+        // acceleration is reported); the U-turn ships' side puffs inside the burst gate (P6c, reported, never
+        // asserted: a Full ship that really thrusts sideways during a turn shows them, user 2026-11-29); every hull
+        // past the burst gate without commands (P6f)
+        Check(TEXT("P6a-burst-upload"), s.BurstOnly[1] > 0 && s.DotBursts == 0 && s.MidNonLanePuff == 0
+            && s.FloatPackedMismatch == 0 && s.PuffShips.Num() > 1 && s.PuffPhaseKeys.Num() == s.PuffShips.Num(),
+            FString::Printf(TEXT("%d hull ship-frames with a puff, burst-only (b 0) and uploaded: pool %d, instanced "
+            "%d; %d distinct puff ships with %d distinct phases; %d dot ship-frames with burst commands; %d hull Mid "
+            "ship-frames off a lane, %d with burst commands"), s.BurstLit, s.BurstOnly[0], s.BurstOnly[1],
+            s.PuffShips.Num(), s.PuffPhaseKeys.Num(), s.DotBursts, s.MidNonLaneSeen, s.MidNonLanePuff));
+        CheckThrusterMaterials();
+        Check(TEXT("P6b-no-burn-puff"), s.BurnPuffSeen[1] >= THRSMOKE_MIN_SHIP_FRAMES && s.BurnPuff[1] == 0,
+            FString::Printf(TEXT("Accelerate / Brake lane ship-frames inside the burst gate with a puff: Full %d of %d "
+            "(their AI's acceleration, reported), Mid %d of %d (at least %d)"), s.BurnPuff[0], s.BurnPuffSeen[0],
+            s.BurnPuff[1], s.BurnPuffSeen[1], THRSMOKE_MIN_SHIP_FRAMES));
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster P6c (reported, not asserted; a Mid lane U-turn shows rotation puffs "
+            "only, a Full ship thrusting sideways in the turn side puffs, user 2026-11-28 / 29): %d U-turn hull "
+            "ship-frames inside the plume and burst gates, %d with a side (lateral or vertical) puff"), s.TurnSeen,
+            s.TurnSidePuff);
+        Check(TEXT("P6f-burst-gate"), s.GatePast > 0 && s.GatePastCommanded == 0 && s.GateInsideCommanded > 0,
+            FString::Printf(TEXT("hull ship-frames past the burst gate %d, %d with a burst command; inside it %d, %d "
+            "with a burst command (at least one past-gate sample and one in-gate commanded sample)"), s.GatePast,
+            s.GatePastCommanded, s.GateInside, s.GateInsideCommanded));
+
+        // P8 (part 55g rotation puffs, SDD 55 4.4): against the hull-turn oracle over the scanned Collect passes; each
+        // check fails on too few samples (the counts are printed), so none passes vacuously
+        const FRotScan& r = mRot;
+        Check(TEXT("P8a-mid-no-rotation"), r.MidHulls >= THRSMOKE_MIN_SHIP_FRAMES && r.MidRotation == 0,
+            FString::Printf(TEXT("%d Mid hull ship-frames (at least %d), %d with a rotation command"), r.MidHulls,
+            THRSMOKE_MIN_SHIP_FRAMES, r.MidRotation));
+        Check(TEXT("P8b-rotation-oracle"), r.ComparedPuffs > 0 && r.Mismatch == 0, FString::Printf(TEXT("%d passes, "
+            "%d Full hull ship-frames (%d past the burst gate), %d compared (%d with a rotation puff), %d off by more "
+            "than %.2f (worst %.6f)"), r.Frames, r.FullHulls, r.GatedHulls, r.Compared, r.ComparedPuffs, r.Mismatch,
+            THRSMOKE_ROT_TOLERANCE, r.WorstError));
+        Check(TEXT("P8c-seed-no-puff"), r.Seeds >= THRSMOKE_MIN_SEEDS && r.SeedPuffs == 0, FString::Printf(TEXT("%d "
+            "first samples on a hull inside the burst gate (at least %d), %d with a rotation command"), r.Seeds,
+            THRSMOKE_MIN_SEEDS, r.SeedPuffs));
+        Check(TEXT("P8d-paired-couples"), r.Pairs[0] + r.Pairs[1] + r.Pairs[2] >= THRSMOKE_MIN_PAIRS,
+            FString::Printf(TEXT("opposite-sign pairs roll %d pitch %d yaw %d (at least %d in all); puff ship-frames "
+            "roll %d pitch %d yaw %d"), r.Pairs[0], r.Pairs[1], r.Pairs[2], THRSMOKE_MIN_PAIRS, r.PuffFrames[0],
+            r.PuffFrames[1], r.PuffFrames[2]));
+        Check(TEXT("P8e-steady-turn-quiet"), r.Steady[0] + r.Steady[1] + r.Steady[2] > 0
+            && r.SteadyPuffs[0] + r.SteadyPuffs[1] + r.SteadyPuffs[2] == 0, FString::Printf(TEXT("steady in-gate "
+            "ship-frames roll %d pitch %d yaw %d, with a puff on that axis %d / %d / %d"), r.Steady[0], r.Steady[1],
+            r.Steady[2], r.SteadyPuffs[0], r.SteadyPuffs[1], r.SteadyPuffs[2]));
+        Check(TEXT("P8f-time-jump-no-puff"), r.JumpFrames > 0 && r.JumpHulls > 0 && r.JumpPuffs == 0,
+            FString::Printf(TEXT("%d re-seeding passes, %d in-gate Full hull ship-frames, %d with a rotation command"),
+            r.JumpFrames, r.JumpHulls, r.JumpPuffs));
+        // P8g (plan 55g step 3), reported, not asserted: the flip ride holds a Full hull lane ship in its Flip window,
+        // but a window opening within the scan is rare (a 60 s window per leg of days), so the ride usually sees the
+        // window's middle, where the smoothstep hull turn is steady; its start /
+        // stop couples are covered by P8b (the drawn-basis oracle) and P8d on the other turns
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster P8g (reported): %d Full hull lane ship-frames in the Flip window (%d "
+            "ships), %d with a rotation command"), r.FlipSeen, r.FlipShips.Num(), r.FlipPuffs);
     }
+    CheckHandOver();
     ThrusterSmokeSetCvar(SOL::SpaceDust::CVAR_ENABLED, 1);
     ThrusterSmokeSetCvar(THRSMOKE_COMBAT_CVAR, 1);
     ThrusterSmokeSetCvar(SOL::NPC_PLUME_CVAR, 1);
+    ThrusterSmokeSetCvar(SOL::THRUSTER_BURSTS_CVAR, 1);
     ThrusterSmokeSetCvar(SOL::THRUSTER_RIBBONS_CVAR, 1);
     ThrusterSmokeSetCvar(SOL::THRUSTER_RIBBON_NIAGARA_PX_CVAR, THRSMOKE_PRESET_PX);
     if (mIsRibbons && mRibbons.IsValid())
@@ -806,6 +1108,62 @@ void FSOLThrusterSmoke::StartRide(const int32 npcIndex, const double distanceM)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Starts (or re-starts) the battle ride: the live hull-drawn Full ship with flame data that has the most live
+// hull-drawn ships within the burst gate around it (never judged by its burst commands, so the bursts-off runs ride
+// the same kind of view), ridden at THRSMOKE_BATTLE_RIDE_M above it on the ecliptic up
+void FSOLThrusterSmoke::StartBattleRide()
+{
+    const TConstArrayView<FSOLNpcCpuShip> ships = mNpcs->GetCpuShips();
+    const double gateM = mNpcs->GetBurstFrame().BurstGateM;
+    const double gate2 = gateM * gateM;
+    TArray<int32> hulls;                                    // Verification only, once per pick
+    for (int32 index = 0; index < ships.Num(); ++index)
+    {
+        if (ships[index].bHidden == 0
+            && ships[index].RenderTier != static_cast<uint8>(SOLNpcScale::ERenderTier::Point))
+        {
+            hulls.Add(index);
+        }
+    }
+    int32 best = INDEX_NONE;
+    int32 bestNear = -1;
+    for (const int32 candidate : hulls)
+    {
+        const FSOLNpcCpuShip& ship = ships[candidate];
+        if (ship.AiTier != static_cast<uint8>(SOLNpcScale::EAiTier::Full) || ship.bFlameData == 0
+            || ship.NpcIndex == mTarget)
+        {
+            continue;
+        }
+        int32 nearCount = 0;
+        for (const int32 other : hulls)
+        {
+            nearCount += FVector3d::DistSquared(ship.PositionM, ships[other].PositionM) < gate2 ? 1 : 0;
+        }
+        if (nearCount > bestNear)
+        {
+            bestNear = nearCount;
+            best = candidate;
+        }
+    }
+    const int32 lost = mTarget;
+    if (best == INDEX_NONE)
+    {
+        UE_LOG(LogSOL, Warning, TEXT("SmokeThruster PROFILE: no hull-drawn Full battle ship found (target %d)"), lost);
+        mTarget = INDEX_NONE;
+        return;
+    }
+    mTarget = ships[best].NpcIndex;
+    mRideDistanceM = THRSMOKE_BATTLE_RIDE_M;
+    mRideOffsetDir = FVector3d::ZAxisVector;                // Ecliptic up; the screen's up along ecliptic X
+    mRideUpDir = FVector3d::XAxisVector;
+    mHasTargetPrev = false;
+    UE_LOG(LogSOL, Log, TEXT("SmokeThruster PROFILE battle: target %d (was %d), %d hulls within the %.0f m burst gate "
+        "of it, %d hulls drawn"), mTarget, lost, bestNear, gateM, hulls.Num());
+    PinRide();
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Pins the ship at the ride's offset from the target, at the target's velocity (the last frame's step; the rail
 // velocity plus the reference velocity at the start), facing it with the target above the player hull
 void FSOLThrusterSmoke::PinRide()
@@ -873,9 +1231,11 @@ void FSOLThrusterSmoke::ScanFrame()
     const TConstArrayView<FSOLNpcCpuShip> ships = mNpcs->GetCpuShips();
     const FVector3d viewpointM = mAnchor->GetViewpointM();
     const double focalPx = mVisuals->GetPlumeFocalRefPx();
+    const double qualityScale = mVisuals->GetThrusterQualityScale();     // The glow gate is quality-scaled (SDD 55 Q6)
     const double gateM = SOLThruster::PlumeMaxDistanceM(SOL::Thruster::GLOW_DIAMETER_NOZZLE_RADII
-        * SOL::Thruster::NPC_NOZZLE_RADIUS_M, focalPx, SOL::Thruster::GLOW_FADE_LOW_PX);
+        * SOL::Thruster::NPC_NOZZLE_RADIUS_M, focalPx, SOL::Thruster::GLOW_FADE_LOW_PX * qualityScale);
     const double timeS = frame.RailTimeS;
+    const USOLNpcSubsystem::FBurstFrame& burst = mNpcs->GetBurstFrame();
     FScan& s = mScan;
     ++s.Frames;
     for (int32 index = 0; index < ships.Num(); ++index)
@@ -892,33 +1252,76 @@ void FSOLThrusterSmoke::ScanFrame()
             s.DotGlows += mVisuals->GetPushedPlume(index, plume) ? 1 : 0;
             s.DotThrustNoData += ship.bFlameData == 0 && !ship.ThrustLocalG.IsZero() ? 1 : 0;
             s.DotBurning += ship.bFlameData != 0 && ship.ThrustLocalG.X > 0.0f ? 1 : 0;
+            s.DotBursts += ThrusterSmokeHasBurst(ship.BurstCommands) ? 1 : 0;
             continue;
         }
         ++s.Hulls;
 
-        // P5, every hull-drawn ship (battles included): the pushed floats are PlumeInstance of its own plume thrust,
-        // away from the 0.5 px cut (the renderer judges it at the placed distance)
+        // P6f: Collect's own burst gate predicate on its own viewpoint; past the gate all six commands are 0
+        const bool bInBurstGate = SOLThruster::NpcHasBurstCommands(true, FVector3d::DistSquared(ship.PositionM,
+            burst.ViewpointM), burst.BurstGateM);
+        const bool bCommanded = ThrusterSmokeHasBurst(ship.BurstCommands);
+        s.GatePast += bInBurstGate ? 0 : 1;
+        s.GatePastCommanded += !bInBurstGate && bCommanded ? 1 : 0;
+        s.GateInside += bInBurstGate ? 1 : 0;
+        s.GateInsideCommanded += bInBurstGate && bCommanded ? 1 : 0;
+
+        // P5 and P6a, every hull-drawn ship (battles included): the six pushed floats are ThrusterCustomData of the
+        // quality-scaled PlumeInstance of its own plume thrust, BurstFloats of its own burst commands and its own
+        // phase, away from the scaled glow and puff cuts (the renderer judges them at the placed distance); an idle
+        // ship's phase is not compared (an instance outside the upload range holds zeros)
+        namespace P = SOL::ThrusterMaterialParams;
         const double shipDistanceM = (ship.PositionM - viewpointM).Size();
         const double edgePx = SOLThruster::PixelLength(SOL::Thruster::GLOW_DIAMETER_NOZZLE_RADII
             * SOL::Thruster::NPC_NOZZLE_RADIUS_M, shipDistanceM, focalPx);
-        if (FMath::Abs(edgePx - SOL::Thruster::GLOW_FADE_LOW_PX) < THRSMOKE_EDGE_BAND * SOL::Thruster::GLOW_FADE_LOW_PX)
+        const double glowLowPx = SOL::Thruster::GLOW_FADE_LOW_PX * qualityScale;
+        const double puffPx = SOLThruster::PixelLength(SOLThruster::BurstLengthM(SOL::Thruster::NPC_HULL_LENGTH_M,
+            SOLThruster::MaxJetIntensity(ship.BurstCommands, static_cast<float>(SOL::Thruster::BURST_MIN_IMPULSE))),
+            shipDistanceM, focalPx);
+        const double puffLowPx = SOL::Thruster::CONE_FADE_LOW_PX * qualityScale;
+        float pushed[P::CUSTOM_DATA_FLOATS];
+        if (FMath::Abs(edgePx - glowLowPx) < THRSMOKE_EDGE_BAND * glowLowPx)
         {
             ++s.FloatEdge;
         }
-        else if (mVisuals->GetPushedPlume(index, plume))
+        else if (puffPx > 0.0 && FMath::Abs(puffPx - puffLowPx) < THRSMOKE_EDGE_BAND * puffLowPx)
+        {
+            ++s.BurstEdge;
+        }
+        else if (mVisuals->GetPushedThrusterFloats(index, MakeArrayView(pushed, P::CUSTOM_DATA_FLOATS)))
         {
             const FSOLPlumeInstance expected = SOLThruster::PlumeInstance(ship.ThrustLocalG.X, false,
-                SOL::Thruster::NPC_HULL_LENGTH_M, SOL::Thruster::NPC_NOZZLE_RADIUS_M, shipDistanceM, focalPx);
-            const float lengthError = FMath::Abs(plume.LengthM - expected.LengthM);
-            const bool bMatch = FMath::Abs(plume.Brightness - expected.Brightness) <= THRSMOKE_FLOAT_TOLERANCE
-                && FMath::Abs(plume.Colour - expected.Colour) <= THRSMOKE_FLOAT_TOLERANCE
-                && lengthError <= THRSMOKE_LENGTH_TOLERANCE * FMath::Max(expected.LengthM, 1.0f);
+                SOL::Thruster::NPC_HULL_LENGTH_M, SOL::Thruster::NPC_NOZZLE_RADIUS_M, shipDistanceM, focalPx,
+                qualityScale);
+            const FSOLBurstInstance bursts = SOLThruster::BurstFloats(ship.BurstCommands,
+                SOL::Thruster::NPC_HULL_LENGTH_M, shipDistanceM, focalPx, qualityScale,
+                static_cast<float>(SOL::Thruster::BURST_MIN_IMPULSE));
+            float wanted[P::CUSTOM_DATA_FLOATS];
+            SOLThruster::ThrusterCustomData(expected, bursts, SOLThruster::BurstPhase(ship.NpcIndex),
+                MakeArrayView(wanted, P::CUSTOM_DATA_FLOATS));
+            const bool bActive = SOLThruster::HasThrusterFloats(expected, bursts);
+            const bool bPackedMatch = pushed[P::CUSTOM_JETS_X] == wanted[P::CUSTOM_JETS_X]
+                && pushed[P::CUSTOM_JETS_Y] == wanted[P::CUSTOM_JETS_Y]
+                && pushed[P::CUSTOM_JETS_Z] == wanted[P::CUSTOM_JETS_Z]
+                && (!bActive || pushed[P::CUSTOM_BURST_PHASE] == wanted[P::CUSTOM_BURST_PHASE]);
+            const bool bMatch = bPackedMatch
+                && FMath::Abs(pushed[P::CUSTOM_BRIGHTNESS] - expected.Brightness) <= THRSMOKE_FLOAT_TOLERANCE
+                && FMath::Abs(pushed[P::CUSTOM_COLOUR] - expected.Colour) <= THRSMOKE_FLOAT_TOLERANCE;
             const int32 layer = ship.RenderTier == static_cast<uint8>(SOLNpcScale::ERenderTier::Mesh) ? 0 : 1;
             ++s.FloatChecked[layer];
             s.FloatLit[layer] += expected.Brightness > 0.0f ? 1 : 0;
             s.FloatMismatch[layer] += bMatch ? 0 : 1;
-            s.FloatWorstB = FMath::Max(s.FloatWorstB, FMath::Abs(plume.Brightness - expected.Brightness));
-            s.FloatWorstLengthM = FMath::Max(s.FloatWorstLengthM, lengthError);
+            s.FloatPackedMismatch += bPackedMatch ? 0 : 1;
+            s.FloatWorstB = FMath::Max(s.FloatWorstB, FMath::Abs(pushed[P::CUSTOM_BRIGHTNESS] - expected.Brightness));
+            if (ThrusterSmokeHasBurst(bursts))
+            {
+                ++s.BurstLit;
+                s.BurstOnly[layer] += expected.Brightness <= 0.0f && bPackedMatch ? 1 : 0;
+                s.PuffShips.Add(ship.NpcIndex);
+                int32 phaseBits = 0;            // The phase's exact bits (nearby phases stay distinct)
+                FMemory::Memcpy(&phaseBits, &pushed[P::CUSTOM_BURST_PHASE], sizeof(phaseBits));
+                s.PuffPhaseKeys.Add(phaseBits);
+            }
         }
         else
         {
@@ -926,6 +1329,12 @@ void FSOLThrusterSmoke::ScanFrame()
         }
         if (!rails.IsValidIndex(ship.NpcIndex) || !ThrusterSmokeHasLane(rails[ship.NpcIndex], frame))
         {
+            // A Mid ship off a lane has no thrust model, so no puff by construction (SDD 55 Q1)
+            if (ship.AiTier == static_cast<uint8>(SOLNpcScale::EAiTier::Mid))
+            {
+                ++s.MidNonLaneSeen;
+                s.MidNonLanePuff += ThrusterSmokeHasBurst(ship.BurstCommands) ? 1 : 0;
+            }
             continue;
         }
         const double distanceM = (ship.PositionM - viewpointM).Size();
@@ -940,7 +1349,15 @@ void FSOLThrusterSmoke::ScanFrame()
         const FSOLLaneThrustState after = ThrusterSmokeThrust(rail, frame, ship.NpcIndex, timeS + stepS);
         if (ThrusterSmokeIsTurn(now.Segment) || now.Thrust == ESOLLaneThrust::Turn)
         {
+            // P6c (reported, never asserted): a U-turn ship's side puffs inside the burst gate. A Mid hull faces its
+            // thrust (none); a Full ship that really thrusts sideways during the turn shows them (accepted by the user
+            // 2026-11-29)
             ++s.Turns;
+            if (bInBurstGate)
+            {
+                ++s.TurnSeen;
+                s.TurnSidePuff += ship.BurstCommands.Lateral != 0.0f || ship.BurstCommands.Vertical != 0.0f ? 1 : 0;
+            }
             continue;
         }
         if (before.Thrust != now.Thrust || after.Thrust != now.Thrust)
@@ -967,7 +1384,12 @@ void FSOLThrusterSmoke::ScanFrame()
             const double error = FMath::Abs(static_cast<double>(plume.Brightness)
                 - SOLThruster::PlumeBrightness(railG));
             ++s.BurnSeen[tier];
-            s.BurnLit[tier] += plume.Brightness > 0.0f && plume.LengthM > 0.0f ? 1 : 0;
+            s.BurnLit[tier] += plume.Brightness > 0.0f ? 1 : 0;
+            if (bInBurstGate)
+            {
+                ++s.BurnPuffSeen[tier];
+                s.BurnPuff[tier] += ThrusterSmokeHasTranslationBurst(ship.BurstCommands) ? 1 : 0;
+            }
             s.BurnClose[tier] += error <= (tier == 1 ? THRSMOKE_MID_TOLERANCE : THRSMOKE_FULL_TOLERANCE) ? 1 : 0;
             s.BurnWorstErr[tier] = FMath::Max(s.BurnWorstErr[tier], error);
             s.BurnShips.Add(ship.NpcIndex);
@@ -980,6 +1402,291 @@ void FSOLThrusterSmoke::ScanFrame()
             s.CoastShips.Add(ship.NpcIndex);
         }
     }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Scans every hull-drawn CPU ship with sol.ThrusterBursts 0 (P6d): no burst command, no pushed jet float
+void FSOLThrusterSmoke::ScanBurstsOff()
+{
+    namespace P = SOL::ThrusterMaterialParams;
+    const TConstArrayView<FSOLNpcCpuShip> ships = mNpcs->GetCpuShips();
+    for (int32 index = 0; index < ships.Num(); ++index)
+    {
+        const FSOLNpcCpuShip& ship = ships[index];
+        if (ship.bHidden != 0 || ship.RenderTier == static_cast<uint8>(SOLNpcScale::ERenderTier::Point))
+        {
+            continue;
+        }
+        float pushed[P::CUSTOM_DATA_FLOATS];
+        const bool bPushedPuff = mVisuals->GetPushedThrusterFloats(index, MakeArrayView(pushed))
+            && (pushed[P::CUSTOM_JETS_X] != 0.0f || pushed[P::CUSTOM_JETS_Y] != 0.0f
+            || pushed[P::CUSTOM_JETS_Z] != 0.0f);
+        ++mBurstsOffHulls;
+        mBurstsOffNonZero += bPushedPuff || ThrusterSmokeHasBurst(ship.BurstCommands) ? 1 : 0;
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Scans a new Collect pass's rotation puffs (P8a-g, SDD 55 4.4): Mid hulls none; each Full ship with flame data
+// against an oracle of its drawn hull's turn (the rate that turns last pass's hull basis into this one's, smoothed by a
+// shadow of the Collect smoother); first samples, steady turns and the pass after a clock set quiet; couples paired
+void FSOLThrusterSmoke::ScanRotation(const bool bScanning)
+{
+    const USOLNpcSubsystem::FBurstFrame& burst = mNpcs->GetBurstFrame();
+    if (!bScanning || !burst.bThrusterBursts || !(burst.RealDeltaS > 0.0))
+    {
+        // Outside the scan phases, with the bursts off or paused: every shadow is forgotten, the next pass starts over
+        mRotShadows.Reset();
+        mRotCollect = 0;
+        return;
+    }
+    if (burst.CollectCount == mRotCollect)
+    {
+        return;                                         // No NPC update since the last scan
+    }
+    const bool bContinuous = mRotCollect != 0 && burst.CollectCount == mRotCollect + 1;
+    if (!bContinuous)
+    {
+        mRotShadows.Reset();
+    }
+    mRotCollect = burst.CollectCount;
+    FRotScan& r = mRot;
+    ++r.Frames;
+    r.JumpFrames += burst.bReseedRotation ? 1 : 0;
+
+    namespace T = SOL::Thruster;
+    const double dtS = burst.RealDeltaS;
+    const double tauS = T::BURST_SMOOTHING_TAU_S;
+    const double weight = SOLThruster::BurstSmoothingWeight(dtS, tauS);
+    const double references[3] = { T::BURST_ROT_REF_ROLL_RADPS2, T::BURST_ROT_REF_PITCH_RADPS2,
+        T::BURST_ROT_REF_YAW_RADPS2 };
+    const FVector3f unset(std::numeric_limits<float>::quiet_NaN());
+    const FSOLNpcRailFrame& frame = mNpcs->GetRailFrame();
+    const TConstArrayView<FSOLNpcRail> rails = mNpcs->GetRails();
+    const TConstArrayView<FSOLNpcCpuShip> ships = mNpcs->GetCpuShips();
+    for (const FSOLNpcCpuShip& ship : ships)
+    {
+        if (ship.bHidden != 0)
+        {
+            continue;
+        }
+        const bool bHull = ship.RenderTier != static_cast<uint8>(SOLNpcScale::ERenderTier::Point);
+        const FVector3f command = ThrusterSmokeRotation(ship.BurstCommands);
+        if (ship.AiTier != static_cast<uint8>(SOLNpcScale::EAiTier::Full))
+        {
+            // P8a: a Mid hull has no angular rate and no rotation puff (Q20)
+            if (bHull && ship.AiTier == static_cast<uint8>(SOLNpcScale::EAiTier::Mid))
+            {
+                ++r.MidHulls;
+                r.MidRotation += command.IsZero() ? 0 : 1;
+            }
+            continue;
+        }
+        if (ship.bFlameData == 0)
+        {
+            continue;                                   // Its smoother is unset; its shadow lapses below
+        }
+        // Collect's own burst gate predicate on its own viewpoint (SDD 55 4.6, 7): a hull past it gets no command, so
+        // P8c, P8e and P8f count in-gate hulls only; its shadow keeps stepping, as the real smoother does
+        const bool bInBurstGate = SOLThruster::NpcHasBurstCommands(bHull, FVector3d::DistSquared(ship.PositionM,
+            burst.ViewpointM), burst.BurstGateM);
+
+        // A ship not seen with flame data in the last pass seeds its smoother now (P8c, from the second pass on)
+        const FQuat4d orientation = ThrusterSmokeHullOrientation(ship.HeadingDirection, ship.HeadingTop);
+        FRotShadow* const found = mRotShadows.Find(ship.NpcIndex);
+        if (found == nullptr || found->LastCollect + 1 != mRotCollect)
+        {
+            FRotShadow& fresh = mRotShadows.Add(ship.NpcIndex);
+            fresh = FRotShadow();
+            fresh.Orientation = orientation;
+            fresh.Ema = unset;
+            fresh.LastCollect = mRotCollect;
+            if (bContinuous && bInBurstGate)
+            {
+                ++r.Seeds;
+                r.SeedPuffs += command.IsZero() ? 0 : 1;
+            }
+            continue;
+        }
+
+        // The hull's turn since the last pass, its steady counters and the shadow smoother (exact when the real one
+        // re-seeds on this pass, a clock set; else seeded one pass late and compared once warm)
+        FRotShadow& shadow = *found;
+        const FVector3d rate = ThrusterSmokeDerivedRate(shadow.Orientation, orientation, dtS);
+        const bool bFirstRate = !FMath::IsFinite(shadow.Ema.X);
+        for (int32 axis = 0; axis < 3; ++axis)
+        {
+            const double heldLimit = THRSMOKE_ROT_STEADY_FRACTION * T::BURST_ROT_MIN_FRACTION * references[axis];
+            const bool bHeld = !bFirstRate && FMath::Abs(rate[axis]) >= THRSMOKE_ROT_TURNING_RADPS
+                && FMath::Abs(rate[axis] - shadow.RateRadPerS[axis]) / dtS < heldLimit;
+            shadow.SteadyFrames[axis] = bHeld ? shadow.SteadyFrames[axis] + 1 : 0;
+            shadow.SteadyS[axis] = bHeld ? shadow.SteadyS[axis] + dtS : 0.0;
+        }
+        const FSOLAngularAccelStep step = SOLThruster::SmoothAngularAccelByWeight(
+            burst.bReseedRotation ? unset : shadow.Ema, FVector3f(rate), dtS, tauS, weight);
+        shadow.Ema = step.RateEmaRadPerS;
+        if (burst.bReseedRotation || bFirstRate)
+        {
+            shadow.bExact = burst.bReseedRotation;
+            shadow.TrackedS = 0.0;
+        }
+        else
+        {
+            shadow.TrackedS += dtS;
+        }
+        FSOLBurstInstance expectedCommands;
+        if (bInBurstGate)
+        {
+            SOLThruster::SetShipRotationBursts(expectedCommands, step.AccelRadPerS2);
+        }
+        shadow.RateRadPerS = rate;
+        shadow.Orientation = orientation;
+        shadow.LastCollect = mRotCollect;
+        if (!bHull)
+        {
+            continue;
+        }
+        ++r.FullHulls;
+        r.GatedHulls += bInBurstGate ? 0 : 1;
+
+        // P8f: no rotation puff on the pass that re-seeded; P8b: the commands equal the oracle's
+        if (burst.bReseedRotation && bInBurstGate)
+        {
+            ++r.JumpHulls;
+            r.JumpPuffs += command.IsZero() ? 0 : 1;
+        }
+        if ((shadow.bExact || shadow.TrackedS >= THRSMOKE_ROT_WARM_S) && (!bFirstRate || burst.bReseedRotation))
+        {
+            const float error = (command - ThrusterSmokeRotation(expectedCommands)).GetAbsMax();
+            ++r.Compared;
+            r.ComparedPuffs += command.IsZero() ? 0 : 1;
+            r.Mismatch += error > THRSMOKE_ROT_TOLERANCE ? 1 : 0;
+            r.WorstError = FMath::Max(r.WorstError, error);
+        }
+
+        // P8d / P8e per axis: couples of opposite sign; a steady turn quiet
+        for (int32 axis = 0; axis < 3; ++axis)
+        {
+            if (bInBurstGate && shadow.SteadyFrames[axis] >= THRSMOKE_ROT_STEADY_FRAMES
+                && shadow.SteadyS[axis] >= THRSMOKE_ROT_STEADY_S)
+            {
+                ++r.Steady[axis];
+                r.SteadyPuffs[axis] += command[axis] != 0.0f ? 1 : 0;
+            }
+            if (command[axis] != 0.0f)
+            {
+                const int8 sign = command[axis] > 0.0f ? 1 : -1;
+                ++r.PuffFrames[axis];
+                r.Pairs[axis] += shadow.LastSign[axis] == -sign ? 1 : 0;
+                shadow.LastSign[axis] = sign;
+            }
+        }
+
+        // P8g (reported): a lane ship's hull turning over in the Flip window
+        if (rails.IsValidIndex(ship.NpcIndex) && ThrusterSmokeHasLane(rails[ship.NpcIndex], frame)
+            && ThrusterSmokeThrust(rails[ship.NpcIndex], frame, ship.NpcIndex, frame.RailTimeS).Thrust
+                == ESOLLaneThrust::Flip)
+        {
+            ++r.FlipSeen;
+            r.FlipPuffs += command.IsZero() ? 0 : 1;
+            r.FlipShips.Add(ship.NpcIndex);
+        }
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns how many hull-drawn CPU ships hold a pushed puff (a jet float not 0)
+int32 FSOLThrusterSmoke::CountPushedPuffs() const
+{
+    namespace P = SOL::ThrusterMaterialParams;
+    const TConstArrayView<FSOLNpcCpuShip> ships = mNpcs->GetCpuShips();
+    int32 count = 0;
+    for (int32 index = 0; index < ships.Num(); ++index)
+    {
+        float pushed[P::CUSTOM_DATA_FLOATS];
+        count += mVisuals->GetPushedThrusterFloats(index, MakeArrayView(pushed))
+            && (pushed[P::CUSTOM_JETS_X] != 0.0f || pushed[P::CUSTOM_JETS_Y] != 0.0f
+            || pushed[P::CUSTOM_JETS_Z] != 0.0f) ? 1 : 0;
+    }
+    return count;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Checks the hull-to-dot hand-over on every quality preset in the shipped functions (P7, SDD 55 4.6): a hull is
+// promoted at NPC_HULL_DOT_PX x k of its bounding diameter and kept down to that over (1 + the render hysteresis); the
+// glow (scaled CPU gate, PlumeInstance with k) is zero at both, and a full puff's alpha under the burst material's
+// scaled edges (BurstShapeVector(k)) is the same small value on every preset
+void FSOLThrusterSmoke::CheckHandOver()
+{
+    if (mIsProfile)
+    {
+        return;
+    }
+    const double focalPx = mVisuals->GetPlumeFocalRefPx() > 0.0 ? mVisuals->GetPlumeFocalRefPx() : 960.0;
+    const double hysteresis = mNpcs->GetOptions().RenderHysteresis;
+    const double hullM = SOL::Thruster::NPC_HULL_LENGTH_M;
+    const double puffM = SOLThruster::BurstLengthM(hullM, 1.0f);
+    bool bGlowZero = true;
+    double alphaMin = 1.0;
+    double alphaMax = 0.0;
+    FString detail;
+    for (int32 preset = 0; preset <= 4; ++preset)
+    {
+        const double k = SOLLaneNetwork::LaneTunnelQualityScale(preset);
+        const double promoteM = focalPx * SOL::NPC_HULL_BOUNDING_DIAMETER_M / (SOL::NPC_HULL_DOT_PX * k);
+        const double keepM = promoteM * (1.0 + hysteresis);
+        double glowB = 0.0;
+        for (const double distanceM : { promoteM, keepM })
+        {
+            glowB = FMath::Max(glowB, static_cast<double>(SOLThruster::PlumeInstance(SOL::Thruster::G_REF, false,
+                hullM, SOL::Thruster::NPC_NOZZLE_RADIUS_M, distanceM, focalPx, k).Brightness));
+        }
+        bGlowZero = bGlowZero && glowB == 0.0;
+        const FVector4f shape = SOLThruster::BurstShapeVector(k);
+        const double alpha = SOLThruster::LodAlpha(SOLThruster::PixelLength(puffM, promoteM, focalPx), shape.Z,
+            shape.W);
+        const double fixedAlpha = SOLThruster::LodAlpha(SOLThruster::PixelLength(puffM, promoteM, focalPx),
+            SOL::Thruster::CONE_FADE_LOW_PX, SOL::Thruster::CONE_FADE_HIGH_PX);
+        alphaMin = FMath::Min(alphaMin, alpha);
+        alphaMax = FMath::Max(alphaMax, alpha);
+        detail += FString::Printf(TEXT(" [preset %d k %.1f: glow b %.4f, puff alpha %.3f (fixed edges %.3f)]"), preset,
+            k, glowB, alpha, fixedAlpha);
+    }
+    // The switch distance above is anchored on the live hull radius (when no budget shrinks it)
+    const FSOLNpcStats& stats = mNpcs->GetStats();
+    const double liveK = mVisuals->GetThrusterQualityScale();
+    const double livePromoteM = focalPx * SOL::NPC_HULL_BOUNDING_DIAMETER_M / (SOL::NPC_HULL_DOT_PX * liveK);
+    const bool bAnchored = stats.bInstancedBudgetBound
+        || FMath::Abs(livePromoteM - stats.InstancedRadiusM) <= THRSMOKE_HANDOVER_ANCHOR_REL * livePromoteM;
+    Check(TEXT("P7-handover-every-preset"), bAnchored && bGlowZero && alphaMax <= THRSMOKE_HANDOVER_PUFF_ALPHA
+        && alphaMax - alphaMin <= THRSMOKE_HANDOVER_SPREAD, FString::Printf(TEXT("live run at k %.2f, switch %.0f m "
+        "against the live hull radius %.0f m%s;%s"), liveK, livePromoteM, stats.InstancedRadiusM,
+        stats.bInstancedBudgetBound ? TEXT(" (budget-bound, not anchored)") : TEXT(""), *detail));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Checks that the hull layers draw their Burst and Glow slots with the visuals' shared instances, which hold the
+// live quality factor's edges (P6e, SDD 55 4.6, Q4, Q6)
+void FSOLThrusterSmoke::CheckThrusterMaterials()
+{
+    namespace P = SOL::ThrusterMaterialParams;
+    int32 slots = 0;
+    int32 wrong = 0;
+    mVisuals->CountThrusterMaterialSlots(slots, wrong);
+    const double k = mVisuals->GetThrusterQualityScale();
+    FLinearColor shape = FLinearColor::Black;
+    FLinearColor fade = FLinearColor::Black;
+    const bool bRead = mVisuals->GetBurstMaterial() != nullptr && mVisuals->GetGlowMaterial() != nullptr
+        && mVisuals->GetBurstMaterial()->GetVectorParameterValue(FHashedMaterialParameterInfo(P::BURST_SHAPE), shape)
+        && mVisuals->GetGlowMaterial()->GetVectorParameterValue(FHashedMaterialParameterInfo(P::GLOW_FADE), fade);
+    const FVector4f wantShape = SOLThruster::BurstShapeVector(k);
+    const FVector4f wantFade = SOLThruster::GlowFadeVector(k);
+    const bool bEdges = bRead && shape.B == wantShape.Z && shape.A == wantShape.W && fade.R == wantFade.X
+        && fade.G == wantFade.Y;
+    Check(TEXT("P6e-scaled-materials"), slots > 0 && wrong == 0 && bEdges, FString::Printf(TEXT("%d Burst / Glow "
+        "slots, %d not on the shared instance; at k %.2f burst edges %.2f / %.2f px (want %.2f / %.2f), glow edges "
+        "%.2f / %.2f px (want %.2f / %.2f)"), slots, wrong, k, shape.B, shape.A, wantShape.Z, wantShape.W, fade.R,
+        fade.G, wantFade.X, wantFade.Y));
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1020,17 +1727,24 @@ bool FSOLThrusterSmoke::TickProfile(const TCHAR* view, UWorld* world, const floa
     if (mProfileFrame == start)
     {
         // The hull-drawn ships and their lit plumes now, then the window
+        // Also the hulls with burst commands and those past the burst gate (SDD 55 7, reported)
         mWindowHulls = 0;
         mWindowLit = 0;
+        int32 commanded = 0;
+        int32 pastGate = 0;
+        const USOLNpcSubsystem::FBurstFrame& burst = mNpcs->GetBurstFrame();
         const TConstArrayView<FSOLNpcCpuShip> ships = mNpcs->GetCpuShips();
         for (int32 index = 0; index < ships.Num(); ++index)
         {
             FSOLPlumeInstance plume;
-            if (ships[index].bHidden == 0 && ships[index].RenderTier
-                != static_cast<uint8>(SOLNpcScale::ERenderTier::Point))
+            const FSOLNpcCpuShip& ship = ships[index];
+            if (ship.bHidden == 0 && ship.RenderTier != static_cast<uint8>(SOLNpcScale::ERenderTier::Point))
             {
                 ++mWindowHulls;
                 mWindowLit += mVisuals->GetPushedPlume(index, plume) && plume.Brightness > 0.0f ? 1 : 0;
+                commanded += ThrusterSmokeHasBurst(ship.BurstCommands) ? 1 : 0;
+                pastGate += SOLThruster::NpcHasBurstCommands(true, FVector3d::DistSquared(ship.PositionM,
+                    burst.ViewpointM), burst.BurstGateM) ? 0 : 1;
             }
         }
         FVector2D size(0.0, 0.0);
@@ -1038,8 +1752,9 @@ bool FSOLThrusterSmoke::TickProfile(const TCHAR* view, UWorld* world, const floa
         {
             world->GetGameViewport()->GetViewportSize(size);
         }
-        UE_LOG(LogSOL, Log, TEXT("SmokeThruster PROFILE %s window %d %s: start (viewport %.0fx%.0f, %d hulls, %d lit)"),
-            view, mProfileWindow, state, size.X, size.Y, mWindowHulls, mWindowLit);
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster PROFILE %s window %d %s: start (viewport %.0fx%.0f, %d hulls, %d lit, "
+            "%d with burst commands, %d past the burst gate of %.0f m)"), view, mProfileWindow, state, size.X, size.Y,
+            mWindowHulls, mWindowLit, commanded, pastGate, burst.BurstGateM);
         ThrusterSmokeRunCommand(*FString::Printf(TEXT("stat dumpave -num=%d -ms=0 -root=%s"), THRSMOKE_PROFILE_FRAMES,
             THRSMOKE_PROFILE_ROOT), world);
     }
@@ -1330,6 +2045,82 @@ int32 FSOLThrusterSmoke::PickTurnTarget(const double holdS) const
             state.AccelMps2 / SOL::STANDARD_GRAVITY_MPS2);
     }
     return best;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Picks an Earth-Mars lane ship off the U-turns whose Flip window opens between leadMinS and leadMaxS from now (the
+// lowest rail index of them); INDEX_NONE if none
+int32 FSOLThrusterSmoke::PickFlipTarget(const double leadMinS, const double leadMaxS) const
+{
+    const FSOLNpcRailFrame& frame = mNpcs->GetRailFrame();
+    const TConstArrayView<FSOLNpcRail> rails = mNpcs->GetRails();
+    if (mLane == INDEX_NONE || !frame.LaneFrame.IsValidIndex(mLane))
+    {
+        return INDEX_NONE;
+    }
+    // A window opening in the scan (its start couple) first, else one open through the settle and the scan
+    int32 open = INDEX_NONE;
+    const double endS = leadMinS + THRSMOKE_FLIP_SCAN_S;
+    for (const int32 index : mLaneShips)
+    {
+        const FSOLLaneThrustState now = ThrusterSmokeThrust(rails[index], frame, index, frame.RailTimeS);
+        const FSOLLaneThrustState early = ThrusterSmokeThrust(rails[index], frame, index, frame.RailTimeS + leadMinS);
+        const FSOLLaneThrustState late = ThrusterSmokeThrust(rails[index], frame, index, frame.RailTimeS + leadMaxS);
+        if (ThrusterSmokeIsTurn(now.Segment) || now.Segment != late.Segment)
+        {
+            continue;
+        }
+        if (now.Thrust != ESOLLaneThrust::Flip && early.Thrust != ESOLLaneThrust::Flip
+            && late.Thrust == ESOLLaneThrust::Flip)
+        {
+            UE_LOG(LogSOL, Log, TEXT("SmokeThruster: Flip target ship %d, thrust %d now, its Flip window opens within "
+                "%.1f-%.1f s"), index, static_cast<int32>(now.Thrust), leadMinS, leadMaxS);
+            return index;
+        }
+        if (open == INDEX_NONE && now.Thrust == ESOLLaneThrust::Flip && ThrusterSmokeThrust(rails[index], frame, index,
+            frame.RailTimeS + endS).Thrust == ESOLLaneThrust::Flip)
+        {
+            open = index;
+        }
+    }
+    if (open != INDEX_NONE)
+    {
+        UE_LOG(LogSOL, Log, TEXT("SmokeThruster: Flip target ship %d, in its Flip window for the next %.1f s (none "
+            "opens within %.1f-%.1f s)"), open, endS, leadMinS, leadMaxS);
+    }
+    return open;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the coast ride's distance: half the nearer of the hull radius and the scaled glow gate (SDD 55 Q6)
+double FSOLThrusterSmoke::GetHullRideDistanceM() const
+{
+    const FSOLNpcStats& stats = mNpcs->GetStats();
+    const double gateM = SOLThruster::PlumeMaxDistanceM(SOL::Thruster::GLOW_DIAMETER_NOZZLE_RADII
+        * SOL::Thruster::NPC_NOZZLE_RADIUS_M, mVisuals->GetPlumeFocalRefPx(),
+        SOL::Thruster::GLOW_FADE_LOW_PX * mVisuals->GetThrusterQualityScale());
+    const double distanceM = THRSMOKE_COAST_VIEW_FRACTION * FMath::Min(stats.InstancedRadiusM, gateM);
+    UE_LOG(LogSOL, Log, TEXT("SmokeThruster: hull ride at %.0f m (Full radius %.0f m, hull radius %.0f m, plume gate "
+        "%.0f m)"), distanceM, stats.FullRadiusM, stats.InstancedRadiusM, gateM);
+    return distanceM;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Places the ship for the seed sweep: out of the ecliptic beyond every nearby ship's flame reach in the first part of
+// each cycle, else back at the spawn view, both carried along at the spawn view's velocity on the rail clock
+void FSOLThrusterSmoke::PinSeedSweep()
+{
+    const double cycleS = THRSMOKE_SEED_OUT_S + THRSMOKE_SEED_IN_S;
+    const bool bOut = FMath::Fmod(mPhaseTimeS, cycleS) < THRSMOKE_SEED_OUT_S
+        && mPhaseTimeS < THRSMOKE_SEED_CYCLES * cycleS;
+    mSeedReturns += mIsSeedOut && !bOut ? 1 : 0;
+    mIsSeedOut = bOut;
+    FSOLShipState state = mShips->GetState();
+    state.PositionM = mSeedOriginM + mSeedVelocityMps * (mNpcs->GetRailFrame().RailTimeS - mSeedRailS)
+        + (bOut ? mSeedOutM : FVector3d::ZeroVector);
+    state.VelocityMps = mSeedVelocityMps;
+    state.AngularVelocityRadPerS = FVector3d::ZeroVector;
+    mShips->SetState(state);
 }
 
 //////////////////////////////////////////////////////////////////////////
