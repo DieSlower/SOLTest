@@ -1,0 +1,247 @@
+<!-- SOLTest / Copyright © 2026 Acid Rain Studios LLC -->
+
+# Plan 56: Target zoom overlay
+
+**Issue:** [#56](https://github.com/DieSlower/SOLTest/issues/56) (In progress in [`STATUS.md`](STATUS.md)). SDD:
+[`SDDs/56-target-zoom-overlay.md`](../SDDs/56-target-zoom-overlay.md). Test-first contract:
+[`56-target-zoom-overlay-contract.md`](56-target-zoom-overlay-contract.md).
+Status: **drafted 2026-12-02** from the user's D1-D8 (D3a / D4a amended the same day: minimum FOV 0.00001 degrees, FOV
+readout). **All open questions are resolved (SDD 56 section 12, 2026-12-02, user-approved)**: Q1 = NPC path built now with a smoke-only selection hook, Q2 = panel left of the radar bottom-aligned, Q16 = the cost gates, Q5 = part 56j in scope, the rest as recommended. **Part 56c is a go / no-go gate: on a fail, STOP and report
+to the user; nothing after it is built.**
+**Persistence: none planned.** `SAVE_VERSION` 13 and `KEY_BINDING_LAYOUT_VERSION` 10 stay (D2: no key, no setting). A
+part that finds it needs a saved value stops and reports; a schema change needs the user's approval.
+
+**Every brief repeats:** the pixel rule (thresholds in 1080p reference px or the panel's device px, quality scales pixel
+thresholds, resolution and refresh, never distances or counts; distance only as a derived figure; the NPC mesh pool
+(`MeshBudget` 32, pool 256) and the Mid budget are hard limits, reported when they bind, never the LOD rule); the zoom
+is a field-of-view rule (fill the bounding sphere, clamp `[90 deg, MIN_FOV_DEG 0.00001 deg]`); no capture narrower than
+`NEAR_PASS_FOV_DEG` 1 degree (SDD 56 4.4); captures fixed in world space, never attached to the target; no temporal AA
+in the captures; honest occlusion and glare (no unoccluded special case); no speed-of-light delay (deliberate); delete
+temporary screenshots, read-back dumps and scratch files by exact path after use; no AI attribution in commits, PRs or
+code, never the project docs filename in code comments; the file banner and comment rules of `Docs/STYLE_GUIDE.md`;
+asset paths only in `SOLConstants.h`; check `Docs/TECH_DEBT.md` for the files touched (the #54 main-camera pixel rules
+item, the radar contact sort, the NPC AI tiers, the per-hull plume placement cost); a decision the user has not made is
+stopped and reported, never taken.
+
+## Parts
+
+Each part is built by its own subagent (context under about 35 %; a fresh one continues from the SDD, this plan and
+the notes if it runs over), reviewed where it changes production code, full suite green (`Tools\RunTests.bat`),
+`graphify update .`, metrics refreshed (`Tools\UpdateMetrics.bat`) and committed and pushed on `master`
+(`Issue #56: Part 56x - ...`) with `STATUS.md`, `Docs/PROJECT_METRICS.md` and `README.md` in the same commit. Models and
+efforts follow the project table; every dispatch states its `model` and `effort`.
+
+### 56a: tests first (separate author) and stubs
+
+1. Test author (`opus`, high, **contract only, no implementation shown**): `Source/SOLTest/Tests/TargetZoomTest.cpp`,
+   cases Z1-Z15 (`SOLTest.TargetZoom.*`), constants by name.
+2. Stubs (`sonnet`, medium): `Source/SOLTest/TargetZoom/SOLTargetZoomMath.{h,cpp}` with every contract signature and stub
+   bodies (default structs, 0, false, empty append); the `SOL::TargetZoom` constants and `SOL::HudGeometry::HUD_MARGIN_PX`
+   in `SOLConstants.h` (the HUD's file-local copy replaced by it, same value).
+3. `Tools\RunTests.bat -Build -Filter SOLTest.TargetZoom`: every case fails for the right reason (a wrong value), none for
+   a build error; Z15's constants may already pass. **No commit** (red suite): committed with 56b.
+
+### 56b: pure math, formatting, layout and quality rules
+
+Agent: `opus`, high (numerics, formats).
+
+1. Implement every function of `SOLTargetZoomMath` per the contract (double throughout, explicit NaN and infinity
+   guards, the flags from the clamp branches, the cancellation-free occluder forms, no allocation; the text functions
+   append to the caller's buffer like `SOLHudFormat`).
+2. Green `SOLTest.TargetZoom`, then the full suite. Nothing is wired.
+3. Adversarial review (fresh `opus`, xhigh, report only) of the math; fixes; full suite; commit 56a's tests and stubs
+   with this part.
+
+### 56c: precision experiment (GO / NO-GO gate)
+
+Agent: `opus`, high (engine reading, rendering, measurement). Editor started by the Rider run configuration for
+unreal-mcp if needed; `-game` runs for the measurement; bring the editor to the front for runs, minimize after.
+
+1. Read the engine's LWC vertex path (`LocalVertexFactory`, `TransformLocalToTranslatedWorld`, the scene-capture view
+   setup in `SceneCaptureRendering.cpp`) and confirm or correct SDD 56 4.4's float assumption; report.
+2. Build the minimal two-pass capture as a smoke rig, `-SOLSmokeTargetZoomPrecision` (Shipping-guarded, in
+   `TargetZoom/SOLTargetZoomSmoke`): a dedicated cone-hull `UStaticMeshComponent` at scripted universe positions moving
+   at 10 km/s against the player, fixed attitude, the player crossing a 10 km render-origin rebase in every case; the eye
+   and near captures placed with `PlanZoomPasses` and `ZoomCameraRotation`; temporal AA off. No targeting, no HUD, no NPC
+   subsystem changes.
+3. Cases (SDD 56 4.4): 1x, 100x, 200x, 500x, 1,000x, 10,000x (172 km), 6,000,000x (103,400 km), the minimum FOV
+   (197,481 km) and 400,000 km, at a 315 px capture (1920x1080) and an 840 px capture; 120 consecutive captures each,
+   read back (`ReadPixels` on the game thread after a flush, smoke only): intensity centroid and four sub-pixel edge
+   crossings. A rotating-hull case and the background checks (a planet limb behind the target, an occluding moon with the
+   analytic disc).
+4. **Pass (SDD 56 4.4):** each frame judged against a double-precision CPU prediction through the frame's camera. Radial
+   motion set (along the line of sight plus the rebase, true picture constant): every frame-to-frame centroid and edge
+   change at most 0.1 px. Radial and tangential (10 km/s across) sets and the rotating hull: the residual against the
+   prediction changes at most 0.1 px frame to frame, the centroid within 0.5 px of the predicted bounds centre (the
+   hull's own centroid offset removed), the filled silhouette within 1 px of the predicted extent. A limb fixed relative
+   to the line of sight flickers at most 2 % of its contrast (a moving limb judged against its prediction); the occluder
+   cut within 0.5 px of the analytic limb.
+5. **Fail: STOP.** Report the table of measurements and the suspected source to the user; no further part starts. Pass:
+   record the table in SDD 56 4.4 and here; keep the rig (the live jitter test in 56k reuses its read-back); commit.
+   Temporary dumps deleted.
+6. From the 56b review (L1): the MAX case must sit beyond 197,484 km, or take its distance from `HullBounds` (the real
+   cone hull radius 17.2336879 m puts the fill boundary at 197,483,517 m, past the contract's 197,481 km for r 17.2335).
+
+### 56d: target resolver and bounds
+
+Agent: `opus`, high (several modules).
+
+1. `Targeting/SOLTargetable.h`: `virtual FSOLObjectRef GetTargetObjectRef() const` (default none);
+   `USOLDroppedTargetTargetable` returns `{DroppedTarget, slot}`.
+2. `TargetZoom/SOLTargetZoomTargets`: `FSOLZoomTarget` and the resolver from the selected candidate (bodies by index,
+   targetables by object ref): name, `SOLActionTable::TypeName`, universe position and velocity, true radius (`HullBounds`
+   for hulls and dropped targets, the registry radius for bodies, `RadiusM` otherwise), render centre and radius
+   (`ComputeBodyRenderPlacement` / `ComputePointRenderLocationCm`), the dedicated primitive list (accessors added on
+   `ASOLBodyVisuals`, `ASOLGasGiantVisuals`, `ASOLRingVisuals`; the NPC pool component comes in 56f), `bHasVisual`.
+3. Tests (test-after, the resolver's pure parts) and re-validation of `SOLTest.Targeting.*`; full suite; review; commit.
+4. From the 56b review (M1, decided design note in SDD 56 4.6): `FSOLZoomTarget` also carries a drawn-extent radius =
+   max(registry radius, ring outer radius, shell radius), and `PlanZoomPasses` gains a clip radius argument (a contract
+   change with its tests) so the near clip never cuts rings (Saturn's outer ring is 2.35 radii) while framing stays at
+   the registry radius.
+
+### 56e: capture actor, passes and composite
+
+Agent: `opus`, high (rendering, engine source first).
+
+1. `TargetZoom/SOLTargetZoomCapture` (`ASOLTargetZoomCapture`), spawned by the game mode: two
+   `USceneCaptureComponent2D` (absolute transforms, `bCaptureEveryFrame` false, show flags per SDD 56 4.5.5), two
+   transient FP16 render targets sized by `CaptureSidePx`, `TG_PostUpdateWork` tick, `CaptureSceneDeferred` on capture
+   frames; eye at the ship, near pass ShowOnly the target's primitives, the split eye pass hiding them; the hidden lists
+   of 4.5.3 (own ship, plume, dust, orbit lines, tunnels, lane lines, hologram proxies); occluder discs for the bodies
+   (`OccluderDisc`, at most `MAX_OCCLUDERS`, nearest first); the star field hidden from the eye pass above
+   `STAR_MAX_MAGNIFICATION`. Everything bound in `BeginPlay` unbound in `EndPlay`, no per-frame allocation.
+2. `M_SOLTargetZoomPanel` by an asset script (`Tools/`, editor closed, `-SOLRebuild -SOLOnly=`): eye-pass magnification,
+   near-pass coverage, the occluder signed distance (cancellation-free form), the overlay effect (scanlines, sweep, edge
+   darkening, strength parameter), path in `SOLConstants.h`. The coverage mechanism (alpha or `SCCM_Composite`) chosen
+   from engine source and reported.
+3. The dropped-target proxy (SDD 56 4.6): one `UStaticMeshComponent` owned by the capture actor, same mesh, material and
+   custom data as the instance, double transform, visible in scene captures only; placed only while a dropped target is
+   selected, and the resolver's dropped-target primitive list points at it.
+4. Developer cvar `sol.TargetZoom` (name in `SOLConstants.h`).
+5. Smoke (start of `-SOLSmokeTargetZoom`): a planet, the Sun and a dropped target at 172 km render; capture sizes per
+   preset; nothing captures without a target. Full suite; review (fresh `opus`, xhigh, report only); fixes; commit.
+6. From the 56b review (M1): the near clip uses 56d's drawn-extent radius, the zoom the bounding radius.
+7. From the 56b review (L6): occluders are picked by pixels first (only discs that reach the panel, `EdgeDistancePx`
+   under the panel's half diagonal) and then capped at `MAX_OCCLUDERS`; the cap of 4 is a hard limit (material inputs),
+   reported in the stats when it binds, never the LOD rule.
+8. From the 56b review (L8): build `OccluderDisc`'s `eyeToBodyM` from universe doubles (true metres, like the target
+   distance), not from float render-space locations; `PlanZoomPasses` takes `D` and `r` in the same space.
+
+### 56f: NPC forced mesh tier and reserved pool slot
+
+Agent: `opus`, high (Mass processors, budgets).
+
+0. **Feasibility read first (stop and report if neither works):** read `USOLNpcTierProcessor` Evaluate / Select /
+   Collect (chunk archetypes per AI tier, `SOLNpcScale::IsFarChunkActive`, the wake keys) and `ASOLNpcVisuals` pool
+   placement; choose between promoting a Far target to Mid (SDD 56 4.7 item 2) and the fallback (the reserved pool
+   component placed from the ship's rail in double, the entity left Far); report the choice and its expected cost.
+1. `USOLNpcSubsystem::SetZoomTargetNpc(int32)` and `GetZoomTargetPoolComponent()`; the tier processor: the forced ship
+   evaluated every frame (temporal cull exempt), kept out of the budget distances, AI tier at least Mid (or the fallback
+   of step 0; the Mid budget minus one when promoted), render tier Mesh; mesh radius budgeted with `max(0, min(MeshBudget - 1, 256 - 1))`
+   slots for the others; the target's pool slot first in its faction order; the stats overlay marks the reserved slot.
+2. A smoke-only selection hook (Q1): `-SOLSmokeTargetZoom` registers a test targetable that returns `{Ship, NpcIndex}`
+   (Shipping-guarded), so the NPC path runs without #40.
+3. Smoke: a target at 17 km, 172 km and 197,481 km (Far: promoted or rail-placed per step 0) gets its pool mesh every frame; with 500 ships in a
+   battle and `MeshBudget` 32 the target is never denied, the others hold 31; release on clear. Re-validate the NPC tier
+   and budget tests (`SOLTest.NpcScaleMath.*`, `SOLTest.Npc.*`), `-SOLSmokeNpcPixel`, `-SOLSmokeNpcTraffic`; NPC update
+   delta with a forced Far target at most 0.01 ms (A/B). Review; fixes; commit.
+
+### 56g: HUD panel (layout, frame, picture)
+
+Agent: `sonnet`, medium (one class, existing kit).
+
+1. `ASOLFlightHud::DrawTargetZoom`: `PanelRect` from the HUD's `mUiScale`; first verify against the HUD code whether a
+   Canvas tile lands beneath the Slate shape layer's frame lines (else draw the picture as a brush in that layer's paint
+   before its glow lines) and report; the picture with the panel MID (eye and near targets, magnification, occluder discs, effect strength from `mShapeStrength`), the hologram card
+   frame on the shape layer, `AddHudAvoidBox`, the 0.2 s draw-in / draw-out on select / clear; hidden per Q3.
+2. Smoke: panel rect at 1280x720, 1920x1080, 2560x1440 equals `PanelRect`; no overlap with the speed card at HudScale 1
+   (HudScale 2 at 720p reported); panel absent without a target, on the map, in menus, in the warp, HUD hidden.
+3. Re-validate `SOLTest.HudSymbols.*` / `HudPanels.*`; full suite; review; commit.
+
+### 56h: readouts
+
+Agent: `sonnet`, medium.
+
+1. Title, zoom (MAX), FOV, distance (`AppendDistanceM`), time to target (`ClosingState`, `AppendTimeToTarget`), "NO
+   VISUAL" and "< 1 PX" tags, on dark bands, built into the HUD's reused text buffer (no per-frame `FString` growth).
+2. Smoke: every readout equals the contract function of the live values (closing and receding targets, a target beyond
+   the clamp shows MAX and the minimum FOV text). Full suite; review; commit.
+
+### 56i: quality scaling and refresh
+
+Agent: `sonnet`, medium.
+
+1. `CaptureSidePx` with `CaptureScale(preset)` (targets re-created only on a size change), `ShouldCapture` with
+   `CaptureRateHz(preset)` and the forced events (panel shown, target change, split switch, size change).
+   From the 56b review (L9): the 114.6x split has no hysteresis and each switch forces a capture; judge whether a
+   target hovering at the split capture-thrashes and add a pixel-based band if it does (report, user decides).
+2. Smoke: per preset the capture size and the captures per second over 2 s (Low 15 +-1, Medium 20 +-1, High 30 +-1, Epic
+   every frame). Full suite; review; commit.
+
+### 56j: the target ship's thruster visuals in the panel (in scope, Q5 resolved)
+
+Agent: `opus`, high.
+
+1. For the forced zoom target only: plume, glow and burst CPU gates with the larger of the main and the panel reference
+   focal; the ribbon flame fed whatever the main frustum.
+2. Smoke: a burning target at 172 km gets non-zero glow and burst floats while the main view's gate would zero them,
+   and its ribbon flame is fed; the flame is checked in the panel up to 115x (above it the shared ribbon flame shows only
+   through the magnified eye pass, SDD 56 4.7 item 5);
+   `-SOLSmokeThruster`, `-SOLSmokePlayerThruster` still pass. Review; commit.
+
+### 56k: smoke checks, screenshots and the live jitter test
+
+Agent: `opus`, high (visual verification).
+
+1. `-SOLSmokeTargetZoom` complete (SDD 56 section 9): every kind and state, readouts, presets, `sol.TargetZoom 0`.
+2. Screenshots at 1920x1080 (spot checks 1280x720 and 2560x1440): a planet filling the panel, the Sun (glare), a moon in
+   front of its planet (occluder cut), a dropped target at 172 km, an NPC ship at 17 km and at the minimum FOV (via the
+   hook), a target beyond the clamp, the panel at MAX. Each look value that seems wrong is reported with before / after
+   crops, not changed silently.
+3. The jitter test of 56c on the live NPC target and on a dropped target (reported against the 0.1 px / 0.5 px rule).
+4. Temp captures deleted; the README candidates kept. Commit.
+
+### 56l: performance gates
+
+Agent: `opus`, high (profiling). `-game` runs, `-corelimit=16`, vsync off.
+
+1. Interleaved A B B A with `sol.TargetZoom` 1 / 0, 1920x1080 Epic: GPU (single pass and split), render thread, game
+   thread, NPC update delta; views of SDD 56 section 7. Gates (Q16 as answered): GPU 0.35 / 0.50 ms, render thread 0.40
+   ms, game thread 0.05 ms, NPC 0.01 ms. A miss is reported with options (lower refresh, cheaper show flags, no shadows
+   in the near pass), nothing relaxed without the user.
+2. Records: 1280x720, 2560x1440, an 840 px panel, Low and High. VR: recorded as deferred, not run.
+3. Results into SDD 56 section 7 and the notes. Commit.
+
+### 56m: whole-ticket adversarial review
+
+Fresh `opus`, xhigh, report only: performance and style against SDD 56, `Docs/STYLE_GUIDE.md` and
+`Docs/Research/UE_PERFORMANCE_GUIDELINES.md` (capture cost and show flags, render-target churn, per-frame allocation,
+`UPROPERTY` ownership of the captures, targets and MIDs, `EndPlay` cleanup, ShowOnly and hidden lists, the forced tier in
+the parallel passes, the HUD draw path), briefed with the TECH_DEBT items so they are not re-reported. Fixes by an
+`opus` high subagent, re-check against the SDD, full suite and the smokes re-run. Commit.
+
+### 56n: docs, in-game help, README, close
+
+Agent: `sonnet`, medium.
+
+1. `Docs/GAME_MECHANICS.md` (Target zoom row, targeting rows, mesh budget note), `Menu/SOLMenuText.h` HUD text and a Help
+   glossary entry for the panel (Flight HUD tab, drawn through the shared HUD code), `Docs/PLAYER_GUIDE.md` regenerated
+   with `Tools\WritePlayerGuide.bat` (stale check green).
+2. `Docs/ARCHITECTURE.md` (the `TargetZoom` folder, the capture actor in the frame order, the second view, the NPC forced
+   target), `Docs/TECH_DEBT.md` (the #54 main-camera item narrowed to neighbours, the accepted limitations of Q4 / Q8 /
+   Q9 as answered, any gate miss).
+3. README gallery: 2-3 shots in `Docs/Images/56-*`. `STATUS.md` #56 to Done. Metrics. Final commit and push.
+
+## Notes
+
+- 2026-12-02: 56b adversarial review fixes applied (not committed yet): the shared HUD time cap
+  `SOL::HUD_DURATION_UNKNOWN_S` (time to target hidden at or above it, `AppendDurationS` prints "--" there), the
+  occluder disc as the osculating circle of the projected cone (SDD 56 4.5.4, contract Z4 recomputed), the finite
+  `MAX_TARGET_FRACTION`, the minimum-field floor, the FOV decimals cap, `MAX` in `SOLMenuText`, `[]` quality tables, and
+  test-after cases (rotated basis, 70 / 87 deg off-axis discs, up first, the cap). Deferred review items are recorded
+  under 56c (L1), 56d / 56e (M1), 56e (L6, L8) and 56i (L9).
+
+- 2026-12-02: all SDD 56 open questions resolved, user-approved (Q1, Q2, Q16 explicit, the others as recommended); no open questions left.
+- 2026-12-02: drafted with SDD 56 and the contract from the user's D1-D8 and the D3a / D4a amendment (minimum FOV
+  0.00001 degrees replaces 6,000,000x; FOV readout). Open questions resolved the same day, user-approved (Q19 settled by D2). `STATUS.md` #56 moved to In progress. The SDD folder's
+  `README.md` has no index list, so nothing was added there.

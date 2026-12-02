@@ -61,7 +61,7 @@ DECLARE_CYCLE_STAT(TEXT("SOL_HudLaneReadout"), STAT_SOL_HudLaneReadout, STATGROU
 namespace
 {
     // Layout at a 720-pixel-high canvas (scaled up with the canvas height, see SOL::Hologram::HUD_REFERENCE_HEIGHT_PX)
-    constexpr float HUD_MARGIN_PX = 16.0f;
+    using SOL::HudGeometry::HUD_MARGIN_PX;                   // Shared with the target zoom panel layout
     constexpr float HUD_LINE_LARGE_PX = 36.0f;
     constexpr float HUD_SPEED_TEXT_SCALE = 1.8f;             // The main speed readout, on top of the UI scale
     constexpr float HUD_LINE_MEDIUM_PX = 20.0f;

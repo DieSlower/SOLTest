@@ -316,6 +316,14 @@ bool FSOLHudFormatAppendDurationTest::RunTest(const FString& /*parameters*/)
     HudFormatExpectDuration(*this, std::numeric_limits<double>::infinity(), TEXT("--"));
     HudFormatExpectDuration(*this, -std::numeric_limits<double>::infinity(), TEXT("--"));
 
+    // Unknown (issue #56 review, test-after): at or above SOL::HUD_DURATION_UNKNOWN_S (1e12 s) the text is "--", which
+    // also keeps the whole-second conversion defined; the largest shown time is a day count
+    HudFormatExpectDuration(*this, 999999999999.0, TEXT("11574074 d 01 h"));
+    HudFormatExpectDuration(*this, SOL::HUD_DURATION_UNKNOWN_S, TEXT("--"));
+    HudFormatExpectDuration(*this, 5.0e13, TEXT("--"));
+    HudFormatExpectDuration(*this, 1.0e19, TEXT("--"));
+    HudFormatExpectDuration(*this, std::numeric_limits<double>::max(), TEXT("--"));
+
     // Appends after existing text, never resets it
     FString text(TEXT("ETA "));
     SOLHudFormat::AppendDurationS(text, 725.0);

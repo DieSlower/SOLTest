@@ -1006,11 +1006,17 @@ namespace SOL
         inline const FLinearColor WARP_STREAK(0.8f, 0.9f, 1.0f, 1.0f);  // The jump warp's radial streaks
     }
 
+    // HUD durations (chase, autopilot and route ETAs, the target zoom's time to target) at or above this read "--"
+    inline constexpr double HUD_DURATION_UNKNOWN_S = 1.0e12;
+
     // Flight HUD symbol geometry (SDD 33 section 8.1, part 33d-i), shared by the HUD and the Help glossary through
     // SOLHudSymbols' builders: sizes in px at a 720 px canvas (x the UI scale), intensities are glow factors, the
     // CANVAS_LINE_* widths are the Canvas fallback's line widths (glow lines up to 2 px are LT's 1 px line)
     namespace HudGeometry
     {
+        // Margin of the HUD blocks from the canvas edge, px at a 720 px canvas (x the UI scale)
+        inline constexpr float HUD_MARGIN_PX = 16.0f;
+
         // Reticle and virtual joystick
         inline constexpr float RETICLE_GAP_PX = 6.0f;
         inline constexpr float RETICLE_ARM_PX = 12.0f;
@@ -3547,4 +3553,30 @@ namespace SOL
                                                                        // open question 11, Amendment 4)
     inline constexpr int32 NPC_FX_EXPLOSION_POOL_SIZE = 16;            // Pooled NPC explosions near the camera
     inline constexpr int32 NPC_FX_IMPACT_POOL_SIZE = 24;               // Pooled NPC bolt impacts near the camera
+
+    // Target zoom overlay (issue #56, SDD 56): field-of-view limits, pass planning, panel layout and capture quality
+    namespace TargetZoom
+    {
+        inline constexpr double MIN_FOV_DEG = 1.0e-5;                   // Smallest panel field of view (the zoom cap)
+        inline constexpr double REFERENCE_FOV_DEG = 90.0;               // Zoom 1x, the ship camera's base field
+        inline constexpr double NEAR_PASS_FOV_DEG = 1.0;                // Field of the near pass of a split plan
+        inline constexpr double NEAR_CLIP_RADII = 1.5;                  // Near pass clip, in hull radii
+        inline constexpr double NEAR_CLIP_MIN_M = 0.1;                  // Near pass clip floor
+        inline constexpr double STAR_MAX_MAGNIFICATION = 2.0;           // Eye pass shows stars up to this magnification
+        inline constexpr int32 MAX_OCCLUDERS = 4;                       // Occluding body discs drawn at once (hard
+                                                                        // limit of the panel material's inputs)
+        inline constexpr double MAX_TARGET_FRACTION = 1.0e6;            // Target diameter over the panel side when the
+                                                                        // eye is inside or at the target (covers it)
+        inline constexpr double PANEL_GAP_PX = 16.0;                    // Gap between the panel and the radar
+        inline constexpr int32 CAPTURE_MIN_SIDE_PX = 32;                // Smallest capture side
+        // Capture side over the panel side and capture rate (0 = every frame), per QualityPreset (Low, Medium, High,
+        // Epic, Cinematic)
+        inline constexpr double CAPTURE_SCALE_BY_QUALITY[] = { 0.5, 0.75, 1.0, 1.0, 1.0 };
+        inline constexpr double CAPTURE_RATE_HZ_BY_QUALITY[] = { 15.0, 20.0, 30.0, 0.0, 0.0 };
+        inline constexpr const TCHAR* TARGET_ZOOM_CVAR = TEXT("sol.TargetZoom");  // Console switch for the overlay
+
+        static_assert(UE_ARRAY_COUNT(CAPTURE_SCALE_BY_QUALITY) == 5, "one capture scale per quality preset");
+        static_assert(UE_ARRAY_COUNT(CAPTURE_RATE_HZ_BY_QUALITY) == 5, "one capture rate per quality preset");
+        static_assert(MAX_TARGET_FRACTION > 1.5, "the inside-target fraction covers the panel's corners");
+    }
 }

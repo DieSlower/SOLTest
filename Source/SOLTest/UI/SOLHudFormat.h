@@ -41,7 +41,8 @@ namespace SOLHudFormat
     // that unit, so a caller can reproduce the text's digits without building it
     SOLTEST_API int32 DistanceUnitM(double distanceM, double& outValue);
 
-    // Appends a duration rounded to whole seconds: "45 s", "12:05", "3:02:07" or "13 d 12 h" ("--" if invalid)
+    // Appends a duration rounded to whole seconds: "45 s", "12:05", "3:02:07" or "13 d 12 h"; "--" when negative, not
+    // finite or at least SOL::HUD_DURATION_UNKNOWN_S (1e12 s)
     SOLTEST_API void AppendDurationS(FString& outText, double seconds);
 
     // Appends a speed with its auto-picked unit: "12.3 m/s", "4.50 km/s" or "0.0123 c"; a negative speed keeps its

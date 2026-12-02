@@ -16,7 +16,6 @@ namespace
     constexpr double HUD_LIGHT_UNIT_MIN_MPS = 0.01 * SOL::SPEED_OF_LIGHT_MPS;   // Speeds above this read in c
     constexpr double HUD_KM_DISTANCE_MIN_M = 1000.0;                            // Distances at or above this read in km
     constexpr double HUD_AU_DISTANCE_MIN_M = 0.01 * SOL::AU_M;                  // Distances at or above this read in AU
-    constexpr double HUD_CHASE_TIME_UNKNOWN_S = 1.0e12;                         // Chase times at or above this read "--"
     constexpr double HUD_CHASE_PERCENT = 100.0;                                 // Meter fraction -> percent
     constexpr int64 HUD_SECONDS_PER_MINUTE = 60;                                // Duration formatting (whole seconds)
     constexpr int64 HUD_MINUTES_PER_HOUR = 60;
@@ -118,10 +117,11 @@ namespace SOLHudFormat
     }
 
     //////////////////////////////////////////////////////////////////////////
-    // Appends a duration rounded to whole seconds: "45 s", "12:05", "3:02:07" or "13 d 12 h" ("--" if invalid)
+    // Appends a duration rounded to whole seconds: "45 s", "12:05", "3:02:07" or "13 d 12 h" ("--" invalid or unknown)
     void AppendDurationS(FString& outText, const double seconds)
     {
-        if (!FMath::IsFinite(seconds) || seconds < 0.0)
+        // Negative, NaN, infinite or at least the unknown cap (which also keeps the int64 conversion defined)
+        if (!(seconds >= 0.0 && seconds < SOL::HUD_DURATION_UNKNOWN_S))
         {
             outText.Append(TEXT("--"));
             return;
@@ -188,13 +188,9 @@ namespace SOLHudFormat
         {
             outText.Append(SOLMenuText::CHASE_HOLD);
         }
-        else if (timeToInterceptS < HUD_CHASE_TIME_UNKNOWN_S)
-        {
-            AppendDurationS(outText, timeToInterceptS);
-        }
         else
         {
-            outText.Append(TEXT("--"));
+            AppendDurationS(outText, timeToInterceptS);
         }
     }
 

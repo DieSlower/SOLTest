@@ -1,0 +1,555 @@
+<!-- SOLTest / Copyright © 2026 Acid Rain Studios LLC -->
+
+# SDD 56: Target zoom overlay (telescope panel beside the radar)
+
+**Issue:** [#56](https://github.com/DieSlower/SOLTest/issues/56) (companion of #54: it makes ships hidden by the 1 px rule
+findable). Plan: [`Plans/56-target-zoom-overlay-plan.md`](../Plans/56-target-zoom-overlay-plan.md). Test-first contract:
+[`Plans/56-target-zoom-overlay-contract.md`](../Plans/56-target-zoom-overlay-contract.md). Builds on SDD 54 (pixel render
+tiers, the 1 px rule, Q6 mesh pool as a hard limit), SDD 21 / 42 (HUD glow renderer, hologram cards), SDD 30 / 36
+(radar), SDD 22 (object references, interaction menus), SDD 2 Amendment 1 (render placement and log depth), SDD 13
+(manual exposure), SDD 51 / 55 (thruster gates).
+**Status: drafted 2026-12-02 from the user's grill-me decisions D1-D8 (section 3.1), with D3 and D4 amended by the user
+the same day (minimum field of view replaces the 6,000,000x cap, FOV readout added). all open questions are resolved (section 12, 2026-12-02, user-approved; Q19 is settled by D2). Part 56c (the precision experiment) is a go / no-go gate: if it fails, work stops
+and the result goes to the user before anything else is built.**
+**Persistence: none.** No toggle key and no settings field (D2): `SOL::Settings::SAVE_VERSION` stays **13** and
+`KEY_BINDING_LAYOUT_VERSION` stays **10**. The quality preset is read from the existing `QualityPreset`; every new
+field is transient (section 10).
+
+**Pixel rule (project docs, user rule 2026-11-21), repeated for every part:** LOD, fade, visibility and switching
+thresholds are on-screen pixels (1080p reference pixels, or the panel's own device pixels where the panel is the view),
+never distance or object counts; graphics quality scales pixel thresholds, resolution and refresh, never distances.
+Distance appears only as a derived figure. The fixed pools are hard limits reported as limitations when they bind: the
+NPC mesh pool (`MeshBudget` 32 by default, at most `NPC_MESH_POOL_SIZE` 256 components), the Mid AI budget 100,000.
+The zoom is a field-of-view rule from the target's own size and distance (D3), not an LOD.
+
+## 1. Problem
+
+Since #54 a ship under 1 reference px is not drawn at all, and the radar shows only the 24 nearest ships. A selected
+target that is far away is therefore a bracket around nothing. The player has no way to see what is there. Issue #56
+adds a telescope: a second camera that looks from the player at the selected target, zoomed so the target fills a
+small panel next to the radar, with readouts. It must show what a real camera would see (planets in front, the Sun
+behind), and it must be stable to a tenth of a panel pixel at every zoom down to a 0.00001 degree field of view, where
+single-precision rendering cannot resolve the picture at all (section 4.4).
+
+## 2. Goals and non-goals
+
+**Goals**
+
+- A square panel left of the radar, the radar's size, with a hologram overlay frame, shown whenever a valid target is
+  selected (D1, D2).
+- A picture of the target from the player's position, honest about occlusion and Sun glare, zoomed so the target's
+  bounding sphere fills the panel, clamped to a smallest field of view of 0.00001 degrees (D3, amended).
+- Readouts: name and type, distance, zoom factor (MAX at the clamp), current field of view, time to target while
+  closing (D4, amended).
+- Flicker free at every zoom: the target within 0.1 px between frames and 0.5 px of the panel centre, including the
+  0.00001 degree case (D6 (d)).
+- NPC targets drawn as the real mesh in the panel, with a reserved mesh pool slot (D6 (a), (b)).
+- Render target sized to the panel's device pixels, scaled in resolution and refresh by the quality preset, and no
+  needless post effects (D5).
+- Pure math, formatting and per-preset rules covered by `SOLTest.TargetZoom.*` (contract), smokes with screenshots
+  and the pixel jitter test, cost gates at 1920x1080 with records at 1280x720 and 2560x1440.
+
+**Non-goals**
+
+- Making NPC ships selectable (that is #40, see Q1), asteroid targeting (`Docs/ToDo/minor-body-targeting.md`).
+- A speed-of-light delay (D3: deliberately not simulated; the picture is the instantaneous geometric view).
+- A toggle key, a settings row, a save or key-layout change (D2).
+- New hull art or surface detail (D6 (e): the placeholder hull looks the same at every high zoom).
+- VR (deferred until after procedural terrain; record only).
+- Converting the remaining distance and count based NPC AI tiers (`Docs/TECH_DEBT.md`).
+
+## 3. Decisions
+
+### 3.1 User decisions (grill-me, 2026-12-02)
+
+| # | Decision (the user's intent) | Where |
+|---|---|---|
+| D1 | The overlay panel sits to the **left of the radar** and is the **same size as the radar** (radar radius `RADAR_RADIUS_PX` 105 at the 720 px reference canvas, times the UI scale). It is an overlay, so it gets an overlay effect (frame and subtle scanline or edge treatment) consistent with the existing HUD style | 4.2 |
+| D2 | **Always on while a valid target is selected**, gone only when no target is selected. **No toggle key, no settings field**, so no key-binding layout bump and no save or settings schema change (`SAVE_VERSION` stays 13, `KEY_BINDING_LAYOUT_VERSION` stays 10). A developer cvar for debug and profiling is acceptable (proposed `sol.TargetZoom`, default 1), not a player setting | 4.10, 10 |
+| D3 | The picture is a **second scene camera (scene capture) into a render target from the player's point of view** (direction player to target), showing what a camera sees: **occlusion by planets and Sun glare shown honestly**, no special cases, no unoccluded rendering. The target (ship, planet, moon, star, other body) is zoomed so its **bounding sphere fills the panel** (diameter from the target itself; the NPC placeholder hull: bounding diameter 34.467 m, length 30 m). Zoom `Z` means a panel field of view of `2 atan(tan(45 deg) / Z)` against the 90 degree reference chase camera, clamped to `[1, max]`. Beyond the clamp distance the target shrinks in the panel and under 1 px is the true sub-pixel dot or nothing. Whatever is targeted, however far, is attempted. **No speed-of-light delay is simulated** (deliberate simplification: the first request avoided a light delay by limiting range; the user then chose "always show, no delay") | 4.3, 4.4, 4.5 |
+| D3a | **Amended 2026-12-02 (user):** the zoom limit is the **smallest field of view of the zoom camera, 0.00001 degrees** (1.7453e-7 rad), replacing the 6,000,000x cap. Constant `SOL::TargetZoom::MIN_FOV_DEG` = 0.00001 (proposed name). The equivalent zoom `tan(45 deg) / tan(halfFov)` = 11,459,155.9 is derived, not stored. A 34.467 m sphere fills the panel at 197,481 km (30 m hull length alone: 171,887 km). The 6,000,000x figure (103,401 km) is superseded | 4.3 |
+| D4 | Readouts in the panel: **target name (and type)**, **distance** (same unit scaling as the target info), **zoom factor** (for example "37x", "MAX" when capped), **time to target** = distance / closing speed, shown **only while closing** (closing speed positive, from the relative velocity) | 4.8 |
+| D4a | **Amended 2026-12-02 (user):** the panel also **displays the zoom camera's current field of view** with an adaptive format, next to the zoom factor; the zoom readout shows "MAX" when the FOV is clamped at the minimum | 4.8 |
+| D5 | Render target = the panel's device pixels; the **quality preset scales capture resolution and refresh** (approved shape: Low half resolution at 15 Hz up to Epic full resolution every frame; exact numbers and a hysteresis-free rule proposed here); the capture excludes needless post effects; cost measured at the 1080p reference with a gate in ms (CPU and GPU) and at 1280x720 and 2560x1440 | 4.9, 7 |
+| D6 | Design against the render experiments with the real NPC hull at 1x, 100x, 200x, 500x, 1,000x and 10,000x (hull 30 m, sphere 34.467 m): **(a)** a second camera inherits the player view's render tier (chosen once per frame on the CPU from the player camera, `USOLNpcSubsystem::ViewCamera`), so the target must be **forced to the real mesh tier** while the panel is open (or tiers computed per view); **(b)** the fixed mesh pool can deny the target its slot (seen beyond about 7.5 km at 500 ships), so **a slot is reserved for the selected target**; **(c)** the camera is fixed in **world space** (direction to the target), never attached to the rotating hull; **(d)** float precision: at 172 km and 10,000x a constant aim offset of about 1.7 px and 0.2 px of shot-to-shot edge flicker were measured (2 cm steps of single-precision camera-relative positions); the user wants it **flicker free at every zoom including the minimum FOV**. Design intent: place the capture camera **near the target on the line of sight** with the field of view set to match, analyse the alternatives honestly, recommend one with a validation test (within 0.1 px between shots, within 0.5 px of centre, every zoom), and **STOP and report if it fails**; **(e)** the placeholder hull has no surface detail; **(f)** far layer, culling and clipping had no problem at 172 km | 4.4, 4.5, 4.7 |
+| D7 | Targets include ships, planets, moons, the Sun and other bodies: define how each kind's bounding diameter and visual representation are obtained, and what is shown when a target has no visual representation yet | 4.6 |
+| D8 | README gallery shots (2-3), `GAME_MECHANICS.md`, in-game help text, `ARCHITECTURE.md`, `STATUS.md`, `TECH_DEBT.md` in the last part. VR deferred (record only). Supported resolutions: wide, 1280x720 and up | 11 |
+
+### 3.2 Earlier decisions kept (not re-asked)
+
+| Source | Decision | Effect here |
+|---|---|---|
+| SDD 54 Q1-Q6 | 1 px rule, dot 1-2 px, hull above 4 px, mesh above 16 px, pools are hard limits | Unchanged for every ship but the selected target (4.7, Q4) |
+| SDD 13 D2 | Manual exposure moved by `ASOLBodyVisuals::UpdateExposure` for the main view | The captures use the same exposure (4.5.5) |
+| SDD 2 Am. 1 | Render placement relative to the observer: 1:1 within 1e6 km, log depth beyond, angular size kept | Only a camera at the observer sees bodies beyond 1e6 km in the right place (4.4, 4.5) |
+| SDD 22 | `FSOLObjectRef` (Body, Asteroid, DroppedTarget, Ship) and `SOLActionTable::TypeName` | Target kinds and type names (4.6, 4.8) |
+| #40 (to do) | NPC ships selectable with T / R / F inside the radar range | Not built here (Q1) |
+
+## 4. Design
+
+### 4.1 What exists (code survey, HEAD `9ca1de1`)
+
+| Piece | Where | State |
+|---|---|---|
+| Radar | `ASOLFlightHud::DrawRadar` (`UI/SOLFlightHud.cpp` ~3370), `SOLHudSymbols::AppendRadarScope` | Canvas plus glow-shape layer. Radius `RADAR_RADIUS_PX` 105 x `mUiScale`, centre `rightEdge - radius`, the scope bottom plus stalks and the range label end at `ClipY - HUD_MARGIN_PX x s` |
+| UI scale | `ASOLFlightHud::DrawHUD` | `s = clamp(ClipY / 720, 1, 2) x HudScale` (HudScale 0.5-2.0), so `s` is 0.5-4.0; 1.5 at 1080p default |
+| Selection | `USOLTargetingSubsystem` | Candidates = registry bodies, then registered `ISOLTargetable`s (only dropped targets and smoke targets today). `FSOLTargetInfo` = Name, PositionM, VelocityMps, RadiusM (Unreal-handed universe, m, m/s). **NPC ships are not selectable** (the ship row's Target is greyed, #40) |
+| Target card / bracket | `ASOLFlightHud::DrawTarget`, `DrawTargetCard` | Distance by `SOLHudFormat::AppendDistanceM` (m under 1 km, "%.1f km" under 0.01 AU, "%.4f AU"); bodies placed by `USOLAnchorSubsystem::ComputeBodyRenderPlacement`, others by `ComputePointRenderLocationCm` |
+| Render tiers | `USOLNpcSubsystem::Update` ~1686-1711, `USOLNpcTierProcessor` | Mesh and hull radii from the hull bounding diameter at the **main camera's** reference focal (`ViewCamera`), capped by the Mid radius (2,000 km), shrunk by `MeshBudget` 32 / `InstancedBudget` 20,000. Far ships (beyond the Mid radius) are GPU-rail points only (far layer dark in flight). Full AI (attitude) only within 50 km |
+| Mesh pool | `ASOLNpcVisuals` (`NPC_MESH_POOL_SIZE` 256, faction-interleaved slots) | One `UStaticMeshComponent` per Mesh-tier ship (double-precision transform), custom primitive data = thruster floats gated by the main view |
+| Other main-view CPU gates | `ViewPlumeGateM`, `NpcBurstGateM`, the glow gate in `PlumeInstance`, `ASOLThrusterRibbons::IsOnScreen` | Plume, puffs, glow and the ribbon flame of a ship are zeroed or not fed when the main view sees it under their pixel edges |
+| Dropped targets | `ASOLCombatVisuals::TargetMesh` (one ISM at the identity transform), `COMBAT_TARGET_RADIUS_M` 10 m | Instance positions are float render-space cm |
+| Bodies | `ASOLBodyVisuals::BodyMeshes` (one component per body), `ASOLGasGiantVisuals`, `ASOLRingVisuals`, `ASOLStarField` | Components with double transforms; the Sun is emissive, its glare is bloom (`BloomIntensity` 1) |
+| Exposure | `ASOLBodyVisuals::PostProcess` (unbound, `AEM_Manual`, bias set by `UpdateExposure`) | Engine eye adaptation unused |
+| Scene captures | none | First use in the project |
+| Engine | `USceneCaptureComponent2D::FOVAngle` (`ClampMin` 0.001 deg editor meta), `SceneCaptureRendering.cpp` builds the projection in float | Section 4.4 keeps every capture at 1 degree or wider |
+| Tech debt | `TECH_DEBT.md`: "#54 view-dependent pixel rules use the main camera only ... fix when #56 adds a second view" | Section 4.7: per-view thresholds from the narrowest view cannot work at 1e7x; the forced target replaces them for the target, the neighbours stay debt (Q9) |
+
+### 4.2 Panel geometry and look (D1, Q2, Q18)
+
+**Size and place (decided square, Q2).** Side `2 x RADAR_RADIUS_PX x s` = 210 px at the 720 px reference. Right edge
+`PANEL_GAP_PX x s` (16) left of the radar's left edge, bottom on the radar's bottom line:
+
+```
+R      = RADAR_RADIUS_PX x s
+right  = (ClipX - HUD_MARGIN_PX x s) - 2R - PANEL_GAP_PX x s
+bottom = ClipY - HUD_MARGIN_PX x s
+panel  = [right - 2R, bottom - 2R] .. [right, bottom]
+```
+
+| Canvas (HudScale 1) | s | Side (device px) | Panel min (x, y) |
+|---|---|---|---|
+| 1280x720 | 1.0 | 210 | (828, 494) |
+| 1920x1080 | 1.5 | 315 | (1242, 741) |
+| 2560x1440 | 2.0 | 420 | (1656, 988) |
+| 3840x2160 | 2.0 (clamped) | 420 | (2936, 1708) |
+| 1280x720, HudScale 2 | 2.0 | 420 | (376, 268) (may reach the speed card, checked by the smoke) |
+| 3840x2160, HudScale 2 | 4.0 | 840 | the largest panel, the cost and precision bound |
+
+The radar's own box is 210 wide and about 250 tall at the reference (disc, stalks, range label), so the square is the
+radar's width; Q2 offers the box height instead. The panel registers `AddHudAvoidBox` (lane labels keep clear) and is a
+hologram panel for the HUD's panel backing.
+
+**Overlay look (decided, Q18).** The frame is the HUD's hologram card frame (SDD 42: cut corners, corner marks, glow
+lines in HUD Primary) on the shape layer; the picture under it carries the overlay effect in its composite material:
+horizontal scanlines (1 device px dark line every 3 px, 6 % darker), the hologram sweep band (the SDD 42 idle sweep),
+an 8 % edge darkening over the outer 6 % of the side, no colour tint (the picture keeps true colours). Effects scale
+with the HUD effects slider (`mShapeStrength`): at 0 a plain thin frame and an unmodified picture. On selection the
+frame draws in over `SOL::HoloMenu::OPEN_S` (0.2 s) and the picture fades in; on clearing it draws out (0.2 s). Readouts
+sit on dark bands inside the picture (4.8). The scanlines and sweep are screen-fixed, so they never move the target.
+
+### 4.3 Zoom math (D3, D3a)
+
+Inputs: the target's bounding radius `r` (m, 4.6) and the centre distance `D` from the eye (m). All in double.
+
+- Fill half-angle (the cone tangent to the sphere): `fill = atan2(r, sqrt((D - r)(D + r)))` for `D > r`.
+- Clamp: `half = clamp(fill, minHalf, 45 deg)`, `minHalf = 0.5 x MIN_FOV_DEG` in radians = 8.726646e-8 rad (a smaller
+  positive `minFovDeg` argument is floored at `MIN_FOV_DEG`, 56b review).
+- Flags returned by the clamp branches (never re-derived by a float compare, so "MAX" is exact): `bAtMax = fill <=
+  minHalf`, `bAtReference = fill >= 45 deg` or `D <= r` (the eye inside or at the sphere: 90 degrees, zoom 1).
+- Zoom `Z = 1 / tan(half)` (= `sqrt(D^2 - r^2) / r` while unclamped), panel FOV `2 half`.
+- Target fraction `tan(fill) / tan(half)`: 1 while filling, under 1 beyond the clamp (the target's apparent diameter
+  over the panel side); the target's diameter in panel px = fraction x side. It is always finite: at most
+  `MAX_TARGET_FRACTION` (1e6, the target covers the panel), and exactly that with the eye inside or at the sphere (56b
+  review: it was `TNumericLimits<double>::Max()`, which overflows when multiplied by the side).
+
+| D (NPC hull, r 17.2335 m) | Zoom | Panel FOV | Readouts |
+|---|---|---|---|
+| 30 m | 1.425 | 70.12 deg | "1.4x", "70.1 deg" |
+| 1,000 m | 58.02 | 1.975 deg | "58x", "1.97 deg" |
+| 1,723.4 m | 100.0 | 1.1459 deg | "100x", "1.15 deg" |
+| 17.23 km | 1,000 | 0.1146 deg | "1000x", "6.88 arcmin" |
+| 172 km | 9,980.6 | 0.01148 deg | "9981x", "41.3 arcsec" |
+| 103,400 km (the old 6e6x) | 5,999,942 | 1.910e-5 deg | "6.00Mx", "0.0688 arcsec" |
+| 197,481 km (fill at the minimum FOV) | 11,459,156 | 1e-5 deg | "MAX", "0.0360 arcsec" |
+| 400,000 km | 11,459,156 (clamped) | 1e-5 deg | "MAX"; target 0.494 of the panel |
+
+Under 1 panel px (a 315 px panel: beyond about 62 million km for the hull) the target is the true sub-pixel view: Q10
+proposes "nothing" (the near pass is skipped) with a "< 1 PX" tag. Light time is not proposed as a readout (no delay is
+simulated, D3).
+
+### 4.4 Precision: the critical question (D6 (d))
+
+**The float limit.** UE5 keeps primitive and view origins in double (LWC), but the vertex factory subtracts the view
+origin and casts the camera-relative ("translated world") position to float, and the view rotation and projection run
+in float. A float carries 24 significant bits, so a camera-relative position of magnitude `L` is quantised to steps of
+`2^-24 .. 2^-23 x L`. Seen from the camera that is an **angle** of about 6e-8 to 1.19e-7 rad, **whatever the distance**.
+Check against the measurement: 172 km is 1.72e7 cm, between 2^24 and 2^25 cm, so the step is 2 cm (as measured); 2 cm
+at 172 km is 1.16e-7 rad, and at 10,000x a 315 px panel pixel is 6.36e-7 rad: 0.18 px of noise, the measured 0.2 px.
+
+**Consequence.** Any camera whose field is narrower than a few hundred float steps cannot be stable. At the minimum
+FOV a 315 px panel pixel is 1.745e-7 / 315 = 5.5e-10 rad, so one float step is 110-215 px and the **whole panel is
+about 1.5 float steps wide**. At the old 6,000,000x it was 56-112 px. The fix cannot come from where the camera points
+or how the target is scaled; only the ratio "camera distance over target size" (which sets the camera's field) can
+shrink the angular noise relative to the picture.
+
+**Alternatives.**
+
+| | Approach | Verdict |
+|---|---|---|
+| A | Camera at the player, panel FOV down to 0.00001 deg (the experiments' setup) | Rejected: 110-215 px noise at the minimum FOV (above). Also needs `FOVAngle` below its 0.001 deg editor clamp |
+| B | Double-precision camera-relative offset (camera at the player, exact math) | Rejected: the view transform after the LWC subtraction is float in every UE vertex factory and material; a double path needs engine changes to every primitive type drawn (planets, stars, Niagara, ISMs), not only the target |
+| C | Re-origin the capture world, or move and scale the target toward a camera at the player (homothety about the eye) | Rejected: angles are preserved, so the float angular step is the same 1.2e-7 rad; the field is still 0.00001 deg |
+| D | One camera near the target (stand-off on the line of sight) for the whole scene | Target exact, but everything else wrong: stars cover a field up to 100,000 times too wide, bodies behind are mis-scaled by `s / D` and placed for the observer's log depth, occluders between the player and the camera are behind the camera and vanish |
+| **E (recommended)** | **Two passes.** An **eye pass** at the player (honest occlusion, glare, background) never narrower than 1 degree, and above 115x a **near pass** on the line of sight at a stand-off with a 1 degree field that draws only the target, composited with an exact double-precision occluder mask | Target noise about 0.002 px at every zoom; background honest to the eye pass's 1 degree resolution, magnified (soft above 115x, flicker free) |
+
+**E in numbers.** `NEAR_PASS_FOV_DEG` = 1.0 (decided, Q20), half 0.5 deg; split zoom `Z_split = 1 / tan(0.5 deg)` =
+114.59. The near pass's float noise in panel px is `2^-23 x (s / d) x N` with `s / d` = stand-off over the panel width at
+the target's depth = `1 / (2 tan(0.5 deg))` = 57.3 and `N` the panel side: 0.0021 px at 315 px, 0.0057 px at 840 px.
+The 0.1 px criterion allows `s / d` up to `0.1 x 2^23 / N` = 2,663 at 315 px and 999 at 840 px, so 1 degree has a margin
+of 46x and 17x. The stand-off for a filled hull is `r / tan(0.5 deg)` = 1,974.8 m (the user's "about 1.7 km" example
+corresponds to a 1.146 degree near field). No capture is ever set narrower than 1 degree, so the engine's 0.001 degree
+`FOVAngle` clamp and float projection never matter.
+
+**Validation (part 56c, go / no-go).** A smoke rig (`-SOLSmokeTargetZoomPrecision`) independent of targeting places a
+dedicated pool-style hull mesh (the cone hull, fixed attitude, double transform) at scripted universe positions moving
+at 10 km/s against the player, the player crossing at least one 10 km render-origin rebase per case, and runs the
+two-pass capture at 1920x1080 Epic (panel 315 px) and at HudScale 2 on 2560x1440 (840 px is the 4K-HudScale-2 bound,
+measured as an 840 px capture). Cases: zoom 1x (D = r sqrt 2 plus 1 %), 100x, 200x, 500x, 1,000x, 10,000x (172 km),
+the old 6,000,000x (103,400 km), the minimum FOV (197,481 km) and beyond it (400,000 km, target half the panel). Per
+case 120 consecutive captures, read back from the render target: silhouette centroid (intensity weighted) and the four
+extreme edge crossings (sub-pixel, interpolated at 50 % coverage). Each frame is judged against a **double-precision
+prediction** of the same quantities (the hull's bounds centre and silhouette extremes projected on the CPU through the
+frame's camera), because honest motion changes the picture: a fixed-attitude hull crossing the line of sight at 10 km/s
+turns its aspect by about 0.15 px per frame at 172 km and over 1 px at 17 km. Two motion sets: **radial** (target and
+player moving along the line of sight only, plus the rebase: the true picture is constant) and **tangential** (10 km/s
+across the line of sight). **Pass:** in the radial set every frame-to-frame centroid and edge change at most 0.1 px; in
+both sets every frame's residual against the prediction at most 0.1 px frame to frame and the centroid within 0.5 px of
+the predicted bounds centre (the panel centre in the radial set; the cone hull's own centroid offset from its bounds
+centre computed and removed); the filled silhouette within 1 px of the predicted extent. A rotating case (0.5 rad/s) is
+judged the same way against the prediction. Background: a planet limb behind the target at 1,000x and the minimum FOV,
+held fixed relative to the line of sight, varies by at most 2 % of the limb contrast at a fixed panel pixel frame to
+frame (a moving limb is judged against its predicted position instead); an occluding moon cuts the target at the
+analytic limb within 0.5 px. **If any case fails, STOP: report the measurements to
+the user, build nothing further.** Before the rig, the part re-reads the engine's LWC vertex path to confirm the float
+cast assumption (and reports if the engine differs).
+
+### 4.5 Two-pass capture (recommended E)
+
+#### 4.5.1 Actor and timing
+
+`ASOLTargetZoomCapture` (new, `TargetZoom/`): two `USceneCaptureComponent2D` (eye, near), absolute world transforms
+(never attached to the target, D6 (c)), `bCaptureEveryFrame` false, rendered with `CaptureSceneDeferred()` on capture
+frames (4.9). It ticks in `TG_PostUpdateWork` (after the universe, NPC and camera updates, like `ASOLThrusterRibbons`) so
+it uses this frame's render origin, target placement and camera. Two transient `UTextureRenderTarget2D` (FP16 RGBA)
+created when the panel first shows and re-created only when the panel's capture size changes.
+
+#### 4.5.2 Geometry per frame
+
+- **Eye:** the player ship's render location (the observer, so log-placed bodies are right), not the chase camera (Q6).
+  The player's own ship (hull, thruster mesh, plume, space dust) is hidden from both passes.
+- **Line of sight:** from the eye to the target's render-space bounds centre (double). The orientation: forward = line
+  of sight, up = the main camera's up made orthogonal (fallback the camera's right when parallel), so the picture is
+  oriented like the screen (Q17).
+- **Zoom:** 4.3 from the true `r` and true `D` (universe metres). Bodies are placed with their radius scaled by the same
+  factor as their distance, so the angles in render space equal the true ones.
+- **Pass plan:** split when `half < 0.5 deg` (zoom above 114.59).
+  - Not split: one eye pass, FOV `2 half`, everything honest in one render.
+  - Split: eye pass FOV 1 degree, shown magnified by `m = tan(0.5 deg) / tan(half)` about the centre (`m` up to
+    100,002.5); near pass at `s = D_render x tan(half) / tan(0.5 deg)` from the target along the line of sight (1,974.8 m
+    for a filled hull, growing beyond the clamp), FOV 1 degree, near clip `max(s - 1.5 r_render, 0.1 m)`. At the switch
+    (`half` = 0.5 deg) `s = D` and `m = 1`: the two layouts coincide.
+
+#### 4.5.3 What each pass draws
+
+| Content | Eye pass | Near pass (split only) |
+|---|---|---|
+| Target's dedicated primitives (NPC pool mesh, body mesh, gas giant shells, the body's rings, the dropped target proxy) | Drawn when not split; hidden when split | ShowOnly list = these |
+| Other bodies, Sun, other ships (main-view tiers), dropped targets, bolts, effects | Drawn | Not drawn |
+| Star field | Drawn while `m <= STAR_MAX_MAGNIFICATION` (2.0); hidden above (a star sprite magnified past twice its size is no longer a star image) | Not drawn |
+| Overlays: orbit lines, lane tunnels, lane lines, hologram proxies, space dust | Hidden (not seen by a camera, Q7) | Hidden |
+| Player's own ship and plume | Hidden (Q6) | Hidden |
+
+#### 4.5.4 Composite and occluders
+
+The panel material (`M_SOLTargetZoomPanel`, built by an asset script, path in `SOLConstants.h`) samples the eye pass at
+`uv' = 0.5 + (uv - 0.5) / m`, overlays the near pass by its coverage (alpha), and cuts the near pass by up to
+`MAX_OCCLUDERS` (4) occluder discs, then applies the overlay effect. An occluder is a body (sphere) between the eye and
+the target, computed on the CPU in double (contract `OccluderDisc`): with `P` the distance to its centre, `R` its radius
+and `D` the target distance, nothing when the body is behind the eye or `D <= P - R` (the target is in front of all of
+it); otherwise the occluding cone has the half angle `alpha = atan2(R, sqrt((P - R)(P + R)))` when `D >= sqrt((P - R)(P +
+R))` (the whole disc is nearer than the target), else `beta` with `sin^2(beta / 2) = (R - P + D)(R + P - D) / (4 D P)`
+(only the inner part of the disc is nearer). The panel is a perspective image (panel px = `f x tan`, `f` the panel focal
+length in px = half the side over `tan(half)`, the contract's `pxPerRad`), so a cone whose axis is `gamma` off the line
+of sight projects to a conic, not a circle. **The disc is the conic's osculating circle at its point nearest the panel
+centre (56b review fix M2):** that point lies on the line toward the body at `tan(gamma - cone)` and the conic's radius
+of curvature there is `tan(cone)` for every `gamma` (derived from the cone's implicit equation in the image plane), so the
+panel gets a unit direction `n` (panel px axes, x right, y down), the signed edge distance `d0 = f tan(gamma - cone)`
+(negative when the panel centre is inside), the radius `rho = f tan(cone)` and the circle centre distance `d0 + rho` (not
+the body centre's projection). Against the exact angular cone test the edge error is about 1e-5 px on an 840 px panel at
+the widest masked field (half 0.5 deg) for `gamma` 70-87 deg; the previous angle-space circle (`gamma f`, `cone f`) missed
+by 0.31 / 0.42 px at 315 px and 0.84 / 1.11 px at 840 px there (numerical check with a throwaway script, 56b review). The
+shader evaluates `|p - c| - rho` in a cancellation-free form (`d0 - p.n + p_t^2 / (|p - c| + (d0 + rho - p.n))` when
+the centre is far). Bodies only: rings and atmospheres are not in the mask (Q8). Not split: no mask (the eye pass shows
+occlusion itself).
+
+#### 4.5.5 Post and anti-aliasing
+
+Both passes: capture source final colour (tonemapped) with the world's post-process (manual exposure and bias from
+`UpdateExposure`, bloom on for honest Sun glare, D3), and these show flags off: motion blur, temporal AA and TSR (their
+sub-pixel jitter alone would break the 0.1 px rule; FXAA or no AA instead), depth of field, ambient occlusion, screen
+space reflections, Lumen GI and reflections, volumetric fog, film grain, vignette, eye adaptation. The near pass needs
+the target's coverage: the implementer picks the engine mechanism from engine source (scene colour with alpha and an
+HDR-to-display step in the composite, or `SCCM_Composite`), reports it, and keeps bloom and tonemapping consistent
+with the eye pass. Above 115x the Sun's glare is in the eye pass only: it does not spill over the target's silhouette
+(Q8).
+
+### 4.6 Target kinds, bounds and visual (D7)
+
+`ISOLTargetable` gains `virtual FSOLObjectRef GetTargetObjectRef() const` (default none); the dropped target returns
+`{DroppedTarget, slot}`, #40's ship targetable will return `{Ship, NpcIndex}`. A resolver (`SOLTargetZoomTargets`)
+turns the selected candidate into `FSOLZoomTarget`: kind, name, type name, universe position and velocity, true bounding
+radius, render centre and radius, the dedicated primitive list, `bHasVisual`.
+
+| Kind | Bounding radius | Render placement | Primitives (near pass, hidden from the split eye pass) |
+|---|---|---|---|
+| Star, planet, moon, dwarf planet (body index) | The registry radius (`FSOLTargetInfo::RadiusM`; rings and atmosphere overflow, Q12) | `ComputeBodyRenderPlacement` (log depth beyond 1e6 km, angular size kept) | `BodyMeshes[i]`, the body's gas giant shells and near cloud layer, its ring component (accessors added) |
+| NPC ship (`{Ship, NpcIndex}`, after #40 or by the smoke hook) | Half the box diagonal of the drawn hull's mesh bounds times its scale (`HullBounds`: 17.2337 m cone, 16.9865 m box), centred at the bounds centre | The forced pool mesh's transform (4.7) | The pool `UStaticMeshComponent` of its reserved slot |
+| Dropped target (`{DroppedTarget, slot}`) | The mesh bounds of its instance (`HullBounds` on the target mesh and instance scale), else `COMBAT_TARGET_RADIUS_M` | `ComputePointRenderLocationCm` | A dedicated proxy `UStaticMeshComponent` (same mesh, material and custom data, double transform, visible in scene captures only), because ISM instance positions are float render-space cm (10 m steps at 1e8 m) |
+| Registered targetable without a kind (smoke targets, future kinds) | `FSOLTargetInfo::RadiusM` if positive, else none (zoom 1) | `ComputePointRenderLocationCm` | None: `bHasVisual` false |
+| Asteroid | Not targetable yet | - | - |
+
+**Drawn extent for the near clip (decided design note, 56b review M1, built in 56d / 56e).** Framing stays at the
+bounding radius above (the registry radius for bodies, Q12), but the near pass clip must not cut what the target draws
+beyond it: `NEAR_CLIP_RADII` x the registry radius clips planetary rings (Saturn's outer ring reaches 2.35 radii) and
+gas giant shells. The resolver therefore also returns a **drawn-extent radius** = max(registry radius, ring outer
+radius, shell radius) (the bounding radius for hulls and dropped targets), and the pass plan's near clip uses it while
+the zoom uses the bounding radius. This is a contract signature change for `PlanZoomPasses` (a separate clip radius
+argument), made by 56d / 56e with their tests.
+
+**No visual (Q11):** the camera still aims at the target and zooms by its radius and shows what is there (honest), the
+readouts name it, and a small "NO VISUAL" tag replaces the zoom picture's empty centre note.
+
+### 4.7 NPC target: forced mesh tier and reserved slot (D6 (a), (b))
+
+`USOLNpcSubsystem::SetZoomTargetNpc(int32 npcIndex)` (`INDEX_NONE` clears), set each frame by the capture actor from the
+resolved target. While set:
+
+1. **Evaluate:** the ship is evaluated every frame (exempt from the temporal cull), its distance kept out of the budget
+   distance lists.
+2. **AI tier at least Mid (feasibility unverified, part 56f starts with a read and stops and reports if it does not
+   hold):** a Far ship (beyond the 2,000 km Mid radius, the 197,481 km case) is promoted to Mid (rail motion, analytic and
+   cheap) so it has a CPU position and a drawn attitude; a Full ship stays Full; the Mid budget for the others is reduced
+   by one. **Not yet checked against `USOLNpcTierProcessor`:** AI tiers are chunk archetypes (a promotion is an archetype
+   move), and Far chunks are processed only when their group is a candidate or their wake key is due
+   (`SOLNpcScale::IsFarChunkActive`), so forcing one entity may wake a whole chunk every frame. **Fallback** if the
+   promotion is too costly or intrusive: leave the entity Far and let `ASOLNpcVisuals` place the reserved pool component
+   directly from the ship's rail (`SOLNpcRail::EvaluateM` and the rail heading, in double) for the zoom target only. The
+   56f implementer picks one after reading the code and reports the choice and its cost.
+3. **Render tier Mesh, slot reserved:** the others' mesh radius is budgeted with `max(0, min(MeshBudget - 1,
+   NPC_MESH_POOL_SIZE - 1))` slots (31 at the default 32), and the target always gets a pool component (also at
+   `MeshBudget` 0), placed first in its
+   faction's slot order so its component is stable. Reported as a limitation in the stats overlay ("mesh budget minus
+   one while a zoom target is held").
+4. **Main view:** the target is the real mesh in the main view at any size (Q4): under 1 reference px that is an
+   un-anti-aliased sub-pixel mesh, not #54's hidden ship.
+5. **Thruster visuals of the target (Q5, recommended in scope as part 56j):** its plume, glow and burst CPU gates use the
+   larger of the main view's and the panel's reference focal, and the ribbon flame is fed for it whatever the main
+   frustum. One ship, no measurable cost. **What the panel then shows:** up to 115x (single eye pass) the hull's glow
+   and puffs and the Niagara ribbon flame, all honest. Above 115x the sharp near pass draws only the pool mesh, so it
+   shows the hull-section glow and gas puffs but **not the ribbon flame** (a shared renderer, not a dedicated primitive);
+   the flame appears only through the magnified eye pass, as a soft glow at the target. A sharp flame above 115x would
+   need a dedicated flame primitive for the target in the near pass (not proposed; Q5).
+6. **Neighbours:** every other ship keeps the main view's tiers in both passes (dots up to 4 px, hidden under 1 px):
+   the `TECH_DEBT.md` item stays open for them (Q9). Per-view tiers from the narrowest view would make every ship a mesh
+   at 1e7x, so they are not proposed.
+
+### 4.8 Readouts (D4, D4a)
+
+All inside the picture, small HUD font, on dark bands, the panel's colours (name in HUD Secondary like the target card):
+
+| Corner | Text | Rule |
+|---|---|---|
+| Top left | `<name>  <type>` ("Mars  Planet", "Dropped target") | Name from the candidate, type from `SOLActionTable::TypeName` (`SOLMenuText::INTERACT_TYPE_NAMES`); no type for a kindless targetable |
+| Top right, line 1 | Zoom: "3.7x", "37x", "12.3Kx", "6.00Mx", "MAX" | `AppendZoomFactor` (Q14): under 9.95 one decimal, under 9,999.5 integer, then K and M with three significant digits; "MAX" exactly when `bAtMax` |
+| Top right, line 2 | FOV: "70.1 deg", "1.15 deg", "6.88 arcmin", "41.3 arcsec", "0.0360 arcsec" | `AppendFieldOfView` (Q13): degrees at 1 degree and up, arcminutes under 1 degree, arcseconds under 1 arcminute, three significant digits; "--" invalid |
+| Bottom left | Distance: `SOLHudFormat::AppendDistanceM(D)` | Centre distance, exactly the target card's text |
+| Bottom right | "T 10:58" only while closing | Closing speed `-(v_rel . p_rel) / |p_rel|` from the target's minus the ship's velocity; shown when finite and positive and the time `D / closing` is under `SOL::HUD_DURATION_UNKNOWN_S` (1e12 s, the HUD's shared unknown-time cap, 56b review), time through `SOLHudFormat::AppendDurationS` (to the centre, consistent with the distance; it prints "--" at or above the cap) |
+| Centre (rare) | "NO VISUAL" (4.6) or "< 1 PX" (Q10) | Small, dim |
+
+### 4.9 Quality: resolution and refresh (D5, Q15)
+
+Capture side = `max(CAPTURE_MIN_SIDE_PX, floor(panelSide x scale + 0.5))` (`CAPTURE_MIN_SIDE_PX` 32); the composite
+draws it over the full panel (bilinear). Proposed table (`SOL::TargetZoom::CAPTURE_SCALE_BY_QUALITY`,
+`CAPTURE_RATE_HZ_BY_QUALITY`, 0 = every frame):
+
+| Preset | Resolution scale | Refresh | 1080p capture side |
+|---|---|---|---|
+| Low | 0.5 | 15 Hz | 158 |
+| Medium | 0.75 | 20 Hz | 236 |
+| High | 1.0 | 30 Hz | 315 |
+| Epic | 1.0 | every frame | 315 |
+| Cinematic | 1.0 | every frame | 315 |
+
+**Hysteresis-free refresh rule:** a frame captures when the rate is every frame, or when `floor(now x rate) !=
+floor(lastCapture x rate)` (real application time), or when forced: the panel appears, the target changes, the pass
+plan switches between single and split, or the capture size changes. Deterministic, no drift, no band. Between
+captures the picture holds while the readouts update every frame. The precision gate is judged on Epic.
+
+### 4.10 Visibility and lifecycle (D2, Q3)
+
+Shown while the flight HUD draws, the map is closed and the selected target resolves (decided, Q3: hidden with the
+rest of the flight HUD in menus, during the jump warp and when the HUD is hidden; hidden on the jump map, whose camera
+moves the render viewpoint so the eye pass would be wrong). While hidden no capture runs and the NPC target is released
+(`SetZoomTargetNpc(INDEX_NONE)`). `sol.TargetZoom 0` hides the panel and stops everything (A/B profiling). Render
+targets are kept while the actor lives and released in `EndPlay` with every binding.
+
+### 4.11 Frame flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Anchor as USOLAnchorSubsystem
+    participant Npc as USOLNpcSubsystem
+    participant Vis as ASOLNpcVisuals
+    participant Cap as ASOLTargetZoomCapture
+    participant Hud as ASOLFlightHud
+    Anchor->>Npc: OnUniverseUpdated - Evaluate and Select with the zoom target forced (Mid, Mesh, reserved slot)
+    Npc->>Vis: OnNpcsUpdated - pool mesh placed for the target
+    Note over Cap: TG_PostUpdateWork, after the camera
+    Cap->>Cap: resolve target, ZoomView, PlanZoomPasses, occluders, ShouldCapture
+    Cap->>Cap: place eye and near captures, CaptureSceneDeferred on capture frames
+    Cap->>Npc: SetZoomTargetNpc for the next frame
+    Note over Hud: DrawHUD - panel picture (composite MID), frame and readouts on the shape layer
+    Hud->>Cap: read render targets, magnification, occluder discs, readout values
+```
+
+**Picture draw path (implementer verifies, part 56g):** the picture is meant to be drawn beneath the frame lines and
+readouts; whether a Canvas tile with the MID lands under the Slate shape layer (`SSOLHudShapeLayer`, ARCHITECTURE 3), or
+the picture needs to be a brush in that layer's paint before its glow lines, is checked against the HUD code and
+reported. The target set in frame N takes effect in the NPC update of frame N+1 (one frame of latency at selection, covered by
+the draw-in animation).
+
+### 4.12 Constants (`SOLConstants.h`, namespace `SOL::TargetZoom`) and cvar
+
+`MIN_FOV_DEG` 1.0e-5 (D3a), `REFERENCE_FOV_DEG` = `SHIP_CAMERA_BASE_FOV_DEG` (90), `NEAR_PASS_FOV_DEG` 1.0 (Q20),
+`NEAR_CLIP_RADII` 1.5, `NEAR_CLIP_MIN_M` 0.1, `STAR_MAX_MAGNIFICATION` 2.0, `MAX_OCCLUDERS` 4 (a hard limit of the
+panel material's inputs), `MAX_TARGET_FRACTION` 1e6 (4.3), `PANEL_GAP_PX` 16, `CAPTURE_MIN_SIDE_PX` 32,
+`CAPTURE_SCALE_BY_QUALITY[]` {0.5, 0.75, 1, 1, 1}, `CAPTURE_RATE_HZ_BY_QUALITY[]` {15, 20, 30, 0, 0} (one per preset,
+size checked at compile time), overlay look values (scanline period 3 px, depth 0.06, edge darkening 0.08 over 0.06 of the side), the panel
+material path, the cvar name `TARGET_ZOOM_CVAR` = "sol.TargetZoom". `HUD_MARGIN_PX` (16, file-local in
+`SOLFlightHud.cpp`) moves to `SOL::HudGeometry` so the layout function and the HUD share it.
+
+## 5. Pure functions (contract)
+
+`TargetZoom/SOLTargetZoomMath.{h,cpp}` (namespace `SOLTargetZoom`): `HalfFovFromZoom`, `ZoomFromHalfFov`,
+`ComputeZoomView`, `PlanZoomPasses` (its result carries the near clip), `OccluderDisc`, `OccluderSignedDistancePx`, `ClosingState`,
+`AppendZoomFactor`, `AppendFieldOfView`, `AppendTargetTitle`, `AppendTimeToTarget`, `PanelSidePx`, `PanelRect`,
+`CaptureSidePx`, `CaptureScale`, `CaptureRateHz`, `ShouldCapture`, `EyePassShowsStars`, `ZoomCameraRotation`,
+`HullBounds`. Signatures, units, edge cases and values: the contract. Tests: `Source/SOLTest/Tests/TargetZoomTest.cpp`,
+`SOLTest.TargetZoom.<Case>`.
+
+## 6. Module edges and files
+
+New feature folder `Source/SOLTest/TargetZoom/` (STYLE_GUIDE 14.2): `SOLTargetZoomMath`, `SOLTargetZoomTargets`
+(resolver), `SOLTargetZoomCapture` (actor), `SOLTargetZoomSmoke`. It reads `Targeting`, `Ship`, `Universe` (anchor,
+registry), `Npc` (subsystem, visuals), `Combat` (visuals), `Visuals` (body visuals), `GasGiants`, `MinorBodies` (rings),
+`StarField`; `UI/SOLFlightHud` reads the capture actor. New edges: `Npc` gains the forced-target API (no new include of
+`TargetZoom` from `Npc`), `Targeting/SOLTargetable.h` gains `GetTargetObjectRef`. The game mode spawns the actor like the
+other visuals actors. Asset: `M_SOLTargetZoomPanel` by a script under `Tools/` (editor closed, `-SOLRebuild -SOLOnly=`).
+
+## 7. Performance
+
+- **GPU (new, the main cost):** one extra scene render of the panel's size while a target is held (two above 115x).
+  Fixed per-view costs (visibility, shadows of the Sun light, sky and atmosphere LUTs, post) dominate a 315 px view.
+  The near pass draws one ShowOnly primitive set. Memory: two FP16 targets, 0.8 MB at 315 px, 5.6 MB at 840 px.
+- **Render-thread CPU (new):** scene visibility for each capture view (the eye pass sees the whole scene; the near pass
+  is ShowOnly).
+- **Game thread:** per frame one resolve, the zoom math, up to 4 occluder tests over the bodies, two transforms, the
+  HUD tile and readouts: no allocation, no per-ship work. NPC side: one forced ship (no measurable change expected).
+- **Gates (Q16, user-approved), 1920x1080 Epic, interleaved A B B A with `sol.TargetZoom` 1 / 0:** GPU at most **0.35 ms**
+  single pass and **0.50 ms** split; render thread at most **0.40 ms**; game thread at most **0.05 ms**; NPC update
+  delta with a forced Far target at most **0.01 ms**. Records (not gated): 1280x720, 2560x1440 (the 4K proxy, 420 px
+  panel), an 840 px panel (HudScale 2 at 4K proxy), Low and High presets. VR: recorded as deferred, not run.
+- **Views:** Earth spawn with a planet target (single pass), a far NPC target at the minimum FOV (split, forced Far ship),
+  a dropped target at 172 km, a battle with 500 ships and a held NPC target (reserved slot binding), the Sun as target.
+
+## 8. Risks
+
+- **Precision assumption** (section 4.4): if the engine's vertex path differs, or the near pass shows other noise
+  sources (hull material using absolute world position in float, Niagara positions), 56c fails and work stops.
+- **Composite mechanism** (coverage of the near pass with bloom and tonemapping consistent with the eye pass): engine
+  dependent, found by the implementer from engine source.
+- **Exposure:** the panel uses the main view's exposure, so a bright planet filling the panel can saturate (honest to
+  the player's eye, not to a separate camera).
+- **Cost** of a second scene view is well above the 0.1-0.2 ms gates of earlier tickets (Q16).
+- **Main view:** the forced target is a sub-pixel mesh when far (Q4), and it reduces the others' mesh budget by one.
+- **Background above 115x** is a magnified 1 degree picture: soft limbs, no stars above magnification 2, glare not over
+  the target, masks for bodies only (Q8).
+- **Near pass ShowOnly of shared components:** a body's gas giant or ring components drawn per body are dedicated; if a
+  component draws several bodies, the others appear in the near pass at the wrong scale (implementer checks, reports).
+- **Aliasing** of a small target without temporal AA (FXAA only); stable because the camera tracks the target.
+- **Layout** at HudScale 2 on 1280x720 (420 px panel reaches x 376): overlap with the speed card is checked by the smoke.
+- **#40 dependency** (Q1): the player cannot select a ship until #40.
+- **Far NPC target** (4.7 item 2): forcing a Far entity to Mid is unverified (chunk archetypes, chunk-level wake); the
+  rail-placed pool component is the fallback. 56f reads first and reports.
+- **Flame above 115x** (4.7 item 5): the shared ribbon flame is not in the near pass.
+
+## 9. Verification
+
+- Contract tests green (`SOLTest.TargetZoom.*`), full suite green; re-validated: `SOLTest.Targeting.*` (interface
+  default), `SOLTest.Npc.*` tier and budget tests (forced target), `SOLTest.HudSymbols.*` / `HudPanels` (layout), the
+  player guide stale check.
+- `-SOLSmokeTargetZoomPrecision` (56c): the go / no-go of 4.4.
+- `-SOLSmokeTargetZoom` (56k), at 1920x1080 plus 1280x720 and 2560x1440: panel rect and avoid box; panel present with a
+  target, absent without, hidden on the map, in menus, during a warp and with the HUD hidden (per Q3); each kind: planet
+  (single pass), the Sun (glare), a moon in front of its planet (occluder disc), a dropped target at 172 km (proxy, split),
+  an NPC ship via the smoke selection hook at 17 km, 172 km and 197,481 km (forced Mid / Mesh, reserved slot with 500
+  ships, pool slot never denied), a target beyond the clamp (shrinks), a kindless targetable (NO VISUAL); readouts equal
+  the contract functions of the live values; `sol.TargetZoom 0`; every quality preset's capture size and refresh;
+  the jitter test of 4.4 repeated on the live NPC target (reported). Screenshots at 1080p kept only for the README.
+- Profile (`-SOLSmokeTargetZoomProfile`, 56l): section 7.
+
+## 10. Persistence
+
+None. The capture actor, the forced NPC index, the render targets and every readout are transient (not `UPROPERTY`
+state that is saved). No toggle key (D2), no settings field (D2): `SAVE_VERSION` 13, `KEY_BINDING_LAYOUT_VERSION` 10.
+The quality preset is read, never written. A part that finds it needs a saved value stops and reports (a schema change
+needs the user's approval).
+
+## 11. Docs to sync (part 56n)
+
+- `Docs/GAME_MECHANICS.md`: a "Target zoom" row (always on with a target, fill rule, minimum FOV 0.00001 deg, MAX, FOV
+  format, readouts, time to target while closing, no light delay, quality table, hidden states, the cvar), the targeting
+  rows (the zoom target is the real mesh), the Mesh budget note.
+- In-game: `Menu/SOLMenuText.h` HUD text and a new Help glossary entry (Flight HUD tab) drawn through the shared HUD
+  code; `Docs/PLAYER_GUIDE.md` regenerated with `Tools\WritePlayerGuide.bat` (its stale check fails otherwise).
+- `Docs/ARCHITECTURE.md`: the new `TargetZoom` folder, the capture actor in the frame order (`TG_PostUpdateWork`), the
+  second view and its coordinate notes, the NPC forced target.
+- `Docs/TECH_DEBT.md`: the #54 main-camera item narrowed to the neighbours (Q9); the forced target's main-view look (Q4)
+  if accepted; any measured gate miss.
+- `Docs/Plans/STATUS.md` (#56 to Done), README gallery 2-3 shots (`Docs/Images/56-*`), metrics before each commit.
+
+## 12. Resolved questions (2026-12-02, user-approved; no open questions left)
+
+Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under the table). Q3-Q15, Q17, Q18 and Q20 are the recommended answers below, accepted by the user. Wherever this SDD says "proposed" or "recommended" for these, read "decided".
+
+| # | Question | Resolved (user-approved) |
+|---|---|---|
+| Q1 | NPC ships are not selectable today (#40). How does #56 get NPC targets? | **User-approved:** build the whole NPC path in #56 (forced tier, reserved slot, bounds, `GetTargetObjectRef`) and test it through a smoke-only selection hook; players get ship targets when #40 lands (its own grill). Player-visible in #56: bodies and dropped targets |
+| Q2 | "Same size as the radar": square of the radar's width, or the radar's whole box (about 210 x 250 at the reference)? | **User-approved** (the user was offered stacked-above-the-radar and next-to-target-info alternatives and chose this): panel to the LEFT of the radar, bottom-aligned with the radar, hologram overlay look like the other windows. Square, side `2 x RADAR_RADIUS_PX x s` (315 px at 1080p), bottom on the radar's label line, 16 px gap |
+| Q3 | Panel in other HUD states | Follows the flight HUD (hidden in menus, warp, HUD hidden); hidden on the jump map; no capture while hidden |
+| Q4 | The forced mesh tier also shows in the main view (a sub-pixel mesh when far, instead of #54's hidden ship) | Accept (one selected ship; no main-view-only path exists per instance) |
+| Q5 | The target ship's flame and puffs in the panel (main-view gates zero them when far) | In scope (part 56j): for the selected ship only, gates use the larger of main and panel focal, ribbon fed regardless of the main frustum. Result: glow, puffs and flame up to 115x; above 115x sharp glow and puffs but the ribbon flame only as a soft magnified glow (a sharp flame there would need a dedicated flame primitive, not proposed) |
+| Q6 | Eye point | The ship's centre with the player's own ship, plume and dust hidden from the captures (a telescope on the hull) |
+| Q7 | World-space overlays in the picture | Hidden: orbit lines, lane tunnels, lane lines, hologram proxies, space dust |
+| Q8 | Above 115x: background from a magnified 1 degree eye pass (soft limbs, stars hidden above magnification 2, Sun glare not over the target, occluder masks for bodies only, no ring or atmosphere masks) | Accept: honest to the precision the engine allows, flicker free |
+| Q9 | Neighbouring ships use the main view's tiers in the panel (a nearby ship hidden in the main view is missing in the panel) | Accept, keep the TECH_DEBT item for neighbours |
+| Q10 | Target under 1 panel px beyond the clamp: "true sub-pixel dot or nothing" | Nothing (the near pass is skipped; a sub-pixel mesh without AA would pop), tag "< 1 PX" |
+| Q11 | Target without a visual | Aim and zoom by its radius (zoom 1 without one), show the honest view, tag "NO VISUAL" |
+| Q12 | A body's bounding diameter | The registry radius (the disc fills the panel; rings and atmosphere overflow) |
+| Q13 | FOV readout format | Three significant digits in deg / arcmin / arcsec ("1.15 deg", "6.88 arcmin", "0.0360 arcsec"); alternative: degrees only ("0.0000100 deg") |
+| Q14 | Zoom readout format | "3.7x", "37x", "9981x", "12.3Kx", "457Kx", "6.00Mx", "MAX" |
+| Q15 | Per-preset capture table | Low 0.5 at 15 Hz, Medium 0.75 at 20 Hz, High 1.0 at 30 Hz, Epic and Cinematic 1.0 every frame; refresh by time buckets |
+| Q16 | Cost gates at 1920x1080 Epic | **User-approved:** GPU 0.35 ms single / 0.50 ms split, render thread 0.40 ms, game thread 0.05 ms, NPC delta 0.01 ms; records at 720p, 1440p, 840 px |
+| Q17 | Panel orientation | Up = the main camera's up (the picture turns with the screen) |
+| Q18 | Overlay look | Hologram card frame, 6 % scanlines every 3 px, the hologram sweep, 8 % edge darkening, 0.2 s draw-in / draw-out, scaled by the HUD effects slider; no colour tint |
+| Q19 | (Not open: D2 already allows a debug / profiling cvar.) `sol.TargetZoom`, default 1, is used as allowed | - |
+| Q20 | Near-pass field `NEAR_PASS_FOV_DEG` | 1.0 degree (split at 114.6x, stand-off 114.6 r, 1.97 km for the hull, margin 17x at 840 px) |
+
+## 13. Change log
+
+- 2026-12-02: all open questions resolved, user-approved: Q1 (NPC path built now, smoke-only selection hook), Q2 (panel left of the radar, bottom-aligned, radar's width, 16 px gap, hologram look), Q16 (gates GPU 0.35 / 0.50 ms, render thread 0.40 ms, game thread 0.05 ms, NPC update 0.01 ms, records at 720p / 1440p / 840 px) and Q3-Q15, Q17, Q18, Q20 as recommended. Section 12 retitled, plan and contract aligned.
+- 2026-12-02: drafted from the user's D1-D8 (grill-me), D3a / D4a amendment the same day (minimum FOV 0.00001 deg, FOV
+  readout), a code survey at HEAD `9ca1de1` and an engine check of `USceneCaptureComponent2D` (FOV clamp, float
+  projection). Q1-Q18 and Q20 open. No SDD index list exists in `Docs/SDDs/README.md`, so none was added.

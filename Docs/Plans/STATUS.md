@@ -3,7 +3,7 @@
 # Project status: tickets and remaining work
 
 Living document. **Update it whenever a ticket is added, started, finished or re-scoped** (rule in `CLAUDE.md`).
-Last updated: 2026-11-27.
+Last updated: 2026-12-02.
 
 Sizes are rough: S = a day of agent work or less, M = a few sessions, L = a large multi-session feature.
 
@@ -58,6 +58,7 @@ Sizes are rough: S = a day of agent work or less, M = a few sessions, L = a larg
 | Order | Issue | What | Size | Depends on |
 |---|---|---|---|---|
 | 3b5c | #54 | Hide NPC ships under 1 px (the 1 px visibility rule on the bounding-sphere diameter in 1080p reference px, fixed on every preset: hidden under 1 px, a dot fading in linearly from 1 to 2 px, today's look from 2 px; the 2 px point and 3 px hull floors removed; render tiers by true pixel size, hulls become dots under about 4 px; flames keep their own pixel rule; radar, map markers and selection unchanged). **Implemented 2026-11-27, awaiting the README gallery shots and the commit**: SDD, plan and test contract (`SDDs/54-hide-subpixel-ships.md`), Q1-Q13 answered; render tiers by pixels (mesh above 16 px, hull above 4 px), dots capped at 4 px, far layer dark in flight, flames follow their own rule on dot ships, Demo rows "Mesh from (px)" / "Hull from (px)", new smoke `-SOLSmokeNpcPixel`; A/B against the #53 tree: all SDD 54 gates pass (points draw 0 ms, spawn-view GPU frame -0.8 ms, hulls drawn -78 %, flame gate 0.0493 / 0.0457 ms vs 0.0516 / 0.0539, 1M ramp equal or faster); no schema change (save 13, key layout 10) | M | #51 |
+| 3b5c2 | #56 | Target zoom overlay (2026-12-02, **designed, not built**): a square telescope panel left of the radar, the radar's size, always on while a target is selected (no key, no setting, save 13 and key layout 10 unchanged), a scene capture from the player zoomed so the target's bounding sphere fills it, down to a minimum field of view of 0.00001 deg (user amendment, replaces 6,000,000x), honest occlusion and glare, readouts name / type, distance, zoom (MAX), FOV and time to target while closing; flicker-free design: an eye pass never narrower than 1 deg plus a near pass on the line of sight, with a go / no-go precision experiment (56c); NPC target forced to the mesh tier with a reserved pool slot. SDD, plan and test contract (`SDDs/56-target-zoom-overlay.md`); all open questions resolved 2026-12-02, user-approved (NPC path built now with a smoke-only selection hook, since NPC ships are not selectable until #40) | M | #54 (#40 for player ship targets) |
 
 ## To do (ordered)
 
@@ -65,8 +66,8 @@ Finished rows move to Done, started rows to In progress.
 
 | Order | Issue | What | Size | Depends on |
 |---|---|---|---|---|
-| 3b5c2 | #56 | Target zoom overlay: makes NPC ships hidden by #54's 1 px rule findable (companion of #54); not designed yet, needs grill-me | M | #54 |
 | 3b6 | #39 | NPC ships vanish at distance (realistic visibility, no pixel or brightness floor) | M | none |
+| 3b6b | #57 | Overlay Options menu: open centred on screen, background about 200% darker, draggable (needs grill-me; GitHub issue DieSlower/SOLTest#57) | S-M | none |
 | 3b7 | #40 | NPC ships selectable with T / R / F, only inside the radar range (also enables the ship row of Chase Down, greyed since #32) | M | #22 |
 | 3c | #35 | Bolts follow normal perspective (today a constant ~3 px on screen past 100 m), head-and-tail tracer shape, 5 per-ship bolt colours | M | none |
 | 3d | #44 | Space dust look: subtler, debris-like particles (user feedback on #43: too coarse, uniform lines or spheres); needs grill-me | S-M | #43 |

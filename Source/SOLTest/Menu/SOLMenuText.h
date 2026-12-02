@@ -1034,6 +1034,10 @@ namespace SOLMenuText
     inline constexpr const TCHAR* CHASE_CANCEL_HINT = TEXT("Thrust, steer or Esc to stop chasing");
     inline constexpr const TCHAR* CHASE_ENDED_NOTE = TEXT("CHASE ENDED: target lost");
 
+    // Target zoom panel (SDD 56 section 4.8): the zoom readout at the minimum field of view; its time-to-target line
+    // starts with CHASE_TIME_LABEL ("T ")
+    inline constexpr const TCHAR* TARGET_ZOOM_MAX = TEXT("MAX");
+
     // HUD lane tunnel wall label (SDD 49 section 4.9): "Earth - Mars", "Earth 0.42 AU   Mars 1.08 AU", "62,400 ships"
     inline constexpr const TCHAR* LANE_LABEL_NAME_SEPARATOR = TEXT(" - ");
     inline constexpr const TCHAR* LANE_LABEL_DISTANCE_SEPARATOR = TEXT("   ");
