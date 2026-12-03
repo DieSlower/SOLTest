@@ -48,6 +48,7 @@ fractions, 1e-6 absolute on pixel values, exact on strings, integers and flags, 
 | `SOL::TargetZoom::CAPTURE_SCALE_BY_QUALITY[]` | {0.5, 0.75, 1.0, 1.0, 1.0} (5 entries, checked at compile time) | Q15 |
 | `SOL::TargetZoom::CAPTURE_RATE_HZ_BY_QUALITY[]` | {15, 20, 30, 0, 0} (0 = every frame; 5 entries) | Q15 |
 | `SOL::TargetZoom::TARGET_ZOOM_CVAR` | `TEXT("sol.TargetZoom")` | D2, Q19 |
+| `SOL::TargetZoom::MAX_TARGET_PRIMITIVES` | 4 (hard capacity of the resolver's primitive list; 56d, checked in `SOLTest.TargetZoomTargets.PrimitiveList`, not in Z15) | SDD 56 4.6 |
 
 Derived (tests compute them, nothing stores them): `minHalf = 0.5 x MIN_FOV_DEG` in rad = 8.726646259971648e-8; maximum
 zoom `1 / tan(minHalf)` = 11459155.902616434; split zoom `1 / tan(0.5 deg)` = 114.58865012930961; NPC hull radius
@@ -112,8 +113,8 @@ namespace SOLTargetZoom
     double ZoomFromHalfFov(double halfFovRad);              // 1 / tan(half); 0 when half <= 0, >= pi/2 or not finite
     double HalfFovFromZoom(double zoom);                    // atan(1 / zoom); 0 when zoom < 1 or not finite
     FSOLZoomView ComputeZoomView(double boundingRadiusM, double distanceM, double minFovDeg);
-    FSOLZoomPassPlan PlanZoomPasses(double distanceM, double halfFovRad, double boundingRadiusM, double nearPassFovDeg,
-        double nearClipRadii, double nearClipMinM);
+    FSOLZoomPassPlan PlanZoomPasses(double distanceM, double halfFovRad, double boundingRadiusM, double drawnRadiusM,
+        double nearPassFovDeg, double nearClipRadii, double nearClipMinM);   // drawnRadiusM: 56d (56b review M1)
     FSOLZoomOccluder OccluderDisc(const FVector3d& eyeToBodyM, double bodyRadiusM, double targetDistanceM,
         const FVector3d& forward, const FVector3d& right, const FVector3d& up, double pxPerRad);
     double OccluderSignedDistancePx(const FSOLZoomOccluder& occluder, const FVector2D& panelPx);
@@ -198,6 +199,13 @@ namespace SOLTargetZoom
   relative), NearClipM exactly 0.1.
 - Invalid (`bValid` false, `bSplit` false, Magnification 1, the rest 0): D 0, negative, NaN, +inf; HalfFovRad 0,
   negative, NaN, above pi / 4; near field 0, negative, NaN; r negative or NaN (r 0 is valid: the clip is `D`-based only).
+- 56d (56b review M1, SDD 56 4.6; test-after): the rows above pass the drawn extent equal to r. The clip is
+  `max(NearStandOffM - nearClipRadii x max(r, drawn), nearClipMinM)`: framing stays at r, the clip keeps rings and shells
+  in front of it. D 172000 with drawn 2.35 r (40.498725): NearStandOffM 1974.7635119157737 and Magnification
+  87.09903690348114 unchanged, NearClipM 1914.0154244157739; drawn 5 (under r): NearClipM 1948.9132619157738 (r clips);
+  r 0 and drawn 0: valid, NearClipM 1974.7635119157737; r 0 and drawn 2.35 x 17.2335: 1914.0154244157739. Saturn (r
+  58232 km, drawn 2.35 r) at D 1e10, HalfFovRad 0.005823232910955846: split, NearStandOffM 6672839412.14106, NearClipM
+  6467571612.14106 (1.5 x 2.35 r in front of the centre). Drawn negative, NaN or +inf: invalid. Values by script.
 
 **Z4. `Occluder`** (`OccluderDisc`, `OccluderSignedDistancePx`; forward (1, 0, 0), right (0, 1, 0), up (0, 0, 1),
 pxPerRad 18047.712395366263 = 157.5 / tan(0.5 deg), the panel focal length in px (half the side over tan of the half
@@ -336,6 +344,14 @@ EdgeDistancePx + RadiusPx` (`gamma` the body centre's angle off the line of sigh
   `MIN_FOV_DEG` and at most 90, `STAR_MAX_MAGNIFICATION` at least 1.
 - Precision margin (the SDD 4.4 bound, as a test of the constant): `1 / (2 tan(0.5 x NEAR_PASS_FOV_DEG)) x 840 x 2^-23`
   is under 0.01 (px).
+
+## Resolver tests (56d, test-after)
+
+`Source/SOLTest/Tests/TargetZoomTargetsTest.cpp` (`SOLTest.TargetZoomTargets.*`: CandidateObjectRef, ObjectType,
+Bounds, DrawnExtent, PrimitiveList, ResolveInWorld) covers `TargetZoom/SOLTargetZoomTargets` (SDD 56 4.6). It was
+written after the code, against SDD 56 4.6, and is not part of this contract's spec-first cases. After the 56d review
+(user decision) a dropped target's mesh framing radius is min(box half diagonal, bounds sphere x max |scale|): the 10 m
+target on the 50 cm body sphere at `TargetInstanceScale` 20 frames 10 m (not 17.32 m); `HullBounds` (Z14) is unchanged.
 
 ## Re-validated existing tests (not new cases; the implementing parts walk them)
 

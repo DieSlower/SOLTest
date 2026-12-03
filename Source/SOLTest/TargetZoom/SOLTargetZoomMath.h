@@ -74,9 +74,11 @@ namespace SOLTargetZoom
     // The view that makes the target fill the panel, clamped to [minFovDeg floored at MIN_FOV_DEG, 90 deg]
     SOLTEST_API FSOLZoomView ComputeZoomView(double boundingRadiusM, double distanceM, double minFovDeg);
 
-    // The eye pass and, when the field is under the near field, the near pass
+    // The eye pass and, when the field is under the near field, the near pass; the near clip keeps nearClipRadii times
+    // the larger of the bounding and the drawn-extent radius (rings, shells) in front of the target centre. Distance
+    // and radii in one space (true or render metres)
     SOLTEST_API FSOLZoomPassPlan PlanZoomPasses(double distanceM, double halfFovRad, double boundingRadiusM,
-        double nearPassFovDeg, double nearClipRadii, double nearClipMinM);
+        double drawnRadiusM, double nearPassFovDeg, double nearClipRadii, double nearClipMinM);
 
     // The disc of a body in front of the target, in panel px; pxPerRad is the panel focal length in px (half the side
     // over tan of the half field: px per unit tangent, px per radian at the centre)

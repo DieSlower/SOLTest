@@ -3567,7 +3567,9 @@ namespace SOL
         inline constexpr double MIN_FOV_DEG = 1.0e-5;                   // Smallest panel field of view (the zoom cap)
         inline constexpr double REFERENCE_FOV_DEG = 90.0;               // Zoom 1x, the ship camera's base field
         inline constexpr double NEAR_PASS_FOV_DEG = 1.0;                // Field of the near pass of a split plan
-        inline constexpr double NEAR_CLIP_RADII = 1.5;                  // Near pass clip, in hull radii
+        inline constexpr double NEAR_CLIP_RADII = 1.5;                  // Near pass clip, in drawn-extent radii (the
+                                                                        // bounding radius at least; rings and shells
+                                                                        // reach past a body's radius)
         inline constexpr double NEAR_CLIP_MIN_M = 0.1;                  // Near pass clip floor
         inline constexpr double STAR_MAX_MAGNIFICATION = 2.0;           // Eye pass shows stars up to this magnification
         inline constexpr int32 MAX_OCCLUDERS = 4;                       // Occluding body discs drawn at once (hard
@@ -3581,6 +3583,10 @@ namespace SOL
         inline constexpr double CAPTURE_SCALE_BY_QUALITY[] = { 0.5, 0.75, 1.0, 1.0, 1.0 };
         inline constexpr double CAPTURE_RATE_HZ_BY_QUALITY[] = { 15.0, 20.0, 30.0, 0.0, 0.0 };
         inline constexpr const TCHAR* TARGET_ZOOM_CVAR = TEXT("sol.TargetZoom");  // Console switch for the overlay
+        inline constexpr int32 MAX_TARGET_PRIMITIVES = 4;               // Dedicated primitives one target can hold
+                                                                        // (hard limit of FSOLZoomTarget's inline list:
+                                                                        // a body mesh or deck, haze shell, ring
+                                                                        // annulus; one for a hull or dropped target)
 
         static_assert(UE_ARRAY_COUNT(CAPTURE_SCALE_BY_QUALITY) == 5, "one capture scale per quality preset");
         static_assert(UE_ARRAY_COUNT(CAPTURE_RATE_HZ_BY_QUALITY) == 5, "one capture rate per quality preset");

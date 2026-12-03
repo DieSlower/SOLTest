@@ -213,6 +213,13 @@ bool ASOLBodyVisuals::IsBodyMeshHidden(const int32 bodyIndex) const
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns a body's placeholder mesh, or nullptr before BeginPlay or for an invalid index
+UStaticMeshComponent* ASOLBodyVisuals::GetBodyMesh(const int32 bodyIndex) const
+{
+    return BodyMeshes.IsValidIndex(bodyIndex) ? BodyMeshes[bodyIndex].Get() : nullptr;
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Adds or removes a requester of the atmosphere-sun flag; the flag is on while any requester holds it
 void ASOLBodyVisuals::SetSunDrivesAtmosphere(const UObject* requester, const bool bDrives)
 {

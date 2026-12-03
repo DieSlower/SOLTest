@@ -155,11 +155,19 @@ namespace
     }
 
     //////////////////////////////////////////////////////////////////////////
-    // Calls PlanZoomPasses with the Z3 near field, clip radii and clip floor
+    // Calls PlanZoomPasses with the Z3 near field, clip radii and clip floor and a drawn extent (56d)
+    FSOLZoomPassPlan TZoomPlanDrawn(const double distanceM, const double halfFovRad, const double boundingRadiusM,
+        const double drawnRadiusM)
+    {
+        return SOLTargetZoom::PlanZoomPasses(distanceM, halfFovRad, boundingRadiusM, drawnRadiusM, TZOOM_NEAR_FOV_DEG,
+            TZOOM_CLIP_RADII, TZOOM_CLIP_MIN_M);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Calls PlanZoomPasses as above with the drawn extent equal to the bounding radius (a hull)
     FSOLZoomPassPlan TZoomPlan(const double distanceM, const double halfFovRad, const double boundingRadiusM)
     {
-        return SOLTargetZoom::PlanZoomPasses(distanceM, halfFovRad, boundingRadiusM, TZOOM_NEAR_FOV_DEG,
-            TZOOM_CLIP_RADII, TZOOM_CLIP_MIN_M);
+        return TZoomPlanDrawn(distanceM, halfFovRad, boundingRadiusM, boundingRadiusM);
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -645,13 +653,52 @@ bool FSOLTargetZoomPassPlanTest::RunTest(const FString& /*parameters*/)
     for (const double nearField : badNearFields)
     {
         TZoomExpectInvalidPlan(*this, FString::Printf(TEXT("near field %g"), nearField), PlanZoomPasses(172000.0,
-            0.00010019476760950285, TZOOM_HULL_R, nearField, TZOOM_CLIP_RADII, TZOOM_CLIP_MIN_M));
+            0.00010019476760950285, TZOOM_HULL_R, TZOOM_HULL_R, nearField, TZOOM_CLIP_RADII, TZOOM_CLIP_MIN_M));
     }
     const double badRadii[] = {-1.0, TZOOM_NAN};
     for (const double radius : badRadii)
     {
         TZoomExpectInvalidPlan(*this, FString::Printf(TEXT("r %g"), radius),
             TZoomPlan(172000.0, 0.00010019476760950285, radius));
+    }
+
+    // Test-after (56d, written after the code; SDD 56 4.6, 56b review M1): the clip radius is the larger of the
+    // bounding and the drawn-extent radius, so rings and shells are never clipped while framing stays at r. Values by
+    // script
+    const double halfAt172 = 0.00010019476760950285;
+    const FSOLZoomPassPlan ringed = TZoomPlanDrawn(172000.0, halfAt172, TZOOM_HULL_R, 2.35 * TZOOM_HULL_R);
+    TestTrue(TEXT("drawn 2.35 r: split"), ringed.bSplit);
+    TZoomExpectRel(*this, TEXT("drawn 2.35 r: NearStandOffM unchanged"), ringed.NearStandOffM, 1974.7635119157737,
+        TZOOM_REL);
+    TZoomExpectRel(*this, TEXT("drawn 2.35 r: NearClipM"), ringed.NearClipM, 1914.0154244157739, TZOOM_REL);
+    TZoomExpectRel(*this, TEXT("drawn 2.35 r: Magnification unchanged"), ringed.Magnification, 87.09903690348114,
+        TZOOM_REL);
+    const FSOLZoomPassPlan smaller = TZoomPlanDrawn(172000.0, halfAt172, TZOOM_HULL_R, 5.0);
+    TZoomExpectRel(*this, TEXT("drawn under r: the bounding radius clips"), smaller.NearClipM, 1948.9132619157738,
+        TZOOM_REL);
+    const FSOLZoomPassPlan zeroBoth = TZoomPlanDrawn(172000.0, halfAt172, 0.0, 0.0);
+    TestTrue(TEXT("r 0, drawn 0: valid"), zeroBoth.bValid);
+    TZoomExpectRel(*this, TEXT("r 0, drawn 0: NearClipM = stand-off"), zeroBoth.NearClipM, 1974.7635119157737,
+        TZOOM_REL);
+    const FSOLZoomPassPlan drawnOnly = TZoomPlanDrawn(172000.0, halfAt172, 0.0, 2.35 * TZOOM_HULL_R);
+    TZoomExpectRel(*this, TEXT("r 0, drawn 2.35 r: NearClipM"), drawnOnly.NearClipM, 1914.0154244157739, TZOOM_REL);
+
+    // Saturn (r 58232 km, outer ring 2.35 r) at 1e10 m: the whole ring stays in front of the clip
+    const double saturnR = 58232.0e3;
+    const double saturnHalf = 0.005823232910955846;
+    const FSOLZoomPassPlan saturn = TZoomPlanDrawn(1.0e10, saturnHalf, saturnR, 2.35 * saturnR);
+    TestTrue(TEXT("Saturn: split"), saturn.bSplit);
+    TZoomExpectRel(*this, TEXT("Saturn: NearStandOffM"), saturn.NearStandOffM, 6672839412.14106, TZOOM_REL);
+    TZoomExpectRel(*this, TEXT("Saturn: NearClipM"), saturn.NearClipM, 6467571612.14106, TZOOM_REL);
+    TestTrue(TEXT("Saturn: clip at least 1.5 x the ring radius before the centre"),
+        saturn.NearStandOffM - saturn.NearClipM >= TZOOM_CLIP_RADII * 2.35 * saturnR * (1.0 - 1.0e-12));
+
+    // A bad drawn extent is invalid input
+    const double badDrawn[] = {-1.0, TZOOM_NAN, TZOOM_INF};
+    for (const double drawn : badDrawn)
+    {
+        TZoomExpectInvalidPlan(*this, FString::Printf(TEXT("drawn %g"), drawn),
+            TZoomPlanDrawn(172000.0, halfAt172, TZOOM_HULL_R, drawn));
     }
     return true;
 }

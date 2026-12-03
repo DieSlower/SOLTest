@@ -181,15 +181,18 @@ FSOLZoomView SOLTargetZoom::ComputeZoomView(const double boundingRadiusM, const 
 }
 
 //////////////////////////////////////////////////////////////////////////
-// The eye pass and, when the half field is strictly under the near half field, the near pass (SDD 56 4.5.2)
+// The eye pass and, when the half field is strictly under the near half field, the near pass (SDD 56 4.5.2); the clip
+// radius is the larger of the bounding and the drawn-extent radius (SDD 56 4.6, 56b review M1)
 FSOLZoomPassPlan SOLTargetZoom::PlanZoomPasses(const double distanceM, const double halfFovRad,
-    const double boundingRadiusM, const double nearPassFovDeg, const double nearClipRadii, const double nearClipMinM)
+    const double boundingRadiusM, const double drawnRadiusM, const double nearPassFovDeg, const double nearClipRadii,
+    const double nearClipMinM)
 {
     FSOLZoomPassPlan plan;
     const bool bInputValid = ZoomMathIsPositive(distanceM) && ZoomMathIsPositive(halfFovRad) &&
         halfFovRad <= ZOOM_MATH_QUARTER_PI && !FMath::IsNaN(nearPassFovDeg) && nearPassFovDeg > 0.0 &&
-        FMath::IsFinite(boundingRadiusM) && boundingRadiusM >= 0.0 && FMath::IsFinite(nearClipRadii) &&
-        nearClipRadii >= 0.0 && FMath::IsFinite(nearClipMinM) && nearClipMinM >= 0.0;
+        FMath::IsFinite(boundingRadiusM) && boundingRadiusM >= 0.0 && FMath::IsFinite(drawnRadiusM) &&
+        drawnRadiusM >= 0.0 && FMath::IsFinite(nearClipRadii) && nearClipRadii >= 0.0 &&
+        FMath::IsFinite(nearClipMinM) && nearClipMinM >= 0.0;
     if (!bInputValid)
     {
         return plan;
@@ -216,7 +219,9 @@ FSOLZoomPassPlan SOLTargetZoom::PlanZoomPasses(const double distanceM, const dou
     plan.EyeHalfFovRad = nearHalf;
     plan.Magnification = tanNear / tanHalf;
     plan.NearStandOffM = distanceM * (tanHalf / tanNear);
-    plan.NearClipM = FMath::Max(plan.NearStandOffM - nearClipRadii * boundingRadiusM, nearClipMinM);
+    // The clip never cuts what the target draws past its bounding sphere (Saturn's rings reach 2.35 radii)
+    const double clipRadiusM = FMath::Max(boundingRadiusM, drawnRadiusM);
+    plan.NearClipM = FMath::Max(plan.NearStandOffM - nearClipRadii * clipRadiusM, nearClipMinM);
     return plan;
 }
 

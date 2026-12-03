@@ -15,6 +15,7 @@
 class UInstancedStaticMeshComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
+class UStaticMesh;
 class USOLAnchorSubsystem;
 class USOLCombatSubsystem;
 class USOLShipSubsystem;
@@ -56,6 +57,13 @@ public:
 
     // Creates the root, the bolt Niagara component and the target instanced mesh
     ASOLCombatVisuals();
+
+    // Returns the dropped targets' mesh, or nullptr while its asset is missing (the target zoom bounds a dropped target
+    // by it, SDD 56 4.6)
+    const UStaticMesh* GetTargetStaticMesh() const;
+
+    // Returns the uniform instance scale of a dropped target with a hit radius (m) on the shared body sphere mesh
+    static FVector TargetInstanceScale(double targetRadiusM);
 
 protected:
 

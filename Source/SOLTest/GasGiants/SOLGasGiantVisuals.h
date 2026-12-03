@@ -59,6 +59,10 @@ public:
     // Returns the translucent haze shell (for inspection and tests)
     UStaticMeshComponent* GetHazeMesh() const { return HazeMesh; }
 
+    // Returns the giant's registry index, INDEX_NONE before BeginPlay or for an unknown name (the target zoom resolver
+    // maps a body to its shells by it, SDD 56 4.6)
+    int32 GetBodyIndex() const { return mBodyIndex; }
+
     // Returns true while the near volumetric layer's components exist (for inspection and tests)
     bool IsNearLayerActive() const { return mNearLayer.bActive; }
 

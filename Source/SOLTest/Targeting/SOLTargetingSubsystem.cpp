@@ -214,6 +214,18 @@ int32 USOLTargetingSubsystem::FindTargetableCandidate(const UObject* object) con
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns the registered targetable behind a candidate, or nullptr for a body, an out-of-range index or a gone object
+const ISOLTargetable* USOLTargetingSubsystem::GetCandidateTargetable(const int32 candidateIndex) const
+{
+    const int32 slot = candidateIndex - mBodyCount;
+    if (candidateIndex < mBodyCount || !mTargetables.IsValidIndex(slot) || !mTargetables[slot].IsValid())
+    {
+        return nullptr;
+    }
+    return mTargetables[slot].Get();
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Locks the reference frame to the selected target (else the anchor body), or releases an active lock
 void USOLTargetingSubsystem::ToggleFrameLock()
 {

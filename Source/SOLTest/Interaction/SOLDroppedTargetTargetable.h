@@ -46,6 +46,10 @@ public:
     // Returns the combat frame body the drop is held relative to, or INDEX_NONE once it is gone
     virtual int32 GetTargetFrameBodyIndex() const override;
 
+    // Returns {DroppedTarget, slot} while bound to a slot (also after the drop is gone, until it is unregistered: check
+    // IsTargetAlive), else no object
+    virtual FSOLObjectRef GetTargetObjectRef() const override;
+
 private:
 
     TWeakObjectPtr<USOLCombatSubsystem> mCombat;    // The combat subsystem that owns the slot

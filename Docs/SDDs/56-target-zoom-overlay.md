@@ -301,7 +301,7 @@ created when the panel first shows and re-created only when the panel's capture 
   - Not split: one eye pass, FOV `2 half`, everything honest in one render.
   - Split: eye pass FOV 1 degree, shown magnified by `m = tan(0.5 deg) / tan(half)` about the centre (`m` up to
     100,002.5); near pass at `s = D_render x tan(half) / tan(0.5 deg)` from the target along the line of sight (1,974.8 m
-    for a filled hull, growing beyond the clamp), FOV 1 degree, near clip `max(s - 1.5 r_render, 0.1 m)`. At the switch
+    for a filled hull, growing beyond the clamp), FOV 1 degree, near clip `max(s - 1.5 max(r_render, drawn_render), 0.1 m)` (drawn: the drawn-extent radius of 4.6, 56d). At the switch
     (`half` = 0.5 deg) `s = D` and `m = 1`: the two layouts coincide.
 
 #### 4.5.3 What each pass draws
@@ -359,7 +359,7 @@ radius, render centre and radius, the dedicated primitive list, `bHasVisual`.
 |---|---|---|---|
 | Star, planet, moon, dwarf planet (body index) | The registry radius (`FSOLTargetInfo::RadiusM`; rings and atmosphere overflow, Q12) | `ComputeBodyRenderPlacement` (log depth beyond 1e6 km, angular size kept) | `BodyMeshes[i]`, the body's gas giant shells and near cloud layer, its ring component (accessors added) |
 | NPC ship (`{Ship, NpcIndex}`, after #40 or by the smoke hook) | Half the box diagonal of the drawn hull's mesh bounds times its scale (`HullBounds`: 17.2337 m cone, 16.9865 m box), centred at the bounds centre | The forced pool mesh's transform (4.7) | The pool `UStaticMeshComponent` of its reserved slot |
-| Dropped target (`{DroppedTarget, slot}`) | The mesh bounds of its instance (`HullBounds` on the target mesh and instance scale), else `COMBAT_TARGET_RADIUS_M` | `ComputePointRenderLocationCm` | A dedicated proxy `UStaticMeshComponent` (same mesh, material and custom data, double transform, visible in scene captures only), because ISM instance positions are float render-space cm (10 m steps at 1e8 m) |
+| Dropped target (`{DroppedTarget, slot}`) | The mesh bounds of its instance: centre from `HullBounds`, radius the smaller of the box half diagonal and the bounds' sphere radius times the largest scale magnitude (user decision after the 56d review, so the round target fills the panel: a 10 m target frames 10 m); without the mesh, the shared sphere at its hit radius (the same size), else `COMBAT_TARGET_RADIUS_M` | `ComputePointRenderLocationCm` | A dedicated proxy `UStaticMeshComponent` (same mesh, material and custom data, double transform, visible in scene captures only), because ISM instance positions are float render-space cm (10 m steps at 1e8 m) |
 | Registered targetable without a kind (smoke targets, future kinds) | `FSOLTargetInfo::RadiusM` if positive, else none (zoom 1) | `ComputePointRenderLocationCm` | None: `bHasVisual` false |
 | Asteroid | Not targetable yet | - | - |
 
@@ -370,6 +370,25 @@ gas giant shells. The resolver therefore also returns a **drawn-extent radius** 
 radius, shell radius) (the bounding radius for hulls and dropped targets), and the pass plan's near clip uses it while
 the zoom uses the bounding radius. This is a contract signature change for `PlanZoomPasses` (a separate clip radius
 argument), made by 56d / 56e with their tests.
+
+**As built (56d).** `PlanZoomPasses(D, half, r, drawn, ...)` clips at `1.5 x max(r, drawn)` (the bounding radius is the
+floor). `FSOLZoomTarget` (`TargetZoom/SOLTargetZoomTargets`) carries the true bounding and drawn-extent radii and their
+render values in metres (`RenderScale` = the placement's length scale at the target; `RenderRadiusM`,
+`RenderDrawnExtentM`), so far log-placed bodies keep D and r in one space: `PlanZoomPasses` takes metres, render or
+true, never raw cm. The resolver returns no target for a non-finite position or a body index outside the body count. The shell radius is the larger of the haze shell (1.003 r) and the near cloud layer's top (r + 42 km). Primitive
+lists, with differences from the table above:
+- The giant's placeholder body mesh is hidden while its shells exist, so a giant lists its deck and haze; a visible
+  placeholder is listed for every other body.
+- The near volumetric cloud layer is a `USceneComponent` (with its `USkyAtmosphereComponent`), not a primitive: it cannot
+  be in a ShowOnly list. 56e decides how the passes treat it (show flags).
+- A ring lists only its far-field annulus (`NS_SOLRingFar`, at the planet). Its near-field rock pool and dense layer
+  are streamed around the camera, so they stay in the eye pass.
+- A dropped target lists the capture-only proxy once 56e creates it (`FSOLZoomVisualSources::DroppedTargetProxy`);
+  until then and once the drop is gone (`IsTargetAlive` false) it has no visual. Its framing radius is min(box half
+  diagonal, bounds sphere x max |scale|) of the combat visuals' mesh (user decision after the 56d review: 10 m for a
+  10 m target, not the 17.32 m box half diagonal); the no-mesh fallback is the same size.
+- An NPC ship (`{Ship, NpcIndex}`) has its snapshot radius and no primitive until 56f adds the pool component.
+`MAX_TARGET_PRIMITIVES` (4) is the inline list's hard capacity, never an LOD rule.
 
 **No visual (Q11):** the camera still aims at the target and zooms by its radius and shows what is there (honest), the
 readouts name it, and a small "NO VISUAL" tag replaces the zoom picture's empty centre note.
@@ -481,7 +500,8 @@ the draw-in animation).
 panel material's inputs), `MAX_TARGET_FRACTION` 1e6 (4.3), `PANEL_GAP_PX` 16, `CAPTURE_MIN_SIDE_PX` 32,
 `CAPTURE_SCALE_BY_QUALITY[]` {0.5, 0.75, 1, 1, 1}, `CAPTURE_RATE_HZ_BY_QUALITY[]` {15, 20, 30, 0, 0} (one per preset,
 size checked at compile time), overlay look values (scanline period 3 px, depth 0.06, edge darkening 0.08 over 0.06 of the side), the panel
-material path, the cvar name `TARGET_ZOOM_CVAR` = "sol.TargetZoom". `HUD_MARGIN_PX` (16, file-local in
+material path, the cvar name `TARGET_ZOOM_CVAR` = "sol.TargetZoom", `MAX_TARGET_PRIMITIVES` 4 (56d: the resolver's
+inline primitive list, a hard capacity). `HUD_MARGIN_PX` (16, file-local in
 `SOLFlightHud.cpp`) moves to `SOL::HudGeometry` so the layout function and the HUD share it.
 
 ## 5. Pure functions (contract)
@@ -541,7 +561,7 @@ other visuals actors. Asset: `M_SOLTargetZoomPanel` by a script under `Tools/` (
 
 ## 9. Verification
 
-- Contract tests green (`SOLTest.TargetZoom.*`), full suite green; re-validated: `SOLTest.Targeting.*` (interface
+- Contract tests green (`SOLTest.TargetZoom.*`, with the 56d resolver tests `SOLTest.TargetZoomTargets.*`), full suite green; re-validated: `SOLTest.Targeting.*` (interface
   default), `SOLTest.Npc.*` tier and budget tests (forced target), `SOLTest.HudSymbols.*` / `HudPanels` (layout), the
   player guide stale check.
 - `-SOLSmokeTargetZoomPrecision` (56c): the go / no-go of 4.4.
@@ -603,6 +623,9 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
 
 ## 13. Change log
 
+- 2026-12-02: part 56d built the resolver (`TargetZoom/SOLTargetZoomTargets`) and the drawn-extent clip; as-built notes
+  in 4.6 (giant placeholder hidden, near cloud layer not a primitive, ring far field only, dropped-target proxy and NPC
+  pool mesh pending 56e / 56f) and the clip formula in 4.5.2. `PlanZoomPasses` gained `drawnRadiusM` (contract Z3).
 - 2026-12-02: part 56c result recorded in 4.4: GO, 66 of 66 cases (64 PASS, 2 ACCEPTED-LIMIT). The user accepted the
   1000x limb flicker at both capture sizes as an engine float32 limit (waiver capped at one sample, 0.07; TECH_DEBT).
   Finding for 56e: the scene component drops rotation changes under 1e-4 degrees, which gives the run's worst residual

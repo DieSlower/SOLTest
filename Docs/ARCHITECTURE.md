@@ -40,6 +40,7 @@ flowchart TD
     Npc["Npc (Part 10, issue #11)<br/>NPC ships at scale, Demo options"]
     Traffic["Traffic (#50)<br/>pure lane traffic math, lane basis, lane table"]
     Level["Level (Part 3)<br/>pure surface-lock state machine and alignment math"]
+    TargetZoom["TargetZoom (#56)<br/>zoom math, target resolver, precision smoke"]
     Flight["Flight<br/>pure flight and targeting math"]
     Universe["Universe<br/>clock, orbits, registry, anchor, render origin"]
     Const["SOLConstants.h<br/>constants, tunables, asset paths, CLI flags"]
@@ -96,12 +97,22 @@ flowchart TD
     Ship -- "lane table, AUTO lane rules (#50, 50d)" --> Traffic
     Traffic -- "FSOLGuidanceOutput (#50, 50d)" --> Flight
     Traffic --> Const
+    Targeting -- "SOLObjectRef.h leaf (#56, 56d)" --> Interaction
+    TargetZoom --> Targeting
+    TargetZoom --> Interaction
+    TargetZoom --> Universe
+    TargetZoom --> Visuals
+    TargetZoom --> Combat
+    TargetZoom --> MinorBodies
+    TargetZoom --> Const
     Universe -. "IsSOLGameWorld gate" .-> Game
     Flight --> Const
     Universe --> Const
     Map --> Const
     Level --> Const
 ```
+
+`TargetZoom` (issue #56, part 56d) also reads `GasGiants` (`ASOLGasGiantVisuals`, not drawn above): its resolver maps a selected body to the dedicated primitives of its body mesh, gas giant shells and ring annulus. `Targeting/SOLTargetable.h` includes only the leaf header `Interaction/SOLObjectRef.h` (`ESOLObjectKind`, `FSOLObjectRef`, also included by `SOLActionTable.h`) for `GetTargetObjectRef`.
 
 `Npc` reads `USOLSettingsSubsystem` (in `Menu/`) directly too (issue #38 part 38b, SDD 38 D23): `ASOLNpcVisuals` reads the Lanes overlay row and the live (pending) HUD glow every frame (since 38c it no longer reads `USOLMenuSubsystem`: the lane dashes never freeze, D15 amended; only the verification script `FSOLNpcLaneSmoke` drives the menu); `Menu/` also depends on `Npc/` (the Demo page), so the two folders now reference each other. `Npc` also uses `OrbitLines/` beyond its pure math: the lane ribbon is a `USOLOrbitLineComponent` built with `SOLOrbitLineMesh::ApplyRibbonToMesh`, and it tells `ASOLOrbitLineVisuals` (given to it by `ASOLGameMode`) when lanes draw, so the shared occluders stay current (D24).
 
@@ -147,6 +158,7 @@ leaves are drawn above.
 | `Flight/` | Pure flight model (issue #18 Newtonian core, pilot G model, autopilot guidance, #32 Chase Down policy and planner), gravity, collision, warp carry, and target-picking math | `SOLNewtonianFlight`, `SOLFlight`, `SOLChase`, `SOLFlightMode`, `SOLShipState`, `SOLTargeting` |
 | `Ship/` | Player ship as a Mass entity, its processor and subsystem (including the surface-lock state and its per-substep alignment), the Pawn proxy, scripted smoke tests | `SOLShipSubsystem`, `SOLShipFlightProcessor`, `SOLShipFragments`, `SOLAutopilotOrder`, `SOLShipPawn`, `SOLShipSmokeFlight`, `SOLShipSmokeInput`, `SOLSurfaceLockSmoke` |
 | `Targeting/` | Target candidates, selection, the M frame lock, reference velocity | `SOLTargetingSubsystem`, `SOLTargetable` |
+| `TargetZoom/` | Target zoom overlay (issue #56, SDD 56): the pure zoom, pass-plan, occluder, readout and layout math, the target resolver (selected candidate to bounds, drawn extent, render placement and the dedicated primitives of the body, giant, ring or dropped-target visuals), the precision smoke rig and its read-back metrics | `SOLTargetZoomMath`, `SOLTargetZoomTargets`, `SOLTargetZoomSmoke`, `SOLTargetZoomReadback` |
 | `UI/` | Hologram flight HUD (Canvas fallback), 3D hologram radar (#30), F3 speed panel, and their pure layout and format math (Alt+O and the hint read the orbit-line actor); the batched glow-shape renderer (issue #28, SDD 21: pure shape math and the custom-vertex batch, the Slate layer drawing it with `M_SOLHudShape` from `Tools/UI/create_hud_shape_material.py`; issue #29 adds the fixed-capacity glow-text list, panel backings and the panel fill / flicker / tone mirror; cvars `sol.HudRenderer`, `sol.HudComposite`, `sol.HudTextGlow`) | `SOLFlightHud` (also the lane traffic readout, SDD 50 section 4.8: the last line of its lane's placed tunnel label, whose box grows by the line and may cover the guide-dot rows, else the fallback line right of the speed card), `SOLSpeedPanelWidget`, `SOLRadarLayout`, `SOLHudFormat`, `SOLLaneTunnelLabel` (pure placement and text of the lane tunnel wall labels, SDD 49, and the readout line's text, key, colour and spot, SDD 50), `SOLSpeedStepper`, `SOLHudShapeMath`, `SOLHudShapeBatch`, `SOLHudShapeLayer`, `SOLHudTextList`, `SOLHudSmoke`, `SOLOverlayModel`, `SOLOverlayIcons`, `SOLOverlayIconLayer`, `SOLOverlayMenuWidget`, `SOLHologramCursorSubsystem`, `SOLOverlaySmoke`, `SOLActionListWidget` |
 | `Interaction/` | Interaction menus (issue #22 Part 2): the pure action table (what each object type offers and when it is blocked), the pure radial and list menu geometry, and the world subsystem that holds hover and menu state and runs the chosen action through existing APIs (targeting, autopilot, jump, frame lock) | `SOLActionTable`, `SOLInteractMenus`, `SOLInteractionSubsystem`, `SOLDroppedTargetTargetable`, `SOLInteractSmoke` |
 | `HudEvents/` | The HUD event bus between the ship pawn and the flight HUD (issue #28, SDD 21 D4); also the NPC lane tunnels' wall-label snapshot (`FSOLHudLaneTunnelLabels`, issue #49) | `SOLHudBus`, `SOLHudEventSubsystem` |
@@ -275,8 +287,11 @@ Each type is marked **pure** (plain C++, unit-tested without a world) or **engin
 
 **Targeting** (`Source/SOLTest/Targeting/`)
 - `SOLChase` (pure, `SOLChase.h`, #32, SDD 32): Chase Down's G policy and planner: `ChaseMaxG` (the cap), `EffectiveMeterFloor` / `MaxSafeGForStep` (the safety margin as a meter floor), `ChaseGLimit` (burst / cool per substep), `PredictChase` / `PlanChase` / `ShouldReplacePlan` (the time-to-intercept planner), `ChaseAimPointM` (the tail point), `EstimateTargetAccelMps2`; `FSOLChaseStatus` (HUD snapshot) lives with `USOLShipSubsystem`.
-- `ISOLTargetable` (engine interface, `SOLTargetable.h`): for non-body targets. It returns an `FSOLTargetInfo` each frame; `IsTargetAlive` (a chase ends when it turns false) and `GetTargetFrameBodyIndex` (the body whose frame the target moves in, `INDEX_NONE` by default; #32).
-- `USOLTargetingSubsystem` (engine, `SOLTargetingSubsystem.h`): the candidate list (registry bodies at their body index, then registered targetables), the selection, the M lock (also set by surface-lock through `LockToBodyIndex`) and the reference velocity.
+- `ISOLTargetable` (engine interface, `SOLTargetable.h`): for non-body targets. It returns an `FSOLTargetInfo` each frame; `IsTargetAlive` (a chase ends when it turns false) and `GetTargetFrameBodyIndex` (the body whose frame the target moves in, `INDEX_NONE` by default; #32); `GetTargetObjectRef` (the `FSOLObjectRef` it stands for, none by default; the dropped-target proxy returns `{DroppedTarget, slot}`; #56).
+- `USOLTargetingSubsystem` (engine, `SOLTargetingSubsystem.h`): the candidate list (registry bodies at their body index, then registered targetables), the selection, the M lock (also set by surface-lock through `LockToBodyIndex`) and the reference velocity (`GetCandidateTargetable` hands the target zoom resolver the targetable behind a candidate).
+
+**TargetZoom** (`Source/SOLTest/TargetZoom/`)
+- `SOLTargetZoomTargets` (`SOLTargetZoomTargets.h`, #56 part 56d): `FSOLZoomTarget` (kind, type name, Unreal-handed position and velocity, bounding and drawn-extent radii in true and render units, up to `MAX_TARGET_PRIMITIVES` weak primitive refs, `bHasVisual`), pure helpers (object ref, type, bounds, shell and drawn extent, primitive list) and the per-frame `ResolveSelected` / `ResolveCandidate` over `FSOLZoomVisualSources` (a `USTRUCT` of the body, combat, giant and ring visuals actors, built once by `BuildVisualSources`).
 
 **UI** (`Source/SOLTest/UI/`)
 - `ASOLFlightHud` (engine, `SOLFlightHud.h`): everything laid out in `DrawHUD` with its own pinhole projection. With the shape renderer active (`sol.HudRenderer 1`) lines, dashed lines, rings, ellipses, bars and hologram panels go into `SSOLHudShapeLayer`'s `FSOLHudShapeBatch` and every text line (its cached `FText`, shared by reference count) into its `FSOLHudTextList`; the jump map's overlays still draw on Canvas. It does not tick. HUD glow (issue #37, SDD 37): `BeginShapeFrame` reads the live (pending) `HudGlow` setting once a frame, maps it to the glow scale g (`SOLHudShapeMath::HudGlowScale`: slider x `SOL::Hologram::HUD_GLOW_DEFAULT_LEVEL` 0.3, in units of the issue #31 glow) and pushes it to its material's `GlowScale` parameter and the HUD layer's text glow alpha only on a change; the route overlay takes g as `FSOLRouteOverlayInputs::GlowScale`, and the hologram cards' readouts on the menu layer carry g per shape and per line (`BeginReadoutGlow` / `EndReadoutGlow`: `FSOLHudShapeBatch::SetGlowOverride` writes `(g, 1)` into each vertex's `MaterialTexCoords`, read by the material through Customized UV 2; `FSOLHudTextList::SetGlowAlphaOverride` sets each line's outline alpha), while the card frames keep the menu material's `GlowScale` 1.

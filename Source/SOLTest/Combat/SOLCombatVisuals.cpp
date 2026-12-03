@@ -77,6 +77,20 @@ ASOLCombatVisuals::ASOLCombatVisuals()
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns the dropped targets' mesh, or nullptr while its asset is missing
+const UStaticMesh* ASOLCombatVisuals::GetTargetStaticMesh() const
+{
+    return TargetMesh != nullptr ? TargetMesh->GetStaticMesh() : nullptr;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the uniform instance scale of a dropped target with a hit radius (m) on the shared body sphere mesh
+FVector ASOLCombatVisuals::TargetInstanceScale(const double targetRadiusM)
+{
+    return FVector(targetRadiusM * SOL::METERS_TO_CM / SOL::BODY_MESH_RADIUS_CM);
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Loads the assets, sizes the pools and scratch arrays once, and subscribes to the combat update
 void ASOLCombatVisuals::BeginPlay()
 {
@@ -319,7 +333,7 @@ void ASOLCombatVisuals::UpdateTargets(const FSOLRenderOrigin& origin)
     const TConstArrayView<float> shields = Combat->GetTargetShieldFractions();
     const TConstArrayView<float> healths = Combat->GetTargetHealthFractions();
     const TConstArrayView<float> flashes = Combat->GetTargetHitFlash();
-    const FVector scale(Combat->GetTargetRadiusM() * SOL::METERS_TO_CM / SOL::BODY_MESH_RADIUS_CM);
+    const FVector scale = TargetInstanceScale(Combat->GetTargetRadiusM());
     const FTransform hidden(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector);
 
     // mTargetTransforms still holds last frame's placements, so it doubles as the previous transforms: a target that

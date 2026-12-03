@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Flight/SOLTargeting.h"
+#include "Interaction/SOLObjectRef.h"
 
 #include "CoreMinimal.h"
 #include "UObject/Interface.h"
@@ -39,4 +40,9 @@ public:
     // Returns the registry body the target moves with (its frame, whose velocity it is at rest in), or INDEX_NONE when
     // it has none: then its own velocity is its frame's (a Chase Down holds on its approach side; SDD 32 section 3.6)
     virtual int32 GetTargetFrameBodyIndex() const { return INDEX_NONE; }
+
+    // Returns the object the target stands for (a dropped target's combat slot, an NPC ship's population index), or no
+    // object (Kind None) for a target without a kind; the target zoom resolver picks its bounds and visual by it
+    // (SDD 56 4.6)
+    virtual FSOLObjectRef GetTargetObjectRef() const { return FSOLObjectRef(); }
 };

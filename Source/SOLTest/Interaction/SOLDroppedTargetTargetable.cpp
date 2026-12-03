@@ -66,3 +66,16 @@ int32 USOLDroppedTargetTargetable::GetTargetFrameBodyIndex() const
     const USOLCombatSubsystem* combat = mCombat.Get();
     return combat != nullptr && IsBoundTargetAlive() ? combat->GetTargetFrameBodyIndex(mSlot) : INDEX_NONE;
 }
+
+//////////////////////////////////////////////////////////////////////////
+// Returns {DroppedTarget, slot} while bound to a slot, else no object (SDD 56 4.6)
+FSOLObjectRef USOLDroppedTargetTargetable::GetTargetObjectRef() const
+{
+    FSOLObjectRef object;
+    if (mSlot >= 0)
+    {
+        object.Kind = ESOLObjectKind::DroppedTarget;
+        object.Index = mSlot;
+    }
+    return object;
+}

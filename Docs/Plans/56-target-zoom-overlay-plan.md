@@ -118,6 +118,43 @@ Agent: `opus`, high (several modules).
    change with its tests) so the near clip never cuts rings (Saturn's outer ring is 2.35 radii) while framing stays at
    the registry radius.
 
+**Progress (2026-12-02, built, not committed yet; the main session commits after the review):**
+- Step 1 done: `ISOLTargetable::GetTargetObjectRef` (default none; `ESOLObjectKind` / `FSOLObjectRef` moved to
+  the leaf header `Interaction/SOLObjectRef.h`, which `SOLTargetable.h` and `SOLActionTable.h` include); `USOLDroppedTargetTargetable` returns `{DroppedTarget, slot}` while bound to a slot,
+  liveness stays `IsTargetAlive`. `USOLTargetingSubsystem` gained `GetBodyCount` and `GetCandidateTargetable`.
+- Step 2 done: `TargetZoom/SOLTargetZoomTargets.{h,cpp}`: `FSOLZoomTarget`, pure helpers (`CandidateObjectRef`,
+  `ObjectType`, `MeshBoxFromBounds`, `TargetBounds`, `GasGiantShellRadiusM`, `DrawnExtentRadiusM`, `AddPrimitive`),
+  `FSOLZoomVisualSources` (`USTRUCT`, built once by `BuildVisualSources`), per-frame `ResolveCandidate` /
+  `ResolveSelected` (no allocation). Accessors: `ASOLBodyVisuals::GetBodyMesh`, `ASOLGasGiantVisuals::GetBodyIndex`,
+  `ASOLRingVisuals::GetPlanetIndex` / `GetOuterRadiusM` / `GetFarFieldComponent`, `ASOLCombatVisuals::
+  GetTargetStaticMesh` / `TargetInstanceScale` (the instance scale formula moved there, used by `UpdateTargets`).
+  Constant `SOL::TargetZoom::MAX_TARGET_PRIMITIVES` 4 (hard capacity). As-built differences in SDD 56 4.6.
+- Step 4 done: `PlanZoomPasses(D, half, r, drawn, ...)`, clip `1.5 x max(r, drawn)`; contract Z3 and SDD 4.5.2
+  updated; the 56c smoke passes the hull radius twice (unchanged behaviour).
+- Step 3: tests are test-after (labelled): `Tests/TargetZoomTargetsTest.cpp` (`SOLTest.TargetZoomTargets.*`, 6 cases
+  including a world case for bodies, a giant, a kindless and a dropped target), `SOLTest.TargetZoom.PassPlan` extended,
+  `SOLTest.Targeting.TargetableObjectRefNoneByDefault` and `.DroppedTargetObjectRef` added. Results: `SOLTest.TargetZoom`
+  25/25 (with `TargetZoomTargets` and `TargetZoomReadback`), `SOLTest.Targeting` 15/15, `SOLTest.GasGiantVisuals` 5/5;
+  full suite 2254 run, 0 failed (one pass with an unrelated HTTP-timeout warning in `Npc.TunnelFarField.NoPopsAlong`).
+  Re-validation: grep of every test file for the changed symbols (`PlanZoomPasses`, `ISOLTargetable`, `NEAR_CLIP_RADII`,
+  `TargetInstanceScale`) finds only `TargetZoomTest.cpp` (Z3: old rows now pass drawn = r, unchanged values) and the
+  `TargetingTest.cpp` fake targetable (the new default is additive); the other Targeting cases test pure picking math.
+  Adversarial review fixes applied (2026-12-02): mesh framing radius = min(box half diagonal, bounds sphere x max
+  |scale|) and a same-size no-mesh fallback (user decision: a 10 m target frames 10 m); no target for a non-finite
+  position or a body index outside the body count; render radii exposed in metres (`RenderRadiusM`,
+  `RenderDrawnExtentM`); `ensureMsgf` on a full primitive list (worst case 4 documented); `IsValid` on the actor
+  sources; the leaf header above; tests added for `TargetInstanceScale`, non-body render scale and radius,
+  `GetBodyCount` / `GetCandidateTargetable` / `ResolveSelected` (the bare Game world is a SOL game world through the
+  project's default game mode) and the Saturn ring table extent. Results after the fixes: `SOLTest.TargetZoom` 27/27,
+  `SOLTest.Targeting` 15/15, full suite 2256 run, 0 failed (the same unrelated HTTP-timeout warning). Remaining: commit.
+- For 56e: call `BuildVisualSources` after the game mode spawned the visuals actors (their `BeginPlay` sets the body
+  indices; it resets the struct, so set `DroppedTargetProxy` after it); `PlanZoomPasses` takes D and the radii in
+  metres: either render metres (the resolver exposes `RenderRadiusM` / `RenderDrawnExtentM`, with D from the render
+  centres in cm / 100) or true metres for all three, never raw cm; the near cloud layer is not a primitive (decide its
+  show-flag handling).
+  Ring actors are not spawned in any test (no precedent); the ring branch of the resolver is covered by review and the
+  ring table data test only.
+
 ### 56e: capture actor, passes and composite
 
 Agent: `opus`, high (rendering, engine source first).

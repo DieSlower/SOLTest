@@ -49,6 +49,10 @@ public:
     // Returns true if a body's placeholder mesh exists and is currently hidden
     bool IsBodyMeshHidden(int32 bodyIndex) const;
 
+    // Returns a body's placeholder mesh, or nullptr before BeginPlay or for an invalid index (the target zoom's near
+    // pass draws it, SDD 56 4.6)
+    UStaticMeshComponent* GetBodyMesh(int32 bodyIndex) const;
+
     // Adds or removes a requester for the sun light acting as the atmosphere sun light (SDD 14 Amendment 3): it is on
     // while at least one requester (a gas giant showing its near volumetric cloud layer) holds it, so the engine
     // clouds are lit by it; off otherwise. Its sun disk is never drawn

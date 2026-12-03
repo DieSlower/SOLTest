@@ -4,11 +4,13 @@
 */
 
 #include "Flight/SOLTargeting.h"
+#include "Interaction/SOLDroppedTargetTargetable.h"
 #include "Targeting/SOLTargetable.h"
 
 #include "Tests/SOLTestHelpers.h"
 
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -450,6 +452,48 @@ bool FSOLTargetingTargetableFrameBodyDefaultTest::RunTest(const FString& /*param
     TestEqual(TEXT("Still none on a second call"), targetable.GetTargetFrameBodyIndex(),
         static_cast<int32>(INDEX_NONE));
     TestTrue(TEXT("Still alive"), targetable.IsTargetAlive());
+    return true;
+}
+
+// --- ISOLTargetable::GetTargetObjectRef (issue #56 part 56d, SDD 56 4.6; test-after) ---
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLTargetingTargetableObjectRefDefaultTest,
+    "SOLTest.Targeting.TargetableObjectRefNoneByDefault",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// A targetable that does not override GetTargetObjectRef stands for no object (Kind None, invalid)
+bool FSOLTargetingTargetableObjectRefDefaultTest::RunTest(const FString& /*parameters*/)
+{
+    const FTargetingTestDefaultTargetable fake;
+    const ISOLTargetable& targetable = fake;
+    const FSOLObjectRef object = targetable.GetTargetObjectRef();
+    TestTrue(TEXT("Kind None by default"), object.Kind == ESOLObjectKind::None);
+    TestFalse(TEXT("Not a valid object"), object.IsValid());
+    TestEqual(TEXT("Its frame body is unaffected"), targetable.GetTargetFrameBodyIndex(),
+        static_cast<int32>(INDEX_NONE));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLTargetingDroppedObjectRefTest, "SOLTest.Targeting.DroppedTargetObjectRef",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The dropped-target proxy stands for {DroppedTarget, slot} while bound to a slot, and for no object unbound
+bool FSOLTargetingDroppedObjectRefTest::RunTest(const FString& /*parameters*/)
+{
+    USOLDroppedTargetTargetable* proxy = NewObject<USOLDroppedTargetTargetable>(GetTransientPackage());
+    TestFalse(TEXT("Unbound: no object"), proxy->GetTargetObjectRef().IsValid());
+
+    // Bound without a combat subsystem: the ref follows the slot, liveness is reported separately
+    proxy->Bind(nullptr, 3, 7, FName(TEXT("Target 3")));
+    const FSOLObjectRef bound = proxy->GetTargetObjectRef();
+    TestTrue(TEXT("Bound: dropped target kind"), bound.Kind == ESOLObjectKind::DroppedTarget);
+    TestEqual(TEXT("Bound: its slot"), bound.Index, 3);
+    TestFalse(TEXT("No combat subsystem: not alive"), proxy->IsTargetAlive());
+
+    proxy->Bind(nullptr, INDEX_NONE, 0, NAME_None);
+    TestFalse(TEXT("Rebound to no slot: no object"), proxy->GetTargetObjectRef().IsValid());
     return true;
 }
 

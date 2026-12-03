@@ -446,7 +446,7 @@ void FSOLTargetZoomPrecisionSmoke::HandleUniverseUpdated()
     const FVector3d hullOriginRel = centreRel - bounds.CentreM;
     const double distanceM = centreRel.Size();
     const FSOLZoomView view = ComputeZoomView(bounds.RadiusM, distanceM, SOL::TargetZoom::MIN_FOV_DEG);
-    const FSOLZoomPassPlan plan = PlanZoomPasses(distanceM, view.HalfFovRad, bounds.RadiusM,
+    const FSOLZoomPassPlan plan = PlanZoomPasses(distanceM, view.HalfFovRad, bounds.RadiusM, bounds.RadiusM,
         SOL::TargetZoom::NEAR_PASS_FOV_DEG, SOL::TargetZoom::NEAR_CLIP_RADII, SOL::TargetZoom::NEAR_CLIP_MIN_M);
     const FQuat4d cameraRotation = ZoomCameraRotation(centreRel, FVector3d::UpVector, FVector3d::RightVector);
     mCamF = cameraRotation.GetAxisX();

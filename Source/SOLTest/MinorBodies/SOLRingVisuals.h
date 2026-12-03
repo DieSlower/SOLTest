@@ -57,6 +57,16 @@ public:
     UPROPERTY(EditAnywhere, Category = "SOL|Rings")
     FName PlanetName;
 
+    // Returns the host planet's registry index, INDEX_NONE before BeginPlay or for an unknown name (SDD 56 4.6)
+    int32 GetPlanetIndex() const { return mPlanetIndex; }
+
+    // Returns the ring's outer edge from the planet centre (m), 0 before BeginPlay (the target zoom's drawn extent)
+    double GetOuterRadiusM() const { return mRingDef.OuterRadiusM; }
+
+    // Returns the far-field annulus, the ring's primitive at the planet (the target zoom's near pass draws it; the
+    // near-field rocks and the dense layer are streamed around the camera, so they belong to the eye pass)
+    UNiagaraComponent* GetFarFieldComponent() const { return FarFieldNiagara; }
+
 protected:
 
     // Resolves the ring definition and planet index, wires the far-field Niagara system's User Parameters, builds

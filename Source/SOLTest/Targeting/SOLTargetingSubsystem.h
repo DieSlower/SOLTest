@@ -72,6 +72,13 @@ public:
     // Returns the candidate index of a registered targetable object, or INDEX_NONE
     int32 FindTargetableCandidate(const UObject* object) const;
 
+    // Returns the number of body candidates at the front of the list (candidate index == body index below it)
+    int32 GetBodyCount() const { return mBodyCount; }
+
+    // Returns the registered targetable behind a candidate, or nullptr for a body, an out-of-range index or a
+    // targetable whose object is gone (SDD 56 4.6: the target zoom resolver reads its object ref)
+    const ISOLTargetable* GetCandidateTargetable(int32 candidateIndex) const;
+
     // Locks the reference frame to the selected target (else the anchor body), or releases an active lock
     void ToggleFrameLock();
 
