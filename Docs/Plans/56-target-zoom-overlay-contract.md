@@ -353,6 +353,24 @@ written after the code, against SDD 56 4.6, and is not part of this contract's s
 (user decision) a dropped target's mesh framing radius is min(box half diagonal, bounds sphere x max |scale|): the 10 m
 target on the 50 cm body sphere at `TargetInstanceScale` 20 frames 10 m (not 17.32 m); `HullBounds` (Z14) is unchanged.
 
+## Capture helper tests (56e, spec-first)
+
+`Source/SOLTest/Tests/TargetZoomCaptureTest.cpp` (`SOLTest.TargetZoomCapture.*`) covers the pure helpers of
+`TargetZoom/SOLTargetZoomCapture` (namespace `SOLTargetZoomCapture`), written before their bodies:
+- `PlaceExact(component, locationCm, rotation)`: a 1e-6 degree rotation step, a 1e-5 cm location step and a line of
+  sight 0.05 degrees from +Z apply within 1e-12 rad; the plain `SetWorldLocationAndRotation` drops the 1e-6 degree step
+  (the engine behaviour of SDD 56 4.4, guarded so a changed engine is noticed). Angles by `RotationAngleRad(a, b)`
+  (`2 atan2(|v|, |w|)`): 0 within 1e-15 for identical rotations, the 1e-6 degree step within 1e-15 (added after the
+  first run showed `FQuat::AngularDistance`'s acos floor of about 2e-8 rad).
+- `OfferOccluder(set, disc, distanceM, body, sidePx)`: not occluding or an edge at or beyond the half diagonal is not
+  counted; reaching discs count in `NumReaching`; the nearest `MAX_OCCLUDERS` kept ascending.
+- `CollectOccluders(positionsEcliptic, radii, observerEcliptic, skip, D, cameraRotation, half, sidePx, set)`: ecliptic +Y
+  shows left (x < 0), +Z up (y < 0); behind the eye and beyond the target nothing; the skipped body and mismatched
+  arrays give nothing.
+- `IsNearPassDrawn(plan, view, bHasVisual, sidePx)`: split, a visual and `TargetFraction x side >= 1` (Q10).
+- `IsCaptureForced(previous, current)`: appearing, a new object or candidate, a plan switch or a new side; not when
+  unchanged or hidden.
+
 ## Re-validated existing tests (not new cases; the implementing parts walk them)
 
 - `SOLTest.Targeting.*` (the new `ISOLTargetable::GetTargetObjectRef` default), `SOLTest.NpcScaleMath.*` and the tier and

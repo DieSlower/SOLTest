@@ -22,6 +22,7 @@
 #include "SOLConstants.h"
 #include "SOLTest.h"
 #include "StarField/SOLStarField.h"
+#include "TargetZoom/SOLTargetZoomCapture.h"
 #include "UI/SOLFlightHud.h"
 #include "Universe/SOLRenderPlacement.h"
 #include "Universe/SOLSimClockSubsystem.h"
@@ -147,6 +148,10 @@ void ASOLGameMode::StartPlay()
             giantVisuals->FinishSpawning(FTransform::Identity);
         }
     }
+
+    // The target zoom capture (SDD 56 4.5), after every visuals actor it reads (it finds them on its first capture)
+    TargetZoomCapture = GetWorld()->SpawnActor<ASOLTargetZoomCapture>(ASOLTargetZoomCapture::StaticClass(),
+        FTransform::Identity, params);
 
     // Verification hook for headless smoke runs: screenshot after the given delay, then quit
     float smokeDelaySeconds = 0.0f;

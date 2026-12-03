@@ -14,6 +14,7 @@ class ASOLHologramVisuals;
 class ASOLNpcVisuals;
 class ASOLOrbitLineVisuals;
 class ASOLShipPawn;
+class ASOLTargetZoomCapture;
 class ASOLThrusterRibbons;
 class USOLCombatSubsystem;
 
@@ -56,6 +57,9 @@ public:
     // Returns the map hologram look actor (SDD 20), or nullptr before StartPlay
     ASOLHologramVisuals* GetHologramVisuals() const { return HologramVisuals; }
 
+    // Returns the target zoom capture actor (SDD 56 4.5), or nullptr before StartPlay
+    ASOLTargetZoomCapture* GetTargetZoomCapture() const { return TargetZoomCapture; }
+
     // Returns the menu camera while the main menu shows, else the ship pawn (the debug spectator with -SOLSpectator)
     virtual UClass* GetDefaultPawnClassForController_Implementation(AController* controller) override;
 
@@ -80,6 +84,9 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<ASOLThrusterRibbons> ThrusterRibbons;          // Spawned in StartPlay (SDD 51 R7)
+
+    UPROPERTY(Transient)
+    TObjectPtr<ASOLTargetZoomCapture> TargetZoomCapture;      // Spawned in StartPlay (SDD 56 4.5)
 
     // Phases of the -SOLCombatDemo script
     enum class ECombatDemoPhase : uint8

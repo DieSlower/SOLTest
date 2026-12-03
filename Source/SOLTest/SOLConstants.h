@@ -2174,6 +2174,9 @@ namespace SOL
             TEXT("/Game/SOL/Combat/NS_SOLExplosion.NS_SOLExplosion");
         inline constexpr const TCHAR* COMBAT_TARGET_MESH = TEXT("/Engine/BasicShapes/Sphere.Sphere");
         inline constexpr const TCHAR* COMBAT_TARGET_MATERIAL = TEXT("/Game/SOL/Combat/M_SOLTarget.M_SOLTarget");
+        // Target zoom panel composite (issue #56, SDD 56 4.5.4; Tools/UI/create_target_zoom_panel_material.py)
+        inline constexpr const TCHAR* TARGET_ZOOM_PANEL_MATERIAL =
+            TEXT("/Game/SOL/UI/M_SOLTargetZoomPanel.M_SOLTargetZoomPanel");
 
         // Sound classes (SDD 8, 8d), created by Tools/CreateSOLAudioClasses.py (keep both in sync): master, with the
         // effects (every S_SOL* combat wave) and music classes as its children. The settings volumes override them
@@ -3591,5 +3594,23 @@ namespace SOL
         static_assert(UE_ARRAY_COUNT(CAPTURE_SCALE_BY_QUALITY) == 5, "one capture scale per quality preset");
         static_assert(UE_ARRAY_COUNT(CAPTURE_RATE_HZ_BY_QUALITY) == 5, "one capture rate per quality preset");
         static_assert(MAX_TARGET_FRACTION > 1.5, "the inside-target fraction covers the panel's corners");
+    }
+
+    // Parameter names of Paths::TARGET_ZOOM_PANEL_MATERIAL (SDD 56 4.5.4), set by ASOLTargetZoomCapture on each capture
+    namespace TargetZoomPanelParams
+    {
+        inline constexpr const TCHAR* EYE_TEXTURE = TEXT("EyeTexture");          // Eye pass (final colour HDR, linear)
+        inline constexpr const TCHAR* NEAR_TEXTURE = TEXT("NearTexture");        // Near pass (scene colour, alpha =
+                                                                                 // transmittance, premultiplied)
+        inline constexpr const TCHAR* MAGNIFICATION = TEXT("Magnification");     // Eye pass magnification about the centre
+        inline constexpr const TCHAR* NEAR_ENABLED = TEXT("NearEnabled");        // 1 while the near pass is drawn
+        inline constexpr const TCHAR* NEAR_EXPOSURE_SCALE = TEXT("NearExposureScale"); // Near colour multiplier (1:
+                                                                                 // pre-exposed like the eye pass)
+        inline constexpr const TCHAR* CAPTURE_SIDE_PX = TEXT("CaptureSidePx");   // The occluder discs' px unit
+        inline constexpr const TCHAR* OCCLUDER_COUNT = TEXT("OccluderCount");    // Discs set (0..MAX_OCCLUDERS)
+        // One disc each: (direction x, direction y, signed edge distance px, radius px), capture px, y down
+        inline constexpr const TCHAR* OCCLUDERS[] = { TEXT("Occluder0"), TEXT("Occluder1"), TEXT("Occluder2"),
+            TEXT("Occluder3") };
+        static_assert(UE_ARRAY_COUNT(OCCLUDERS) == TargetZoom::MAX_OCCLUDERS, "one occluder parameter per disc");
     }
 }

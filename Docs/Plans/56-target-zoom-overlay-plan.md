@@ -183,6 +183,34 @@ Agent: `opus`, high (rendering, engine source first).
 8. From the 56b review (L8): build `OccluderDisc`'s `eyeToBodyM` from universe doubles (true metres, like the target
    distance), not from float render-space locations; `PlanZoomPasses` takes `D` and `r` in the same space.
 
+**Progress (2026-12-02, first hand-back, not committed; the main session commits after the review):**
+- Done: step 1 (`TargetZoom/SOLTargetZoomCapture.{h,cpp}`, `ASOLTargetZoomCapture` spawned by `ASOLGameMode::StartPlay`,
+  exposed as `GetTargetZoomCapture`), step 3 (the proxy), step 4 (cvar `sol.TargetZoom`, a `TAutoConsoleVariable` with
+  the name from `SOLConstants.h`), steps 6-8 (near clip from the drawn extent, occluders pixel-first then capped, eye
+  to body from universe doubles). Engine findings, the coverage choice and the as-built design: SDD 56 4.5.6.
+- Gating: captures run only while `RequestPanel` was called this frame or the last (the HUD from 56g, the smoke now),
+  so normal play has no capture cost until 56g draws the panel.
+- Tests (spec-first: written before the helper bodies from SDD 56 4.4 finding, 4.5.4, 4.9 and Q10; no separate red run):
+  `Tests/TargetZoomCaptureTest.cpp`, `SOLTest.TargetZoomCapture.*` (PlaceExact incl. the engine tolerance and the
+  near-pole case, OccluderSet, OccluderFrames, NearPassRule, ForcedCapture). The first run failed PlaceExact on the
+  angle metric (`FQuat::AngularDistance`'s acos floor, about 2e-8 rad; SDD 56 4.5.6): `RotationAngleRad` added and
+  asserted. Results: `SOLTest.TargetZoomCapture` 5/5; full suite 2261 run, 0 failed.
+- After that run: eye adaptation show flag kept on (pre-exposure needs it, SDD 56 4.5.6), `NearExposureScale` panel
+  parameter (1), Q10 judged on the requested panel side, `AppliedAngleRad` measured at the start of the next tick,
+  TECH_DEBT entry for the player's ribbon flame in the eye pass. **The capture path of `Tick` has not run yet** (no
+  caller of `RequestPanel` before the smoke); the smoke must also cover `RequestPanel` without a target and a line of
+  sight near render +-Z. Results after these changes: full suite 2261 run, 0 failed (one pass with the unrelated
+  HTTP-timeout warning in `Npc.TunnelFarField.NoPopsAlong`).
+- **Remaining (second hand-back):** step 2 (`Tools/UI/create_target_zoom_panel_material.py`, `M_SOLTargetZoomPanel`:
+  eye sampled at `0.5 + (uv - 0.5) / Magnification`, composite `near.rgb + eye.rgb x near.a` (near.a = transmittance,
+  the engine's own premultiplied blend), occluder discs (`OccluderN` = dir x, dir y, edge px, radius px in capture px,
+  y down; `OccluderSignedDistancePx`'s cancellation-free form) zeroing the near layer and setting the transmittance to
+  1 inside, one display curve for both layers, the overlay effect; parameter names `SOL::TargetZoomPanelParams`) and
+  step 5 (`-SOLSmokeTargetZoom`, Shipping-guarded, documented in ARCHITECTURE: a planet, the Sun and a dropped target at
+  172 km render; capture sizes per preset; nothing captures without a target or without `RequestPanel`; read a flat
+  emissive back through each pass to confirm the near alpha polarity (1 = empty) and that both passes share the
+  exposure; `GetState().AppliedAngleRad` at double rounding), then the full suite, the review and the commit.
+
 ### 56f: NPC forced mesh tier and reserved pool slot
 
 Agent: `opus`, high (Mass processors, budgets).

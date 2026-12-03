@@ -348,6 +348,74 @@ HDR-to-display step in the composite, or `SCCM_Composite`), reports it, and keep
 with the eye pass. Above 115x the Sun's glare is in the eye pass only: it does not spill over the target's silhouette
 (Q8).
 
+#### 4.5.6 As built (56e, first hand-back) and engine findings
+
+**Coverage mechanism: alpha (engine source, UE 5.8).** `SceneCapturePixelShader.usf` writes, for `SCS_SceneColorHDR`,
+`float4(SceneColor.rgb, saturate(SceneColor.a))` with the alpha kept inverted (1 = nothing drawn) and the colour
+premultiplied; `SceneCaptureRendering.cpp` blends `SCCM_Composite` with `(One, SourceAlpha)` into the capture's own
+target only, and only for that source. `SCCM_Composite` is not usable: the eye pass is magnified by `m` in the panel and
+only the near layer is cut by the occluder discs, so the layers cannot share one target 1:1. Final-colour alpha would
+need `r.PostProcessing.PropagateAlpha` (a project-wide renderer change, not made). So:
+- **Eye pass `SCS_FinalColorHDR`**: `PostProcessDeviceEncodingOnly.cpp` maps it to `HDR_LinearNoToneCurve`: exposure,
+  bloom and grading in linear light, no tone curve.
+- **Near pass `SCS_SceneColorHDR`**: colour premultiplied, alpha = transmittance. Both captures keep a view state
+  (`bAlwaysPersistRenderingState`), so `FViewInfo::UpdatePreExposure` sets `PreExposure` to the manual exposure the
+  tonemapper applies ("must match FinalLinearColor in PostProcessTonemap.usf"); without a view state it stays 1, and
+  it also stays 1 with the `EyeAdaptation` show flag off (`EyeAdaptation::IsPreExposureRelevant` requires the flag).
+  So, unlike 4.5.5's list, **the eye adaptation show flag stays on** in both passes: with the world's manual method no
+  histogram runs (the tonemapper then uses `GetEyeAdaptationFixedExposure`, which includes the bias). The capture
+  copy (`CalcFullSceneColor`) does not divide by the pre-exposure, so the near layer is **expected** to arrive exposed
+  like the eye pass (not yet read back; the material has a `NearExposureScale` parameter, set to 1, for a correction). The
+  world's unbound post-process volume reaches captures (`FSceneView::StartFinalPostprocessSettings` adds the world's
+  volumes), so both use `ASOLBodyVisuals`' manual exposure and bias.
+- **Composite (material, 56e second hand-back):** `near.rgb + eye.rgb x near.a` (the engine's premultiplied blend, right
+  for translucent shells, ring annulus and glows), then one display curve for both layers. To be confirmed by the
+  smoke's read-back: the alpha polarity and that a flat emissive reads the same through both passes.
+- Not in the near layer: bloom (no post; above 115x the Sun's glare stays in the eye pass, Q8) and AA (its silhouette
+  is not anti-aliased, as in the 56c rig). The Sun seen from 1 AU (0.27 degree half angle) is already split, so its
+  own disc gets no bloom in the near layer.
+
+**Rotation tolerance (4.4 finding).** `USceneComponent::InternalSetWorldLocationAndRotation` drops a change under
+`FRotator::Equals`' 1e-4 degrees and rebuilds the quaternion from the rotator (`FRotationConversionCache`, exact compare,
+pitch singularity at the poles). `SOLTargetZoomCapture::PlaceExact` calls the normal setter, then
+`SetComponentToWorld` with the exact quaternion and location; the capture reads `GetComponentToWorld()`
+(`SceneCaptureRendering.cpp`), and nothing re-derives it before the deferred capture renders (the captures have no
+children and the actor never moves). Tests: a 1e-6 degree step, a 1e-5 cm step and a line of sight 0.05 degrees from +Z
+all apply at double rounding; the state reports the applied angle (`AppliedAngleRad`) for the smoke and 56k.
+**Measurement finding:** `FQuat::AngularDistance` (acos of `2 dot^2 - 1`) has a floor of about 2e-8 rad for identical
+rotations, so the 56c table's 3.0e-8 / 4.2e-8 "camera angle" values are that floor, not float noise of the transform
+(the 1.69e-6 rad lag is real). The angle is now measured with `SOLTargetZoomCapture::RotationAngleRad`
+(`2 atan2(|v|, |w|)` of the difference, exact to double rounding); 56k's jitter check should use it.
+
+**Other as-built decisions.**
+- **Gating:** a capture runs only while `RequestPanel` was called this frame or the last (the HUD each frame it draws
+  the panel, from 56g; the smoke now), `sol.TargetZoom` is 1 and the target resolves; otherwise the proxy hides and the
+  state clears. So the panel stops on its own when the HUD stops drawing it (menus, map, warp).
+- **Spaces:** zoom and occluders from universe doubles (true radius, true distance; body positions ecliptic, converted
+  to Unreal axes before `OccluderDisc`); the pass plan, stand-off and near clip in render metres (`RenderRadiusM`,
+  `RenderDrawnExtentM`, D from the render centres), since the placement keeps angles.
+- **Not yet executed:** nothing calls `RequestPanel` before the smoke (second hand-back) and 56g, so the capture path
+  of `Tick` is built and compiled but has not run; everything above about rendered pixels is expected until the
+  smoke reads it back. `AppliedAngleRad` is measured at the start of the next tick (what the deferred render used).
+- **Near pass drawn** only when split, the target has a visual and it covers at least 1 panel px (Q10, the requested
+  panel side, not the capture side); occluders only
+  then (the unsplit eye pass shows occlusion itself), discs reaching the panel (edge under the half diagonal) first,
+  then the nearest `MAX_OCCLUDERS`; `NumReaching` above `Num` reports the hard limit binding.
+- **Near cloud layer of a gas giant:** not a primitive, so not in the show-only list; the near pass turns the
+  Atmosphere, Cloud and Fog show flags off (full-screen passes would write its alpha). It appears through the eye pass
+  only; it matters close to a giant, where the zoom is low and the plan unsplit.
+- **Dropped target:** the proxy (a one-instance `UInstancedStaticMeshComponent` at the identity, so the instance's custom
+  data reaches `M_SOLTarget`; capture-only, hidden unless a live drop is selected) is always hidden from the eye pass,
+  which draws the drop's own instance when unsplit; while split on a drop, the drops' instanced mesh is hidden from the
+  eye pass (its float-placed, magnified instance would show as a blurred blob around the sharp proxy). Trade-off:
+  other drops inside the 1 degree eye field also vanish from the panel while split on a drop.
+- **Eye pass hidden:** the player pawn (hull, thrusters, plume, dust), `ASOLOrbitLineVisuals`, `ASOLHologramVisuals`,
+  the NPC lane lines and tunnels; the star field above `STAR_MAX_MAGNIFICATION`; the target's primitives while split.
+  The player's ribbon flame (shared `ASOLThrusterRibbons`) cannot be hidden alone and stays in the eye pass.
+- **Render targets** are created on the first capture and resized only when the capture side changes; the side is
+  `CaptureSidePx(requested side, CaptureScale(preset))`, the rate `CaptureRateHz(preset)` in real time (the rest of
+  quality scaling is 56i).
+
 ### 4.6 Target kinds, bounds and visual (D7)
 
 `ISOLTargetable` gains `virtual FSOLObjectRef GetTargetObjectRef() const` (default none); the dropped target returns
@@ -623,6 +691,9 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
 
 ## 13. Change log
 
+- 2026-12-02: part 56e (first hand-back) built `ASOLTargetZoomCapture`; as-built notes and engine findings in 4.5.6
+  (coverage by the near pass's inverted scene-colour alpha, eye pass final colour HDR without tone curve, both
+  pre-exposed by view states; exact placement past the rotation tolerance; RequestPanel gating; proxy and drop hiding).
 - 2026-12-02: part 56d built the resolver (`TargetZoom/SOLTargetZoomTargets`) and the drawn-extent clip; as-built notes
   in 4.6 (giant placeholder hidden, near cloud layer not a primitive, ring far field only, dropped-target proxy and NPC
   pool mesh pending 56e / 56f) and the clip formula in 4.5.2. `PlanZoomPasses` gained `drawnRadiusM` (contract Z3).
