@@ -435,6 +435,12 @@ void ASOLShipPawn::BeginPlay()
         mGlossaryCropWriter = MakeUnique<FSOLGlossaryCropWriter>();
         mGlossaryCropWriter->Start(*this);
     }
+    else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM_PRECISION))
+    {
+        // The target zoom precision gate (SDD 56 4.4, part 56c): the two-pass capture measured, then quit
+        mSmokeZoomPrecision = MakeUnique<FSOLTargetZoomPrecisionSmoke>();
+        mSmokeZoomPrecision->Start(*this);
+    }
 #endif
 
     // A script's synthetic held keys (e.g. Shift through the map pick's height preview) must survive the OS window
@@ -515,6 +521,9 @@ void ASOLShipPawn::EndPlay(const EEndPlayReason::Type endPlayReason)
     mSmokeThruster.Reset();
     mSmokePlayerThruster.Reset();
     mSmokeThrusterLook.Reset();
+#if !UE_BUILD_SHIPPING
+    mSmokeZoomPrecision.Reset();
+#endif
     mSmokeRibbonParity.Reset();
     mSmokeLaneMerge.Reset();
     mSmokeAutoLanes.Reset();
@@ -666,6 +675,10 @@ void ASOLShipPawn::Tick(const float deltaSeconds)
     if (mGlossaryCropWriter.IsValid() && mGlossaryCropWriter->Update(*this))
     {
         mGlossaryCropWriter.Reset();
+    }
+    if (mSmokeZoomPrecision.IsValid() && mSmokeZoomPrecision->Update(*this, deltaSeconds))
+    {
+        mSmokeZoomPrecision.Reset();
     }
 #endif
 

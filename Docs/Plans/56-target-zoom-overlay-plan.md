@@ -79,6 +79,25 @@ unreal-mcp if needed; `-game` runs for the measurement; bring the editor to the 
 5. **Fail: STOP.** Report the table of measurements and the suspected source to the user; no further part starts. Pass:
    record the table in SDD 56 4.4 and here; keep the rig (the live jitter test in 56k reuses its read-back); commit.
    Temporary dumps deleted.
+   **Result (2026-12-02): GO.** 1920x1080, 66 cases, 120 frames each, 644 s: 66 of 66 passed, 64 PASS and 2
+   ACCEPTED-LIMIT. Full table, root cause and finding in SDD 56 4.4. Worst values against the limits:
+
+   | Measure (limit) | 315 px | 840 px | Where |
+   |---|---|---|---|
+   | Radial raw centroid / edge step (0.1 px) | 0.0015 / 0.0014 | 0.0008 / 0.0020 | radial |
+   | Residual step (0.1 px) | 0.0346 | **0.0865** | tangential 6Mx, MAX, 400,000 km (rotation tolerance) |
+   | Centroid offset (0.5 px) | 0.135 | 0.318 | rotating |
+   | Extent error (1 px) | 0.241 | 0.423 | rotating / tangential |
+   | Limb flicker (0.02) | 0.0586 (accepted) | 0.0618 (accepted) | limb 1000x; limb MAX 0 |
+   | Occluder cut / disc (0.5 px) | 0.167 / 1.3e-07 | 0.181 / 4.3e-07 | occluder eye 100x / split |
+
+   - The first full run failed `limb/1000x/315` (0.058) besides the already-waived `limb/1000x/840`. The user accepted
+     the 1000x limb flicker at both sizes as an engine float32 limit whose value depends on rebase timing
+     (`PRECISION_ACCEPTED_LIMB_LABEL`, cap `PRECISION_ACCEPTED_FLICKER_LIMIT` 0.07, `Docs/TECH_DEBT.md`); no other case
+     or limit changed.
+   - Carried to 56e and 56k: `USceneComponent` keeps the old rotation when a change is under 1e-4 degrees, so at the
+     minimum FOV the capture lags up to 1.69e-6 rad (the 0.0865 px residual, a 14 % margin at 840 px). The capture
+     actor must make every rotation change apply, and the live jitter test checks the camera angle.
 6. From the 56b review (L1): the MAX case must sit beyond 197,484 km, or take its distance from `HullBounds` (the real
    cone hull radius 17.2336879 m puts the fill boundary at 197,483,517 m, past the contract's 197,481 km for r 17.2335).
 

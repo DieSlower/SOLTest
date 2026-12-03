@@ -224,6 +224,60 @@ analytic limb within 0.5 px. **If any case fails, STOP: report the measurements 
 the user, build nothing further.** Before the rig, the part re-reads the engine's LWC vertex path to confirm the float
 cast assumption (and reports if the engine differs).
 
+**Results (part 56c, 2026-12-02): GO.** `-SOLSmokeTargetZoomPrecision` at 1920x1080, 66 cases (33 at a 315 px capture,
+33 at 840 px), 120 recorded frames each, 644 s: **66 of 66 passed, 64 PASS and 2 ACCEPTED-LIMIT** (the 1000x limb case
+at both sizes, below). Worst value per set and size (px are panel px; the limb step is in eye px):
+
+| Set | Side | Cases | Verdict | Rebases | Centroid step | Edge step | Residual step | Centroid offset | Extent error | Limb flicker | Cut / disc | Camera angle (rad) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| static 10,000x | 315 | 1 | PASS | 0 | 0.0007 | 0.0014 | 0.0014 | 0.113 | 0.157 | - | - | 3.0e-08 |
+| radial | 315 | 9 | PASS | 3-4 | 0.0015 | 0.0014 | 0.0015 | 0.114 | 0.159 | - | - | 4.2e-08 |
+| tangential | 315 | 9 | PASS | 3-4 | (2.40) | (5.12) | 0.0346 | 0.117 | 0.167 | - | - | 1.69e-06 |
+| rotating | 315 | 9 | PASS | 3-4 | (0.48) | (2.38) | 0.0182 | 0.135 | 0.241 | - | - | 4.2e-08 |
+| limb (1000x, MAX) | 315 | 2 | ACCEPTED-LIMIT (1000x), PASS (MAX) | 3-4 | - | - | - | - | - | 0.0586 / 0 | - | 0 |
+| occluder eye 100x | 315 | 1 | PASS | 3 | - | - | - | - | - | - | 0.167 / 4.0e-09 | 4.2e-08 |
+| occluder split (1000x, MAX) | 315 | 2 | PASS | 3 | - | - | - | - | - | - | 0.086 / 1.3e-07 | 0 |
+| static 10,000x | 840 | 1 | PASS | 0 | 0.0003 | 0.0017 | 0.0017 | 0.297 | 0.410 | - | - | 0 |
+| radial | 840 | 9 | PASS | 14-15 | 0.0008 | 0.0020 | 0.0020 | 0.300 | 0.411 | - | - | 0 |
+| tangential | 840 | 9 | PASS | 14-15 | (6.42) | (13.64) | 0.0865 | 0.302 | 0.423 | - | - | 1.69e-06 |
+| rotating | 840 | 9 | PASS | 14-16 | (1.26) | (4.43) | 0.0258 | 0.318 | 0.395 | - | - | 3.0e-08 |
+| limb (1000x, MAX) | 840 | 2 | ACCEPTED-LIMIT (1000x), PASS (MAX) | 13-15 | - | - | - | - | - | 0.0618 / 0 | - | 3.0e-08 |
+| occluder eye 100x | 840 | 1 | PASS | 11 | - | - | - | - | - | - | 0.181 / 1.3e-08 | 4.2e-08 |
+| occluder split (1000x, MAX) | 840 | 2 | PASS | 13-14 | - | - | - | - | - | - | 0.075 / 4.3e-07 | 4.2e-08 |
+
+Limits: radial raw steps 0.1 px; residual step 0.1 px; centroid offset 0.5 px; extent error 1 px; limb flicker 0.02 of
+the contrast (0.07 for the accepted case); cut and disc 0.5 px. The motion sets run 1x, 100x, 200x, 500x, 1,000x,
+10,000x, 6Mx, MAX (197,484 km) and 400,000 km. Bracketed raw steps of the tangential and rotating sets are honest
+motion of the picture, judged by the residual against the double-precision CPU raster, not by the raw 0.1 px rule. The
+centroid offset and extent error are a near-constant bias of the instrument (the supersampled box filter against the
+exact polygon), the same in the static case, well inside 0.5 px and 1 px.
+
+**Accepted limit: limb flicker at 1,000x (user decision, 2026-12-02; `Docs/TECH_DEBT.md`).** The limb case at 1,000x
+(planet behind the target, eye pass unsplit) flickers 0.059 at 315 px and 0.062 at 840 px against 0.02. Root cause: an
+engine float32 limit, not a zoom error. The relative geometry is exact in double, but the camera and the planet are
+placed in render space in float32 (about 0.1 cm at about 58 km, varying with the camera's offset from the render origin
+between rebases), which moves the limb by about 1e-3 supersample px (limb step at most 0.003 eye px) and flips a few
+binary samples of the sphere channel, which has no AA. One flipped sample is 1/16 of a coverage px, 0.0625 before the
+panel's bilinear magnification. Which samples flip depends on the rebase timing, so either size can pass or flicker from
+run to run (the previous full run had 315 at 0.058, a FAIL before the waiver covered it, and 840 at 0.059). The smoke
+waives exactly this case, at both sizes, up to one sample's worth (`PRECISION_ACCEPTED_LIMB_LABEL`,
+`PRECISION_ACCEPTED_FLICKER_LIMIT` 0.07) and reports it as ACCEPTED-LIMIT; no other case or limit is relaxed. The limb at
+the minimum FOV passes (flicker 0). Fix idea: AA or more supersampling on the sphere channel, then remove the waiver.
+
+**Finding: the scene component drops rotation changes under 1e-4 degrees (minimum-FOV margin).**
+`USceneComponent::InternalSetWorldLocationAndRotation` compares the new relative rotator with `FRotator::Equals` at its
+default tolerance, 1e-4 degrees (1.745e-6 rad) per component, and keeps the old rotation when the change is smaller (the
+location still updates). The capture's rotation then lags the requested one until the change builds past the tolerance.
+It shows wherever the line of sight turns less than 1e-4 degrees per frame: in the tangential set at 10 km/s, beyond
+about 95,500 km (6Mx, MAX, 400,000 km, about 8.4e-7 rad per frame at the minimum FOV). The measured lag (camera angle)
+is at most 1.69e-6 rad there, about 5e-8 rad (float noise) everywhere else. In near-pass px (1 degree field) that is
+0.03 px at 315 and 0.08 px at 840, and it is the largest residual step of the run: **0.0865 px at 840 px against the 0.1
+limit (a 14 % margin)**, 0.035 px at 315. The eye pass lags the same angle, 0.03 / 0.08 eye px, magnified with the
+background above 115x. The rig places its captures directly with `SetWorldLocationAndRotation` and measures the lag; it
+has no detour. **For 56e:** the capture actor must make every rotation change apply, for example a detour through a
+rotation at least 1e-4 degrees away before the requested one, or a placement that bypasses the rotator comparison,
+and the 56k live jitter test must check the lag (camera angle at most float noise).
+
 ### 4.5 Two-pass capture (recommended E)
 
 #### 4.5.1 Actor and timing
@@ -549,6 +603,10 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
 
 ## 13. Change log
 
+- 2026-12-02: part 56c result recorded in 4.4: GO, 66 of 66 cases (64 PASS, 2 ACCEPTED-LIMIT). The user accepted the
+  1000x limb flicker at both capture sizes as an engine float32 limit (waiver capped at one sample, 0.07; TECH_DEBT).
+  Finding for 56e: the scene component drops rotation changes under 1e-4 degrees, which gives the run's worst residual
+  step (0.0865 px at 840 px, minimum FOV, tangential).
 - 2026-12-02: all open questions resolved, user-approved: Q1 (NPC path built now, smoke-only selection hook), Q2 (panel left of the radar, bottom-aligned, radar's width, 16 px gap, hologram look), Q16 (gates GPU 0.35 / 0.50 ms, render thread 0.40 ms, game thread 0.05 ms, NPC update 0.01 ms, records at 720p / 1440p / 840 px) and Q3-Q15, Q17, Q18, Q20 as recommended. Section 12 retitled, plan and contract aligned.
 - 2026-12-02: drafted from the user's D1-D8 (grill-me), D3a / D4a amendment the same day (minimum FOV 0.00001 deg, FOV
   readout), a code survey at HEAD `9ca1de1` and an engine check of `USceneCaptureComponent2D` (FOV clamp, float

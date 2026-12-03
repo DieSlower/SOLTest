@@ -68,6 +68,7 @@ Finished rows move to Done, started rows to In progress.
 |---|---|---|---|---|
 | 3b6 | #39 | NPC ships vanish at distance (realistic visibility, no pixel or brightness floor) | M | none |
 | 3b6b | #57 | Overlay Options menu: open centred on screen, background about 200% darker, draggable (needs grill-me; GitHub issue DieSlower/SOLTest#57) | S-M | none |
+| 3b6c | #58 | More dwarf planets and trans-Neptunian bodies: Sedna, Gonggong, Quaoar, Orcus, Ed138 (reported by the owner as a 2026 Rubin discovery, needs research and verification before building; needs grill-me; GitHub issue DieSlower/SOLTest#58) | M | none |
 | 3b7 | #40 | NPC ships selectable with T / R / F, only inside the radar range (also enables the ship row of Chase Down, greyed since #32) | M | #22 |
 | 3c | #35 | Bolts follow normal perspective (today a constant ~3 px on screen past 100 m), head-and-tail tracer shape, 5 per-ship bolt colours | M | none |
 | 3d | #44 | Space dust look: subtler, debris-like particles (user feedback on #43: too coarse, uniform lines or spheres); needs grill-me | S-M | #43 |

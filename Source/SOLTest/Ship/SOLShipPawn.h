@@ -30,6 +30,7 @@
 #include "Npc/SOLThrusterSmoke.h"
 #include "Ship/SOLPlayerThrusterSmoke.h"
 #include "Ship/SOLThrusterLookSmoke.h"
+#include "TargetZoom/SOLTargetZoomSmoke.h"
 #include "Visuals/SOLThrusterRibbonParitySmoke.h"
 #include "Ship/SOLShipSmokeInput.h"
 #include "Ship/SOLSurfaceLockSmoke.h"
@@ -1102,6 +1103,9 @@ private:
     TUniquePtr<FSOLHoloMenuProfileSmoke> mSmokeHoloMenuProfile; // Verification-only menu cost capture (SDD 42)
     TUniquePtr<FSOLHoloMenuSmoke> mSmokeHoloMenu;           // Verification-only hologram menu script (SDD 42)
     TUniquePtr<FSOLGlossaryCropWriter> mGlossaryCropWriter; // The -SOLWriteGlossaryCrops run (SDD 33 section 9)
+#if !UE_BUILD_SHIPPING
+    TUniquePtr<FSOLTargetZoomPrecisionSmoke> mSmokeZoomPrecision; // Verification-only zoom precision gate (56c)
+#endif
     TOptional<bool> mSmokeSavedFocusFlush;                  // Input setting a smoke script turned off, restored at EndPlay
     FSOLShipControl mControl;                               // Control composed from the input state
     FSOLPlayerPlume mPlayerPlume;                           // Plume floats and hull light pushed last (SDD 51 51d)

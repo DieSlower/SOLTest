@@ -1995,6 +1995,13 @@ namespace SOL
         inline constexpr const TCHAR* SMOKE_THRUSTER_LOOK_QUALITY = TEXT("SOLThrusterLookQuality=");
         // One frozen synthetic curved ribbon drawn by the Niagara set and then by the strip pool, near and at 25 km,
         // with screenshots for the renderer parity diff (SDD 51 part 51e step 5, -game with a real RHI), then quit
+        // Target zoom precision experiment (SDD 56 4.4, part 56c, -game, not in Shipping): the two-pass capture of a
+        // cone hull at scripted distances with the player crossing render rebases, read back and judged against a
+        // double-precision prediction, one line per case and a SUMMARY, then quit; -SOLZoomPrecisionFrames=<n>
+        // shortens the cases, -SOLZoomPrecisionDump=<folder> writes each case's first coverage image as PNG
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_PRECISION = TEXT("SOLSmokeTargetZoomPrecision");
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_PRECISION_FRAMES = TEXT("SOLZoomPrecisionFrames=");
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_PRECISION_DUMP = TEXT("SOLZoomPrecisionDump=");
         inline constexpr const TCHAR* SMOKE_RIBBON_PARITY = TEXT("SOLSmokeRibbonParity");
         // With -SOLSmokeRibbonParity: the R10 flame seam sweep instead of the parity sweep (NPC and player flames at the
         // pixel-floor distances, side / oblique / chase / front views, the burn states and a turn; SDD 51 51e3)
