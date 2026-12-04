@@ -2002,6 +2002,13 @@ namespace SOL
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_PRECISION = TEXT("SOLSmokeTargetZoomPrecision");
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_PRECISION_FRAMES = TEXT("SOLZoomPrecisionFrames=");
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_PRECISION_DUMP = TEXT("SOLZoomPrecisionDump=");
+        // Target zoom capture and panel smoke (SDD 56 4.5, part 56e, -game, not in Shipping): the real capture actor
+        // requested like the HUD; no capture without a target or a request, near alpha polarity and exposure parity,
+        // a synthetic composite against the C++ occluder distance, Mars, the Sun, Earth unsplit, a drop at 172 km near
+        // render +-Z, the capture side and rate per quality preset; CHECK lines and a SUMMARY, then quit;
+        // -SOLZoomPanelDump=<folder> writes the panels as PNG
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM = TEXT("SOLSmokeTargetZoom");
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_DUMP = TEXT("SOLZoomPanelDump=");
         inline constexpr const TCHAR* SMOKE_RIBBON_PARITY = TEXT("SOLSmokeRibbonParity");
         // With -SOLSmokeRibbonParity: the R10 flame seam sweep instead of the parity sweep (NPC and player flames at the
         // pixel-floor distances, side / oblique / chase / front views, the burn states and a turn; SDD 51 51e3)
@@ -2177,6 +2184,9 @@ namespace SOL
         // Target zoom panel composite (issue #56, SDD 56 4.5.4; Tools/UI/create_target_zoom_panel_material.py)
         inline constexpr const TCHAR* TARGET_ZOOM_PANEL_MATERIAL =
             TEXT("/Game/SOL/UI/M_SOLTargetZoomPanel.M_SOLTargetZoomPanel");
+        // Its texture parameters' default (linear black, alpha 1; the same script builds it)
+        inline constexpr const TCHAR* TARGET_ZOOM_PANEL_DEFAULT_TEXTURE =
+            TEXT("/Game/SOL/UI/T_SOLTargetZoomPanelDefault.T_SOLTargetZoomPanelDefault");
 
         // Sound classes (SDD 8, 8d), created by Tools/CreateSOLAudioClasses.py (keep both in sync): master, with the
         // effects (every S_SOL* combat wave) and music classes as its children. The settings volumes override them
@@ -3590,6 +3600,14 @@ namespace SOL
                                                                         // (hard limit of FSOLZoomTarget's inline list:
                                                                         // a body mesh or deck, haze shell, ring
                                                                         // annulus; one for a hull or dropped target)
+        // Overlay effect of the panel picture (SDD 56 4.2, Q18), each scaled by the HUD effects strength (0 = an
+        // unmodified picture); read by Tools/UI/create_target_zoom_panel_material.py, the sweep takes SOL::HoloMenu's
+        // IDLE_SWEEP_PERIOD_S and IDLE_SWEEP_INTENSITY
+        inline constexpr double PANEL_SCANLINE_PERIOD_PX = 3.0;         // One dark device px row every this many rows
+        inline constexpr double PANEL_SCANLINE_DARKEN = 0.06;           // Darkening of a scanline row per unit strength
+        inline constexpr double PANEL_EDGE_DARKEN = 0.08;               // Darkening at the picture edge per unit strength
+        inline constexpr double PANEL_EDGE_FRACTION = 0.06;             // Edge darkening band, fraction of the side
+        inline constexpr double PANEL_SWEEP_HALF_WIDTH_FRACTION = 0.02; // Sweep band half width, fraction of the side
 
         static_assert(UE_ARRAY_COUNT(CAPTURE_SCALE_BY_QUALITY) == 5, "one capture scale per quality preset");
         static_assert(UE_ARRAY_COUNT(CAPTURE_RATE_HZ_BY_QUALITY) == 5, "one capture rate per quality preset");
@@ -3604,10 +3622,24 @@ namespace SOL
                                                                                  // transmittance, premultiplied)
         inline constexpr const TCHAR* MAGNIFICATION = TEXT("Magnification");     // Eye pass magnification about the centre
         inline constexpr const TCHAR* NEAR_ENABLED = TEXT("NearEnabled");        // 1 while the near pass is drawn
-        inline constexpr const TCHAR* NEAR_EXPOSURE_SCALE = TEXT("NearExposureScale"); // Near colour multiplier (1:
-                                                                                 // pre-exposed like the eye pass)
+        inline constexpr const TCHAR* NEAR_EXPOSURE_SCALE = TEXT("NearExposureScale"); // Near colour multiplier: the
+                                                                                 // world's exposure (the near scene
+                                                                                 // colour arrives unexposed)
         inline constexpr const TCHAR* CAPTURE_SIDE_PX = TEXT("CaptureSidePx");   // The occluder discs' px unit
         inline constexpr const TCHAR* OCCLUDER_COUNT = TEXT("OccluderCount");    // Discs set (0..MAX_OCCLUDERS)
+        inline constexpr const TCHAR* EFFECTS_STRENGTH = TEXT("EffectsStrength"); // Overlay effect strength (HUD
+                                                                                 // effects slider; 0 = no effect)
+        inline constexpr const TCHAR* OPACITY = TEXT("Opacity");                 // Picture opacity (the HUD's fade-in)
+        inline constexpr const TCHAR* OUTPUT_LINEAR = TEXT("OutputLinear");      // 1: linear output (a Slate brush,
+                                                                                 // which sRGB-encodes after the
+                                                                                 // material; 56g's path, the default);
+                                                                                 // 0: display-encoded (a Canvas tile,
+                                                                                 // DrawMaterialToRenderTarget)
+        // The pilot G vision grade (FSOLZoomVisionGrade, every shown frame): applied once to the composite, so the
+        // eye and near layers lose vision together like the main view (the captures themselves are ungraded)
+        inline constexpr const TCHAR* VISION_SATURATION = TEXT("VisionSaturation");  // AP1 saturation (1 = none)
+        inline constexpr const TCHAR* VISION_TINT = TEXT("VisionTint");              // Linear tint (white = none)
+        inline constexpr const TCHAR* VISION_VIGNETTE = TEXT("VisionVignette");      // Cos^4 intensity (0 = none)
         // One disc each: (direction x, direction y, signed edge distance px, radius px), capture px, y down
         inline constexpr const TCHAR* OCCLUDERS[] = { TEXT("Occluder0"), TEXT("Occluder1"), TEXT("Occluder2"),
             TEXT("Occluder3") };

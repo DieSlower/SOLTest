@@ -441,6 +441,12 @@ void ASOLShipPawn::BeginPlay()
         mSmokeZoomPrecision = MakeUnique<FSOLTargetZoomPrecisionSmoke>();
         mSmokeZoomPrecision->Start(*this);
     }
+    else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM))
+    {
+        // The target zoom capture and panel smoke (SDD 56 4.5, part 56e): read back and judged, then quit
+        mSmokeZoomPanel = MakeUnique<FSOLTargetZoomPanelSmoke>();
+        mSmokeZoomPanel->Start(*this);
+    }
 #endif
 
     // A script's synthetic held keys (e.g. Shift through the map pick's height preview) must survive the OS window
@@ -523,6 +529,7 @@ void ASOLShipPawn::EndPlay(const EEndPlayReason::Type endPlayReason)
     mSmokeThrusterLook.Reset();
 #if !UE_BUILD_SHIPPING
     mSmokeZoomPrecision.Reset();
+    mSmokeZoomPanel.Reset();
 #endif
     mSmokeRibbonParity.Reset();
     mSmokeLaneMerge.Reset();
@@ -680,6 +687,10 @@ void ASOLShipPawn::Tick(const float deltaSeconds)
     {
         mSmokeZoomPrecision.Reset();
     }
+    if (mSmokeZoomPanel.IsValid() && mSmokeZoomPanel->Update(*this, deltaSeconds))
+    {
+        mSmokeZoomPanel.Reset();
+    }
 #endif
 
     // F3 or J/Esc was pressed during input processing; the panel or map opens (or closes) here, outside the Enhanced
@@ -826,6 +837,12 @@ void ASOLShipPawn::Tick(const float deltaSeconds)
     GVisionPostProcess->BlendWeight = Ships->HasPlayerShip()
         ? static_cast<float>(SOLNewtonian::GVisionLoss(Ships->GetGMeter(), Ships->GetFlightParams().PilotLimits))
         : 0.0f;
+#if !UE_BUILD_SHIPPING
+    if (mGVisionWeightOverride >= 0.0f)
+    {
+        GVisionPostProcess->BlendWeight = FMath::Min(mGVisionWeightOverride, 1.0f);
+    }
+#endif
 
     UpdateCameraFov(deltaSeconds);
 }

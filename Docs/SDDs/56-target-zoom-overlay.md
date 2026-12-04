@@ -74,6 +74,8 @@ single-precision rendering cannot resolve the picture at all (section 4.4).
 | D6 | Design against the render experiments with the real NPC hull at 1x, 100x, 200x, 500x, 1,000x and 10,000x (hull 30 m, sphere 34.467 m): **(a)** a second camera inherits the player view's render tier (chosen once per frame on the CPU from the player camera, `USOLNpcSubsystem::ViewCamera`), so the target must be **forced to the real mesh tier** while the panel is open (or tiers computed per view); **(b)** the fixed mesh pool can deny the target its slot (seen beyond about 7.5 km at 500 ships), so **a slot is reserved for the selected target**; **(c)** the camera is fixed in **world space** (direction to the target), never attached to the rotating hull; **(d)** float precision: at 172 km and 10,000x a constant aim offset of about 1.7 px and 0.2 px of shot-to-shot edge flicker were measured (2 cm steps of single-precision camera-relative positions); the user wants it **flicker free at every zoom including the minimum FOV**. Design intent: place the capture camera **near the target on the line of sight** with the field of view set to match, analyse the alternatives honestly, recommend one with a validation test (within 0.1 px between shots, within 0.5 px of centre, every zoom), and **STOP and report if it fails**; **(e)** the placeholder hull has no surface detail; **(f)** far layer, culling and clipping had no problem at 172 km | 4.4, 4.5, 4.7 |
 | D7 | Targets include ships, planets, moons, the Sun and other bodies: define how each kind's bounding diameter and visual representation are obtained, and what is shown when a target has no visual representation yet | 4.6 |
 | D8 | README gallery shots (2-3), `GAME_MECHANICS.md`, in-game help text, `ARCHITECTURE.md`, `STATUS.md`, `TECH_DEBT.md` in the last part. VR deferred (record only). Supported resolutions: wide, 1280x720 and up | 11 |
+| D9 | **Added 2026-12-03 (user, in the 56e review):** under G load the zoom panel loses vision exactly like the rest of the screen ("the user loses all vision when over the G limit"): the panel grades both layers with the main view's G vision saturation, tint and vignette | 4.5.6 |
+| D10 | **Added 2026-12-03 (user, after the 56e comparison sheet):** while split on a dropped target, **other drops are never hidden** from the eye pass for now (they stay, blurred when magnified; a drop in front of the target is drawn behind it). Sharp, depth-ordered near-pass "companions" are the follow-up, issue #59 | 4.5.6, 12 |
 
 ### 3.2 Earlier decisions kept (not re-asked)
 
@@ -309,7 +311,7 @@ created when the panel first shows and re-created only when the panel's capture 
 | Content | Eye pass | Near pass (split only) |
 |---|---|---|
 | Target's dedicated primitives (NPC pool mesh, body mesh, gas giant shells, the body's rings, the dropped target proxy) | Drawn when not split; hidden when split | ShowOnly list = these |
-| Other bodies, Sun, other ships (main-view tiers), dropped targets, bolts, effects | Drawn | Not drawn |
+| Other bodies, Sun, other ships (main-view tiers), dropped targets, bolts, effects | Drawn (while split on a drop too: never hidden, D10; magnified with the eye pass) | Not drawn |
 | Star field | Drawn while `m <= STAR_MAX_MAGNIFICATION` (2.0); hidden above (a star sprite magnified past twice its size is no longer a star image) | Not drawn |
 | Overlays: orbit lines, lane tunnels, lane lines, hologram proxies, space dust | Hidden (not seen by a camera, Q7) | Hidden |
 | Player's own ship and plume | Hidden (Q6) | Hidden |
@@ -358,19 +360,77 @@ only the near layer is cut by the occluder discs, so the layers cannot share one
 need `r.PostProcessing.PropagateAlpha` (a project-wide renderer change, not made). So:
 - **Eye pass `SCS_FinalColorHDR`**: `PostProcessDeviceEncodingOnly.cpp` maps it to `HDR_LinearNoToneCurve`: exposure,
   bloom and grading in linear light, no tone curve.
-- **Near pass `SCS_SceneColorHDR`**: colour premultiplied, alpha = transmittance. Both captures keep a view state
+- **Near pass `SCS_SceneColorHDR`**: colour premultiplied, alpha = transmittance. The expectation below (from engine
+  source) was **disproven by the read-back** that follows it. Both captures keep a view state
   (`bAlwaysPersistRenderingState`), so `FViewInfo::UpdatePreExposure` sets `PreExposure` to the manual exposure the
   tonemapper applies ("must match FinalLinearColor in PostProcessTonemap.usf"); without a view state it stays 1, and
   it also stays 1 with the `EyeAdaptation` show flag off (`EyeAdaptation::IsPreExposureRelevant` requires the flag).
   So, unlike 4.5.5's list, **the eye adaptation show flag stays on** in both passes: with the world's manual method no
   histogram runs (the tonemapper then uses `GetEyeAdaptationFixedExposure`, which includes the bias). The capture
-  copy (`CalcFullSceneColor`) does not divide by the pre-exposure, so the near layer is **expected** to arrive exposed
-  like the eye pass (not yet read back; the material has a `NearExposureScale` parameter, set to 1, for a correction). The
-  world's unbound post-process volume reaches captures (`FSceneView::StartFinalPostprocessSettings` adds the world's
-  volumes), so both use `ASOLBodyVisuals`' manual exposure and bias.
-- **Composite (material, 56e second hand-back):** `near.rgb + eye.rgb x near.a` (the engine's premultiplied blend, right
-  for translucent shells, ring annulus and glows), then one display curve for both layers. To be confirmed by the
-  smoke's read-back: the alpha polarity and that a flat emissive reads the same through both passes.
+  copy (`CalcFullSceneColor`) does not divide by the pre-exposure, so the near layer was expected to arrive exposed
+  like the eye pass. **Read back (56e smoke): it does not.** A grey flat emissive of 1 reads 1.0 in the near pass under
+  a world exposure of 0.354 (a bias of -1.5 EV), while the eye pass reads 0.358; at the default bias 0 both read 1.0
+  (so a test at bias 0 cannot tell). The near scene colour arrives unexposed in UE 5.8 even with the view state and
+  the eye adaptation flag on. **Correction: `NearExposureScale` is driven on every capture** by
+  `ASOLTargetZoomCapture::WorldExposureBias` (`2^` of it): the engine's default bias
+  (`r.DefaultFeature.AutoExposure.Bias`, 1 in UE 5.8, the base of every view's `FPostProcessSettings`, `Scene.cpp`)
+  lerped through the world's unbound post-process volumes in ascending priority by their blend weights
+  (`SOLTargetZoomCapture::ManualExposureBias`, tested; the world's method is manual without the physical camera, so
+  the exposure is `2^bias`); a constant would be wrong because the body visuals move the bias every frame. **Review
+  fix: the eye pass gets that bias by construction**: `ApplyPassExposure` writes it, with the manual method and the
+  physical camera off, into the eye capture's own `PostProcessSettings` (weight 1) before every capture, and the
+  capture's settings blend after the world's volumes (`SceneCaptureRendering.cpp`: `StartFinalPostprocessSettings`,
+  `OverridePostProcessSettings`, `EndFinalPostprocessSettings`), so eye pass and near multiplier use one number. After the scale, near / eye = 0.997 (bias 0) and 0.988
+  (bias -1.5; the eye pass reads about 1 % high at that level, unexplained), the first capture equal to the steady
+  state (no pre-exposure lag). **Why (verified in engine source, review fix):** a scene colour capture
+  sets `EngineShowFlags.PostProcessing = 0` (`SceneCaptureRendering.cpp`, the `CaptureSceneColor` flag) and builds
+  its family with `SetResolveScene(false)`, so `EyeAdaptation::IsPreExposureRelevant`
+  (`PostProcessEyeAdaptation.cpp`: it needs the eye adaptation flag, post-processing and `bResolveScene`) is false and
+  the near view's `PreExposure` stays 1 whatever its view state or flags. The eye adaptation flag only matters to the
+  eye pass (manual method: no histogram, the fixed exposure with the bias); the view states stay for the eye pass's
+  stable exposure history. The world's unbound volume reaches captures (`FSceneView::StartFinalPostprocessSettings`
+  adds the world's volumes): the eye pass matches `emissive x 2^bias` within 1.2 %.
+- **Near alpha polarity (read back):** covered 0, empty 1 (the transmittance), as the composite assumes.
+- **Captures are ungraded (review fix, user decision 2026-12-03: "the user loses all vision when over the G limit",
+  the panel included).** The pawn's G vision volume (unbound, priority 10, saturation 0, tint 0.02, vignette 3,
+  blended in by the G meter) reached only the eye pass. Both captures now hold `ColorSaturation` 1 and
+  `SceneColorTint` white in their own settings (weight 1), plus grain and lens flare intensities 0 (both show flags
+  are fixed on in Shipping; the `LensFlares` flag is also off), and the panel applies the grade once to the composite
+  (below), so the near and eye layers lose vision identically. The smoke asserts that no other unbound volume
+  overrides saturation or tint (so the neutralising strips nothing else) and that none overrides the film curve,
+  blue correction, tone curve amount or tonemapping method (the panel's curve copies the engine defaults).
+- **Composite (`M_SOLTargetZoomPanel`, `Tools/UI/create_target_zoom_panel_material.py`, 56e second hand-back):** UI
+  domain, translucent (`Opacity` for the HUD's fade-in), one Custom node: eye sampled at `0.5 + (uv - 0.5) / m`,
+  `near.rgb x NearExposureScale + eye.rgb x near.a` (the engine's premultiplied blend, right for translucent shells,
+  ring annulus and glows), the occluder discs zeroing the near layer and setting the transmittance to 1 inside
+  (`OccluderSignedDistancePx`'s form, anti-aliased as `saturate(d + 0.5)`), then one display curve for both layers:
+  a port of the engine's Filmic `FilmToneMap` at the default film settings (slope 0.88, toe 0.55, shoulder 0.26, black
+  clip 0, white clip 0.04, blue correction 0.6; `ACESCommon.ush` included for the matrices and helpers) and the sRGB
+  encoding; the gamut expansion and grading are already in the eye pass, the near layer has neither (only saturated
+  colours differ). Then the overlay effect in display space, scaled by `EffectsStrength` (0 = unmodified): a dark row
+  every `PANEL_SCANLINE_PERIOD_PX` device rows (6 %), the idle sweep band (`HoloMenu::IDLE_SWEEP_*`, half width 2 % of
+  the side), 8 % edge darkening over the outer 6 %. Read back: 0.18 grey -> 0.4612 display (sRGB of 0.18), the
+  occluder cut matches the C++ signed distance on every pixel of a 315 px panel (two discs, margin 0.02 px), scanline
+  ratio 0.9397, edge ratio 0.9201. The render targets clamp (`TA_Clamp`; wrap would blend the opposite edge in).
+- **G vision on the composite:** `FSOLZoomVisionGrade` (`SOLTargetZoomCapture::VisionGrade(weight)`, tested: each
+  override lerped from its neutral value by the pawn's `GetGVisionWeight`, as the engine blends a volume) pushed to
+  `VisionSaturation`, `VisionTint`, `VisionVignette` on every shown frame where it changed (the G load moves faster
+  than the 15 Hz preset). In the material, in the engine's order: tint and a cos^4 vignette (`ComputeVignetteMask`,
+  square panel, so the circle space is `2 uv - 1`) on the linear composite (`PostProcessTonemap.usf`), saturation in
+  AP1 before the blue correction and the film curve (`PostProcessCombineLUTs.usf` `ColorCorrect`). Weight 0 is the
+  identity. Two details differ from the main view, accepted and in TECH_DEBT: the vignette is in panel space (the main
+  view's mask at the panel's screen position is darker), and the eye pass's bloom is tinted with the scene (the main
+  view adds bloom after the tint). The panel shows no clear-view vignette (the eye pass turns it off, the panel's edge
+  darkening is its own), so only the G vision part of the vignette applies; at full G both are 3.
+- **Output mode (review fix):** the old `#if SOURCE_IN_LINEAR_SPACE` branch could never compile on Slate
+  (`SlateShaderCommon.ush` defines it only after the material code, SDD 46 4.7). Now a scalar `OutputLinear`: 1 (the
+  default) returns the exact sRGB decode of the display value, for a Slate brush (Slate's `GammaCorrect` applies
+  `LinearToSrgb` after the material); 0 returns the display value, for a Canvas tile or `DrawMaterialToRenderTarget`
+  (the smoke). 56g draws the picture as a Slate brush in the HUD's shape layer, as every HUD material draw does
+  (plan 56g step 1); on-screen parity of that path is verified there.
+- **Default texture:** the texture parameters default to `T_SOLTargetZoomPanelDefault` (1x1 linear black, alpha 1:
+  an empty near layer), built by the same script; 56g draws the picture only while there is a target and a capture
+  exists for it. The `Time` input wraps at the sweep period.
 - Not in the near layer: bloom (no post; above 115x the Sun's glare stays in the eye pass, Q8) and AA (its silhouette
   is not anti-aliased, as in the 56c rig). The Sun seen from 1 AU (0.27 degree half angle) is already split, so its
   own disc gets no bloom in the near layer.
@@ -394,9 +454,22 @@ rotations, so the 56c table's 3.0e-8 / 4.2e-8 "camera angle" values are that flo
 - **Spaces:** zoom and occluders from universe doubles (true radius, true distance; body positions ecliptic, converted
   to Unreal axes before `OccluderDisc`); the pass plan, stand-off and near clip in render metres (`RenderRadiusM`,
   `RenderDrawnExtentM`, D from the render centres), since the placement keeps angles.
-- **Not yet executed:** nothing calls `RequestPanel` before the smoke (second hand-back) and 56g, so the capture path
-  of `Tick` is built and compiled but has not run; everything above about rendered pixels is expected until the
-  smoke reads it back. `AppliedAngleRad` is measured at the start of the next tick (what the deferred render used).
+- **Executed after the review fixes (2026-12-03): 67 of 67 checks.** New: the volume assertions; linear output =
+  sRGB decode of the display output (max error 1.8e-4); at full G vision the near and eye layers graded alike (layer
+  difference 0, channel spread 2e-6), centre 0.0029 against 0.380 clear and equal to the tinted grey drawn clear
+  (0.00287), corners black (vignette); the Mars panel at full G vision grey (spread 8e-6) and dimmed (0.0011 against
+  0.478); the parity run at full G vision unchanged (eye pass = emissive x scale, the captures ungraded). The drops
+  comparison (dump runs) placed five drops round the selected one at 1.72, 3.44, 22.9 and 172 km (m 1.5, 3, 20, 150):
+  never hiding shows them magnified as blocky blurs from m 3 up (a smeared wash at 150), and a drop in front of the
+  target appears behind it (the near layer is drawn over the whole eye pass).
+- **Executed (56e smoke `-SOLSmokeTargetZoom`, first run 56 of 56 checks):** no capture and no render target with a request but
+  no target, or a target but no request; Mars (2,000,000 km, 590x, split, one occluder disc), the Sun (from 1.6 AU,
+  347x, split, m 3.03), Earth (40,000 km, 6.2x, unsplit; stars in a wide eye capture with the actor's lists), a drop at
+  172 km with the line of sight 0.05 degrees from render +Z and -Z (17,200x, m 150): near coverage 0.99 of the
+  predicted disc, centred within 0.08 px, no NaN or inf, every target visible; `AppliedAngleRad` at most 7.9e-17 rad;
+  capture sides 158 / 236 / 315 / 315 / 315 px and rates within 15 / 20 / 30 Hz / every frame for the five presets.
+  `AppliedAngleRad` is measured at the start of the next tick (what the deferred render used). The eye pass hides 4
+  primitives and 2 overlay actors in `SOL_Test` (the list capacity is reserved from that count on the first capture).
 - **Near pass drawn** only when split, the target has a visual and it covers at least 1 panel px (Q10, the requested
   panel side, not the capture side); occluders only
   then (the unsplit eye pass shows occlusion itself), discs reaching the panel (edge under the half diagonal) first,
@@ -406,9 +479,19 @@ rotations, so the 56c table's 3.0e-8 / 4.2e-8 "camera angle" values are that flo
   only; it matters close to a giant, where the zoom is low and the plan unsplit.
 - **Dropped target:** the proxy (a one-instance `UInstancedStaticMeshComponent` at the identity, so the instance's custom
   data reaches `M_SOLTarget`; capture-only, hidden unless a live drop is selected) is always hidden from the eye pass,
-  which draws the drop's own instance when unsplit; while split on a drop, the drops' instanced mesh is hidden from the
-  eye pass (its float-placed, magnified instance would show as a blurred blob around the sharp proxy). Trade-off:
-  other drops inside the 1 degree eye field also vanish from the panel while split on a drop.
+  which draws the drop's own instance when unsplit. While split on a drop, the drops' instanced mesh (every drop, the
+  target's own float-placed instance included) may be hidden from the eye pass, per `ESOLZoomDropsRule`
+  (`SOLTargetZoomCapture::HidesDropsInEyePass`, tested): magnified, the target's own instance shows as a blurred blob
+  around the sharp proxy, but hiding the mesh also removes the other drops in the panel's field. **Decided (user,
+  2026-12-03, D10): never hide** (`ESOLZoomDropsRule::NeverHide`, the shipped default; the other rules stay for the
+  smoke: always hide while split, hide only above `STAR_MAX_MAGNIFICATION`). **Known limits of never hiding:** the
+  other drops in the panel's field, and the target's own float-placed instance behind its sharp proxy, are the eye
+  pass magnified by `m` (blocky from about m 3, a smeared wash near m 150, the target's instance a soft fringe at its
+  edge); a drop in front of the target is drawn behind it (the near layer is composited over the whole eye pass and
+  the occluder mask covers bodies only). Fix: sharp, depth-ordered near-pass companions, issue #59 (TECH_DEBT). A
+  smoke-only override (`SetDropsRuleOverride`, not in Shipping) switches the rule for the comparison, which
+  `-SOLSmokeTargetZoom -SOLZoomPanelDump=` renders (a cluster of five drops around the selected one, one in front of
+  it, at magnifications about 1.5, 3, 20 and 150; the last at 172 km).
 - **Eye pass hidden:** the player pawn (hull, thrusters, plume, dust), `ASOLOrbitLineVisuals`, `ASOLHologramVisuals`,
   the NPC lane lines and tunnels; the star field above `STAR_MAX_MAGNIFICATION`; the target's primitives while split.
   The player's ribbon flame (shared `ASOLThrusterRibbons`) cannot be hidden alone and stays in the eye pass.
@@ -588,7 +671,9 @@ New feature folder `Source/SOLTest/TargetZoom/` (STYLE_GUIDE 14.2): `SOLTargetZo
 registry), `Npc` (subsystem, visuals), `Combat` (visuals), `Visuals` (body visuals), `GasGiants`, `MinorBodies` (rings),
 `StarField`; `UI/SOLFlightHud` reads the capture actor. New edges: `Npc` gains the forced-target API (no new include of
 `TargetZoom` from `Npc`), `Targeting/SOLTargetable.h` gains `GetTargetObjectRef`. The game mode spawns the actor like the
-other visuals actors. Asset: `M_SOLTargetZoomPanel` by a script under `Tools/` (editor closed, `-SOLRebuild -SOLOnly=`).
+other visuals actors (the capture also reads the pawn's G vision weight, `Ship/SOLShipPawn.h`). Assets:
+`M_SOLTargetZoomPanel` and its default texture `T_SOLTargetZoomPanelDefault` by a script under `Tools/` (editor
+closed, `-SOLRebuild -SOLOnly=`).
 
 ## 7. Performance
 
@@ -662,7 +747,11 @@ needs the user's approval).
   if accepted; any measured gate miss.
 - `Docs/Plans/STATUS.md` (#56 to Done), README gallery 2-3 shots (`Docs/Images/56-*`), metrics before each commit.
 
-## 12. Resolved questions (2026-12-02, user-approved; no open questions left)
+## 12. Resolved questions (2026-12-02, user-approved)
+
+**Resolved 2026-12-03 (user, D10):** the drops rule while split on a dropped target (4.5.6): **never hide for now**;
+the sharp, depth-ordered companions are issue #59. Known limits (blurred magnified drops, a drop in front drawn
+behind the target) in 4.5.6.
 
 Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under the table). Q3-Q15, Q17, Q18 and Q20 are the recommended answers below, accepted by the user. Wherever this SDD says "proposed" or "recommended" for these, read "decided".
 
@@ -691,6 +780,14 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
 
 ## 13. Change log
 
+- 2026-12-03: part 56e review fixes: explicit `OutputLinear` (the dead `SOURCE_IN_LINEAR_SPACE` branch removed; 56g
+  draws a Slate brush), G vision on the panel (D9; captures ungraded, the grade on the composite), the eye pass's
+  exposure in its own settings from the engine default bias, the near pass's missing pre-exposure explained, lens
+  flares and grain off, proxy custom data without a render-state rebuild on capture frames, the default texture, the
+  drops rule made switchable; the user chose never hide (D10, companions issue #59).
+- 2026-12-02: part 56e (second hand-back): `M_SOLTargetZoomPanel` and its script, `-SOLSmokeTargetZoom`; the read-back
+  found the near scene colour unexposed, so `NearExposureScale` is now the world's exposure per capture (4.5.6); alpha
+  polarity, composite, display curve and occluder cut confirmed by pixels.
 - 2026-12-02: part 56e (first hand-back) built `ASOLTargetZoomCapture`; as-built notes and engine findings in 4.5.6
   (coverage by the near pass's inverted scene-colour alpha, eye pass final colour HDR without tone curve, both
   pre-exposed by view states; exact placement past the rotation tolerance; RequestPanel gating; proxy and drop hiding).

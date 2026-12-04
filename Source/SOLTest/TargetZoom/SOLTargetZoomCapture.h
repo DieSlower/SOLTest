@@ -67,8 +67,49 @@ struct FSOLZoomCaptureState
                                         // used (0 up to double rounding: the placement bypasses the rotator check)
 };
 
+// One unbound post-process volume's exposure bias, for ManualExposureBias
+struct FSOLZoomExposureLayer
+{
+    double Bias = 0.0;                  // AutoExposureBias (EV)
+    double Weight = 1.0;                // BlendWeight
+    bool bOverride = false;             // bOverride_AutoExposureBias
+};
+
+// The pilot G vision grade the panel applies to its composite (SDD 56 4.5.6): the pawn's G vision volume blended in
+// by its weight, as the engine blends the main view's (overrides lerped from the neutral values)
+struct FSOLZoomVisionGrade
+{
+    double Saturation = 1.0;            // ColorSaturation (AP1, before the film curve)
+    FLinearColor Tint = FLinearColor::White;   // SceneColorTint (linear, before the film curve)
+    double VignetteIntensity = 0.0;     // Cos^4 vignette intensity in panel space (0 = none)
+};
+
+// Which drops the eye pass hides while split on a dropped target (SDD 56 4.5.6; user decision 2026-12-03: never, until
+// the sharp companions of issue #59): the drops' instanced mesh (every drop, the target's own instance included)
+enum class ESOLZoomDropsRule : uint8
+{
+    HideWhileSplit,                     // Always while split
+    HideAboveStarMagnification,         // Only while the magnification is over STAR_MAX_MAGNIFICATION
+    NeverHide                           // Never (the default)
+};
+
 namespace SOLTargetZoomCapture
 {
+    // The world's manual exposure bias (EV): the engine's default bias (r.DefaultFeature.AutoExposure.Bias, the base
+    // of every view's post-process settings) lerped through the unbound volumes in ascending priority by their blend
+    // weights (FSceneView's post-process blend; the world's method is manual, no physical camera)
+    SOLTEST_API double ManualExposureBias(double baseBias, TConstArrayView<FSOLZoomExposureLayer> layersAscendingPriority);
+
+    // The world's manual exposure scale, 2^ManualExposureBias. The eye pass is given this bias in its own settings and
+    // the near pass's scene colour arrives unexposed (SDD 56 4.5.6), so the panel multiplies the near layer by it
+    SOLTEST_API double ManualExposureScale(double baseBias, TConstArrayView<FSOLZoomExposureLayer> layersAscendingPriority);
+
+    // The G vision grade at a volume weight (0 = the identity, 1 = the full blackout look: SOL::G_VISION_*)
+    SOLTEST_API FSOLZoomVisionGrade VisionGrade(double weight);
+
+    // Whether the eye pass hides the drops' instanced mesh: only while split on a dropped target, then per the rule
+    SOLTEST_API bool HidesDropsInEyePass(ESOLZoomDropsRule rule, bool bSplit, bool bTargetIsDrop, double magnification);
+
     // Places a scene component at an exact world location and rotation (absolute transforms, no attach offset): the
     // normal setter, then the component-to-world transform set directly, because USceneComponent keeps the old
     // rotation when a change is under 1e-4 degrees and round-trips it through a rotator (SDD 56 4.4)
@@ -102,10 +143,12 @@ namespace SOLTargetZoomCapture
  * The target zoom's two-pass capture (SDD 56 4.5, part 56e). Two scene captures with absolute, exactly placed
  * transforms, never attached to the target: the eye pass at the player ship (final colour HDR: exposure and bloom, no
  * tone curve; the overlays and the player's own ship hidden, the star field hidden above STAR_MAX_MAGNIFICATION, the
- * target hidden while split) and, above 114.59x, the near pass on the line of sight at the stand-off (scene colour
- * with its inverted alpha as coverage, pre-exposed by a persistent view state; only the target's primitives). The
- * panel material composites them (eye magnified, near over it by its transmittance, cut by the occluder discs) and
- * applies one display curve. Captures run only while the panel is requested (RequestPanel, by the HUD each frame),
+ * target hidden while split, the drops per ESOLZoomDropsRule while split on a drop; the world's manual exposure in its
+ * own settings, no G vision grade) and, above 114.59x, the near pass on the line of sight at the stand-off (scene
+ * colour with its inverted alpha as coverage, unexposed: the panel scales it by the same exposure; only the target's
+ * primitives). The panel material composites them (eye magnified, near over it by its transmittance, cut by the
+ * occluder discs), applies the player's G vision grade and one display curve to the composite. Captures run only
+ * while the panel is requested (RequestPanel, by the HUD each frame),
  * sol.TargetZoom is on and a target resolves, at the quality preset's size and rate. Ticks in TG_PostUpdateWork, after
  * the universe, NPC and camera updates. Also owns the dropped target's capture-only proxy (one instance at the
  * identity, double component transform, same mesh, material and custom data as the target's instance).
@@ -145,6 +188,34 @@ public:
     // Returns whether the overlay is on (sol.TargetZoom)
     static bool IsEnabled();
 
+    // Returns the manual exposure bias of the world's unbound post-process volumes (EV)
+    double WorldExposureBias() const;
+
+    // Returns the manual exposure scale of the world's unbound post-process volumes (the eye pass's exposure, the
+    // near layer's multiplier)
+    double WorldExposureScale() const { return FMath::Exp2(WorldExposureBias()); }
+
+    // Writes this frame's exposure into the eye pass's own post-process settings (manual, the world's bias, no
+    // physical camera; they blend after the world's volumes); every capture calls it, and so must a direct capture
+    void ApplyPassExposure();
+
+    // Returns how many primitives the eye pass always hides (the overlays found on the first capture; smoke checks)
+    int32 GetEyeHiddenBaseCount() const { return mEyeHiddenBase.Num(); }
+
+    // Returns the drops rule in force (the default unless a smoke override is set)
+    ESOLZoomDropsRule GetDropsRule() const;
+
+    // Returns the G vision grade last pushed to the panel material
+    const FSOLZoomVisionGrade& GetVisionGrade() const { return mVisionGrade; }
+
+#if !UE_BUILD_SHIPPING
+    // Forces the quality preset of the capture size and rate (INDEX_NONE = the saved preset); smoke checks only
+    void SetQualityPresetOverride(const int32 preset) { mPresetOverride = preset; }
+
+    // Forces the drops rule (unset = the default); smoke checks and the comparison sheet only
+    void SetDropsRuleOverride(const TOptional<ESOLZoomDropsRule> rule) { mDropsRuleOverride = rule; }
+#endif
+
 protected:
 
     // Caches the subsystems, configures the captures and the proxy, creates the panel material instance
@@ -164,8 +235,11 @@ private:
     // Stops capturing: hides the proxy and clears the state
     void Release();
 
-    // Places the dropped-target proxy on the selected drop (hidden for any other target)
-    void UpdateProxy();
+    // Shows the dropped-target proxy while a live drop is selected (hidden for any other target); returns its slot
+    int32 UpdateProxyVisibility();
+
+    // Places the proxy on the selected drop and pushes its custom data where it changed (capture frames only)
+    void PlaceProxy(int32 slot);
 
     // Creates or resizes a capture render target
     UTextureRenderTarget2D* EnsureTarget(UTextureRenderTarget2D* target, int32 sidePx);
@@ -175,6 +249,9 @@ private:
 
     // Pushes this capture's parameters to the panel material
     void UpdatePanelMaterial();
+
+    // Pushes the player's G vision grade to the panel material where it changed (every shown frame)
+    void UpdateVisionGrade();
 
     UPROPERTY(VisibleAnywhere, Category = "SOL|TargetZoom")
     TObjectPtr<USceneComponent> SceneRoot;
@@ -241,8 +318,24 @@ private:
     bool mHasEyeRequest = false;
     bool mHasNearRequest = false;
     bool mHasSources = false;
-    bool mIsStarFieldHidden = false;
     bool mIsProxyShown = false;
+    bool mHasVisionGrade = false;                       // A grade was pushed to the panel material
     int32 mProxySlot = INDEX_NONE;
+    int32 mPresetOverride = INDEX_NONE;                 // Smoke checks' quality preset (INDEX_NONE = the saved one)
+    TOptional<ESOLZoomDropsRule> mDropsRuleOverride;    // Smoke checks' drops rule (unset = the default)
     float mProxyCustomData[SOL::COMBAT_TARGET_CUSTOM_DATA_FLOATS] = {};
+    FSOLZoomVisionGrade mVisionGrade;                   // Last grade pushed to the panel material
+
+    // The panel material's parameter names (SOL::TargetZoomPanelParams), built once
+    FName mEyeTextureParam;
+    FName mNearTextureParam;
+    FName mMagnificationParam;
+    FName mNearEnabledParam;
+    FName mNearExposureParam;
+    FName mCaptureSideParam;
+    FName mOccluderCountParam;
+    FName mOccluderParams[SOL::TargetZoom::MAX_OCCLUDERS];
+    FName mVisionSaturationParam;
+    FName mVisionTintParam;
+    FName mVisionVignetteParam;
 };

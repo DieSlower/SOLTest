@@ -12,6 +12,8 @@
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
 
+#include <limits>
+
 #if WITH_DEV_AUTOMATION_TESTS
 
 // Spec-first (issue #56 part 56e, written before the helpers' bodies, from SDD 56 4.4 finding, 4.5.4, 4.9 and Q10):
@@ -251,6 +253,111 @@ bool FSOLZoomCaptureForcedTest::RunTest(const FString& /*parameters*/)
     other = base;
     other.SidePx = 236;
     TestTrue(TEXT("new size"), IsCaptureForced(base, other));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLZoomCaptureExposureTest, "SOLTest.TargetZoomCapture.ManualExposureScale",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The near layer's multiplier (SDD 56 4.5.6, written after the 56e smoke found the near scene colour unexposed):
+// 2^bias, the bias lerped through the unbound volumes in ascending priority by their blend weights
+bool FSOLZoomCaptureExposureTest::RunTest(const FString& /*parameters*/)
+{
+    using namespace SOLTargetZoomCapture;
+    constexpr double TOLERANCE = 1.0e-12;
+    TestEqual(TEXT("no volume: 1"), ManualExposureScale(0.0, {}), 1.0, TOLERANCE);
+    FSOLZoomExposureLayer bodies;
+    bodies.Bias = -1.5;
+    bodies.bOverride = true;
+    TestEqual(TEXT("one volume: 2^bias"), ManualExposureScale(0.0, MakeArrayView(&bodies, 1)), FMath::Pow(2.0, -1.5),
+        TOLERANCE);
+    FSOLZoomExposureLayer unset;
+    unset.Bias = 3.0;
+    TestEqual(TEXT("bias not overridden: ignored"), ManualExposureScale(0.0, MakeArrayView(&unset, 1)), 1.0, TOLERANCE);
+    FSOLZoomExposureLayer layers[2] = { bodies, bodies };
+    layers[1].Bias = -0.5;
+    TestEqual(TEXT("higher priority (later) at weight 1 wins"), ManualExposureScale(0.0, layers), FMath::Pow(2.0, -0.5),
+        TOLERANCE);
+    layers[1].Weight = 0.5;
+    TestEqual(TEXT("weight 0.5: halfway in EV"), ManualExposureScale(0.0, layers), FMath::Pow(2.0, -1.0), TOLERANCE);
+    layers[1].Weight = 4.0;
+    TestEqual(TEXT("weight clamped to 1"), ManualExposureScale(0.0, layers), FMath::Pow(2.0, -0.5), TOLERANCE);
+    layers[1].Bias = std::numeric_limits<double>::quiet_NaN();
+    TestEqual(TEXT("non-finite layer ignored"), ManualExposureScale(0.0, layers), FMath::Pow(2.0, -1.5), TOLERANCE);
+
+    // The engine default bias (r.DefaultFeature.AutoExposure.Bias, 1 in UE 5.8) is the base the layers lerp from
+    // (56e review fix, test-after)
+    TestEqual(TEXT("no volume: 2^base"), ManualExposureScale(1.0, {}), 2.0, TOLERANCE);
+    TestEqual(TEXT("bias not overridden: the base"), ManualExposureBias(1.0, MakeArrayView(&unset, 1)), 1.0, TOLERANCE);
+    FSOLZoomExposureLayer half = bodies;
+    half.Weight = 0.5;
+    TestEqual(TEXT("weight 0.5 over the base: halfway from it"), ManualExposureBias(1.0, MakeArrayView(&half, 1)),
+        -0.25, TOLERANCE);
+    TestEqual(TEXT("weight 1 replaces the base"), ManualExposureBias(1.0, MakeArrayView(&bodies, 1)), -1.5, TOLERANCE);
+    TestEqual(TEXT("non-finite base reads as 0"),
+        ManualExposureBias(std::numeric_limits<double>::infinity(), {}), 0.0, TOLERANCE);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLZoomCaptureVisionGradeTest, "SOLTest.TargetZoomCapture.VisionGrade",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The panel's G vision grade (SDD 56 4.5.6, 56e review fix, test-after): the pawn's volume blended in by its weight
+// from the neutral values, the identity at 0 and the full blackout look (SOL::G_VISION_*) at 1, the weight clamped
+bool FSOLZoomCaptureVisionGradeTest::RunTest(const FString& /*parameters*/)
+{
+    using namespace SOLTargetZoomCapture;
+    constexpr double TOLERANCE = 1.0e-6;
+    const FSOLZoomVisionGrade clear = VisionGrade(0.0);
+    TestEqual(TEXT("clear: saturation 1"), clear.Saturation, 1.0, TOLERANCE);
+    TestTrue(TEXT("clear: tint white"), clear.Tint.Equals(FLinearColor::White, 1.0e-6f));
+    TestEqual(TEXT("clear: no vignette"), clear.VignetteIntensity, 0.0, TOLERANCE);
+    const FSOLZoomVisionGrade full = VisionGrade(1.0);
+    TestEqual(TEXT("full: the volume's saturation"), full.Saturation, SOL::G_VISION_SATURATION, TOLERANCE);
+    TestTrue(TEXT("full: the volume's tint"), full.Tint.Equals(SOL::G_VISION_SCENE_TINT, 1.0e-6f));
+    TestEqual(TEXT("full: the volume's vignette"), full.VignetteIntensity,
+        static_cast<double>(SOL::G_VISION_VIGNETTE_INTENSITY), TOLERANCE);
+    const FSOLZoomVisionGrade half = VisionGrade(0.5);
+    TestEqual(TEXT("half: saturation halfway"), half.Saturation, 0.5 * (1.0 + SOL::G_VISION_SATURATION), TOLERANCE);
+    TestEqual(TEXT("half: tint halfway"), static_cast<double>(half.Tint.G),
+        0.5 * (1.0 + SOL::G_VISION_SCENE_TINT.G), TOLERANCE);
+    TestEqual(TEXT("over 1 clamps"), VisionGrade(3.0).Saturation, full.Saturation, TOLERANCE);
+    TestEqual(TEXT("under 0 clamps"), VisionGrade(-2.0).VignetteIntensity, 0.0, TOLERANCE);
+    TestEqual(TEXT("NaN reads as clear"), VisionGrade(std::numeric_limits<double>::quiet_NaN()).Saturation, 1.0,
+        TOLERANCE);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLZoomCaptureDropsRuleTest, "SOLTest.TargetZoomCapture.DropsRule",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Which drops the eye pass hides (SDD 56 4.5.6, test-after): nothing unless split on a dropped target, then per rule;
+// the shipped default is never (user decision 2026-12-03, sharp companions in issue #59)
+bool FSOLZoomCaptureDropsRuleTest::RunTest(const FString& /*parameters*/)
+{
+    using namespace SOLTargetZoomCapture;
+    constexpr double LIMIT = SOL::TargetZoom::STAR_MAX_MAGNIFICATION;
+    for (const ESOLZoomDropsRule rule : { ESOLZoomDropsRule::HideWhileSplit,
+        ESOLZoomDropsRule::HideAboveStarMagnification, ESOLZoomDropsRule::NeverHide })
+    {
+        TestFalse(TEXT("not split: shown"), HidesDropsInEyePass(rule, false, true, 150.0));
+        TestFalse(TEXT("not a drop: shown"), HidesDropsInEyePass(rule, true, false, 150.0));
+    }
+    TestTrue(TEXT("always: hidden at 1.5"), HidesDropsInEyePass(ESOLZoomDropsRule::HideWhileSplit, true, true, 1.5));
+    TestFalse(TEXT("above 2: shown at 1.5"),
+        HidesDropsInEyePass(ESOLZoomDropsRule::HideAboveStarMagnification, true, true, 1.5));
+    TestFalse(TEXT("above 2: shown at the limit"),
+        HidesDropsInEyePass(ESOLZoomDropsRule::HideAboveStarMagnification, true, true, LIMIT));
+    TestTrue(TEXT("above 2: hidden above the limit"),
+        HidesDropsInEyePass(ESOLZoomDropsRule::HideAboveStarMagnification, true, true, LIMIT * 1.0001));
+    TestFalse(TEXT("never: shown at 150"), HidesDropsInEyePass(ESOLZoomDropsRule::NeverHide, true, true, 150.0));
+
+    // The shipped default (no smoke override) is never
+    TestEqual(TEXT("default rule: never"), static_cast<int32>(GetDefault<ASOLTargetZoomCapture>()->GetDropsRule()),
+        static_cast<int32>(ESOLZoomDropsRule::NeverHide));
     return true;
 }
 

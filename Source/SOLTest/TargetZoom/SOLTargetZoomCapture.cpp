@@ -13,6 +13,7 @@
 #include "OrbitLines/SOLOrbitLineComponent.h"
 #include "OrbitLines/SOLOrbitLineVisuals.h"
 #include "SOLTest.h"
+#include "Ship/SOLShipPawn.h"
 #include "StarField/SOLStarField.h"
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "Universe/SOLAnchorSubsystem.h"
@@ -24,6 +25,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Engine/StaticMesh.h"
+#include "Interfaces/Interface_PostProcessVolume.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -42,17 +44,18 @@ namespace
 
     // Capture sources, one constant per pass (SDD 56 4.5.5, coverage mechanism chosen from engine source, part 56e).
     // Eye: final colour HDR = exposure, bloom and grading in linear light, no tone curve (HDR_LinearNoToneCurve).
-    // Near: scene colour HDR, colour premultiplied and alpha inverted (1 = nothing drawn: the transmittance), pre-exposed
-    // by its view state with the same manual exposure as the eye pass's post chain; SCCM_Composite is not usable (it
-    // blends 1:1 into the capture's own target, while the panel magnifies the eye pass and cuts only the near layer).
+    // Near: scene colour HDR, colour premultiplied and alpha inverted (1 = nothing drawn: the transmittance), read back
+    // unexposed (56e smoke), so the panel multiplies it by WorldExposureScale per capture; SCCM_Composite is not usable
+    // (it blends 1:1 into the capture's own target, while the panel magnifies the eye pass and cuts only the near layer).
     // The panel material applies one display curve to the composite of both.
     constexpr ESceneCaptureSource ZOOM_EYE_CAPTURE_SOURCE = ESceneCaptureSource::SCS_FinalColorHDR;
     constexpr ESceneCaptureSource ZOOM_NEAR_CAPTURE_SOURCE = ESceneCaptureSource::SCS_SceneColorHDR;
-    // The near layer's colour multiplier in the panel: 1, as the near pass is expected to be pre-exposed with the eye
-    // pass's exposure (view state, eye adaptation flag on); the 56e smoke read-back confirms it or sets the correction
-    constexpr float ZOOM_NEAR_EXPOSURE_SCALE = 1.0f;
+    constexpr int32 ZOOM_MAX_EXPOSURE_LAYERS = 8;      // Unbound volumes read for the exposure (more are ignored)
     constexpr int32 ZOOM_EYE_HIDDEN_RESERVE = 8 + SOL::TargetZoom::MAX_TARGET_PRIMITIVES;  // Hidden list capacity
     constexpr int32 ZOOM_EYE_HIDDEN_ACTORS_RESERVE = 4;                                   // Pawn, overlays, stars
+    constexpr int32 ZOOM_DEFAULT_PRESET = 3;           // Quality preset without the settings subsystem (Epic)
+    // The engine's default exposure bias, the base of every view's post-process settings (Scene.cpp)
+    constexpr const TCHAR* ZOOM_DEFAULT_EXPOSURE_BIAS_CVAR = TEXT("r.DefaultFeature.AutoExposure.Bias");
 
     //////////////////////////////////////////////////////////////////////////
     // Configures a scene capture: absolute transform, manual captures, a view state, the pass's source and show flags
@@ -63,7 +66,7 @@ namespace
         capture.SetUsingAbsoluteScale(true);
         capture.bCaptureEveryFrame = false;
         capture.bCaptureOnMovement = false;
-        capture.bAlwaysPersistRenderingState = true;   // View state: PreExposure = the manual exposure (both passes)
+        capture.bAlwaysPersistRenderingState = true;   // View state (stable exposure and history per pass)
         capture.CaptureSource = bNear ? ZOOM_NEAR_CAPTURE_SOURCE : ZOOM_EYE_CAPTURE_SOURCE;
         capture.PrimitiveRenderMode = bNear ? ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList
             : ESceneCapturePrimitiveRenderMode::PRM_RenderScenePrimitives;
@@ -82,11 +85,33 @@ namespace
         capture.ShowFlags.SetVolumetricFog(false);
         capture.ShowFlags.SetGrain(false);
         capture.ShowFlags.SetVignette(false);
-        // Eye adaptation stays on: with the world's manual method it computes no histogram, and it is what makes the
-        // view state's PreExposure the manual exposure (PostProcessEyeAdaptation.cpp IsPreExposureRelevant needs the
-        // flag); off, the near pass's scene colour would be unexposed
+        capture.ShowFlags.SetLensFlares(false);
+        // Eye adaptation stays on: with the manual method it computes no histogram (the fixed exposure, bias included,
+        // reaches the eye pass's tonemapper). The near pass's scene colour is unexposed whatever the flag: a scene
+        // colour capture runs with PostProcessing = 0 and bResolveScene = false (SceneCaptureRendering.cpp), so
+        // EyeAdaptation::IsPreExposureRelevant is false and its PreExposure stays 1; the panel applies the scale
         capture.ShowFlags.SetEyeAdaptation(true);
         capture.ShowFlags.SetBloom(!bNear);            // Honest Sun glare in the eye pass (D3); the near pass has no post
+
+        // The capture's own settings blend after the world's volumes (SceneCaptureRendering.cpp: Start, Override,
+        // EndFinalPostprocessSettings), so these hold whatever the volumes say: no G vision grade (the panel applies
+        // it once to the composite, both layers alike), and, since grain and lens flares are fixed on in Shipping
+        // whatever the show flags, their intensities 0. The eye pass's bias is ApplyPassExposure's, per capture
+        FPostProcessSettings& settings = capture.PostProcessSettings;
+        capture.PostProcessBlendWeight = 1.0f;
+        settings.bOverride_ColorSaturation = true;
+        settings.ColorSaturation = FVector4(1.0, 1.0, 1.0, 1.0);
+        settings.bOverride_SceneColorTint = true;
+        settings.SceneColorTint = FLinearColor::White;
+        settings.bOverride_FilmGrainIntensity = true;
+        settings.FilmGrainIntensity = 0.0f;
+        settings.bOverride_LensFlareIntensity = true;
+        settings.LensFlareIntensity = 0.0f;
+        settings.bOverride_AutoExposureMethod = true;
+        settings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+        settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+        settings.AutoExposureApplyPhysicalCameraExposure = false;
+        settings.bOverride_AutoExposureBias = true;
 
         // The near pass draws only the target: no full-screen sky, cloud or fog passes (they would write its alpha); a
         // gas giant's near volumetric cloud layer is not a primitive, so it shows only through the eye pass
@@ -139,6 +164,63 @@ double SOLTargetZoomCapture::RotationAngleRad(const FQuat4d& a, const FQuat4d& b
 {
     const FQuat4d d = a.Inverse() * b;
     return 2.0 * FMath::Atan2(FMath::Sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z), FMath::Abs(d.W));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The world's manual exposure bias: the engine default lerped through the layers in ascending priority
+double SOLTargetZoomCapture::ManualExposureBias(const double baseBias,
+    const TConstArrayView<FSOLZoomExposureLayer> layersAscendingPriority)
+{
+    double bias = FMath::IsFinite(baseBias) ? baseBias : 0.0;
+    for (const FSOLZoomExposureLayer& layer : layersAscendingPriority)
+    {
+        if (layer.bOverride && FMath::IsFinite(layer.Bias) && FMath::IsFinite(layer.Weight))
+        {
+            bias = FMath::Lerp(bias, layer.Bias, FMath::Clamp(layer.Weight, 0.0, 1.0));
+        }
+    }
+    return bias;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The world's manual exposure scale: 2^ManualExposureBias
+double SOLTargetZoomCapture::ManualExposureScale(const double baseBias,
+    const TConstArrayView<FSOLZoomExposureLayer> layersAscendingPriority)
+{
+    return FMath::Exp2(ManualExposureBias(baseBias, layersAscendingPriority));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The G vision grade at a weight: each override lerped from its neutral value, as the engine blends a volume
+FSOLZoomVisionGrade SOLTargetZoomCapture::VisionGrade(const double weight)
+{
+    const double w = FMath::IsFinite(weight) ? FMath::Clamp(weight, 0.0, 1.0) : 0.0;
+    FSOLZoomVisionGrade grade;
+    grade.Saturation = FMath::Lerp(1.0, SOL::G_VISION_SATURATION, w);
+    grade.Tint = FMath::Lerp(FLinearColor::White, SOL::G_VISION_SCENE_TINT, static_cast<float>(w));
+    grade.VignetteIntensity = w * SOL::G_VISION_VIGNETTE_INTENSITY;
+    return grade;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Whether the eye pass hides the drops' instanced mesh (split on a drop, then the rule; a magnification rule, i.e.
+// eye pass px per panel px, never a distance)
+bool SOLTargetZoomCapture::HidesDropsInEyePass(const ESOLZoomDropsRule rule, const bool bSplit,
+    const bool bTargetIsDrop, const double magnification)
+{
+    if (!bSplit || !bTargetIsDrop)
+    {
+        return false;
+    }
+    switch (rule)
+    {
+    case ESOLZoomDropsRule::HideWhileSplit:
+        return true;
+    case ESOLZoomDropsRule::HideAboveStarMagnification:
+        return magnification > SOL::TargetZoom::STAR_MAX_MAGNIFICATION;
+    default:
+        return false;
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -239,6 +321,23 @@ ASOLTargetZoomCapture::ASOLTargetZoomCapture()
     DroppedTargetProxy->SetCastShadow(false);
     DroppedTargetProxy->SetVisibleInSceneCaptureOnly(true);
     DroppedTargetProxy->SetVisibility(false);
+
+    // The panel material's parameter names, once (FName construction hashes the string)
+    using namespace SOL::TargetZoomPanelParams;
+    mEyeTextureParam = FName(EYE_TEXTURE);
+    mNearTextureParam = FName(NEAR_TEXTURE);
+    mMagnificationParam = FName(MAGNIFICATION);
+    mNearEnabledParam = FName(NEAR_ENABLED);
+    mNearExposureParam = FName(NEAR_EXPOSURE_SCALE);
+    mCaptureSideParam = FName(CAPTURE_SIDE_PX);
+    mOccluderCountParam = FName(OCCLUDER_COUNT);
+    for (int32 i = 0; i < SOL::TargetZoom::MAX_OCCLUDERS; ++i)
+    {
+        mOccluderParams[i] = FName(OCCLUDERS[i]);
+    }
+    mVisionSaturationParam = FName(VISION_SATURATION);
+    mVisionTintParam = FName(VISION_TINT);
+    mVisionVignetteParam = FName(VISION_VIGNETTE);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -293,6 +392,12 @@ void ASOLTargetZoomCapture::BeginPlay()
     {
         PanelMaterial = UMaterialInstanceDynamic::Create(panel, this);
     }
+    else
+    {
+        UE_LOG(LogSOL, Error, TEXT("TargetZoomCapture %s: panel material %s missing (run "
+            "Tools/UI/create_target_zoom_panel_material.py); the panel shows no picture"), *GetName(),
+            SOL::Paths::TARGET_ZOOM_PANEL_MATERIAL);
+    }
     mEyeHiddenBase.Reserve(ZOOM_EYE_HIDDEN_RESERVE);
     EyeCapture->HiddenComponents.Reserve(ZOOM_EYE_HIDDEN_RESERVE);
     EyeCapture->HiddenActors.Reserve(ZOOM_EYE_HIDDEN_ACTORS_RESERVE);
@@ -312,6 +417,7 @@ void ASOLTargetZoomCapture::EndPlay(const EEndPlayReason::Type endPlayReason)
     EyeTarget = nullptr;
     NearTarget = nullptr;
     PanelMaterial = nullptr;
+    mHasVisionGrade = false;
     Sources = FSOLZoomVisualSources();
     StarField = nullptr;
     OverlayActors.Reset();
@@ -369,8 +475,13 @@ void ASOLTargetZoomCapture::BuildSources()
     {
         StarField = *it;
     }
-    CombatTargetMesh = Sources.CombatVisuals != nullptr
-        ? Sources.CombatVisuals->FindComponentByClass<UInstancedStaticMeshComponent>() : nullptr;
+    CombatTargetMesh = Sources.CombatVisuals != nullptr ? Sources.CombatVisuals->GetTargetMesh() : nullptr;
+
+    // The per-capture lists refill from these without growing (the target's primitives and the drops' mesh on top)
+    EyeCapture->HiddenComponents.Reserve(mEyeHiddenBase.Num() + SOL::TargetZoom::MAX_TARGET_PRIMITIVES + 1);
+    EyeCapture->HiddenActors.Reserve(OverlayActors.Num() + 2);
+    UE_LOG(LogSOL, Log, TEXT("TargetZoomCapture: eye pass hides %d primitives and %d overlay actors"),
+        mEyeHiddenBase.Num(), OverlayActors.Num());
     mHasSources = true;
 }
 
@@ -390,12 +501,12 @@ void ASOLTargetZoomCapture::Release()
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Places the dropped-target proxy on the selected drop, exactly where the combat visuals put its instance
-void ASOLTargetZoomCapture::UpdateProxy()
+// Shows the dropped-target proxy while a live drop is selected; returns its slot (INDEX_NONE when hidden)
+int32 ASOLTargetZoomCapture::UpdateProxyVisibility()
 {
     const FSOLZoomTarget& target = mState.Target;
     const int32 slot = target.Object.Kind == ESOLObjectKind::DroppedTarget ? target.Object.Index : INDEX_NONE;
-    const bool bShow = slot != INDEX_NONE && target.bHasVisual && Combat != nullptr
+    const bool bShow = mState.bHasTarget && slot != INDEX_NONE && target.bHasVisual && Combat != nullptr
         && DroppedTargetProxy->GetInstanceCount() > 0 && Combat->GetTargetActive().IsValidIndex(slot)
         && Combat->GetTargetActive()[slot] && Combat->GetTargetPositionsM().IsValidIndex(slot);
     if (bShow != mIsProxyShown)
@@ -406,21 +517,26 @@ void ASOLTargetZoomCapture::UpdateProxy()
     if (!bShow)
     {
         mProxySlot = INDEX_NONE;
-        return;
     }
+    return bShow ? slot : INDEX_NONE;
+}
 
+//////////////////////////////////////////////////////////////////////////
+// Places the proxy exactly where the combat visuals put the drop's instance; custom data only where it changed
+void ASOLTargetZoomCapture::PlaceProxy(const int32 slot)
+{
     // Same conversion and scale as ASOLCombatVisuals::UpdateTargets, in double through the component transform
     const FVector3d locationCm = Anchor->GetRenderOrigin().UniverseToRenderCm(Combat->GetTargetPositionsM()[slot]);
     DroppedTargetProxy->SetWorldTransform(FTransform(FQuat::Identity, locationCm,
         ASOLCombatVisuals::TargetInstanceScale(Combat->GetTargetRadiusM())));
 
-    // Custom data only where it changed (or the slot changed)
+    // bMarkRenderStateDirty false, as ASOLCombatVisuals: the instance-data manager pushes the changed instance
     const float values[SOL::COMBAT_TARGET_CUSTOM_DATA_FLOATS] = { Combat->GetTargetShieldFractions()[slot],
         Combat->GetTargetHealthFractions()[slot], Combat->GetTargetHitFlash()[slot] };
     if (slot != mProxySlot || FMemory::Memcmp(values, mProxyCustomData, sizeof(values)) != 0)
     {
         FMemory::Memcpy(mProxyCustomData, values, sizeof(values));
-        DroppedTargetProxy->SetCustomData(0, MakeArrayView(values), true);
+        DroppedTargetProxy->SetCustomData(0, MakeArrayView(values), false);
         mProxySlot = slot;
     }
 }
@@ -435,6 +551,8 @@ UTextureRenderTarget2D* ASOLTargetZoomCapture::EnsureTarget(UTextureRenderTarget
         target->RenderTargetFormat = ETextureRenderTargetFormat::RTF_RGBA16f;
         target->ClearColor = FLinearColor(0.0f, 0.0f, 0.0f, 1.0f);
         target->bAutoGenerateMips = false;
+        target->AddressX = TA_Clamp;   // The panel samples the edges; wrap would blend in the opposite edge
+        target->AddressY = TA_Clamp;
         target->InitAutoFormat(sidePx, sidePx);
         target->UpdateResourceImmediate(true);
     }
@@ -476,10 +594,12 @@ void ASOLTargetZoomCapture::UpdateVisibilityLists(const bool bStarsShown)
         {
             hidden.Add(target.Primitives[i]);
         }
-        if (target.Object.Kind == ESOLObjectKind::DroppedTarget && CombatTargetMesh != nullptr)
-        {
-            hidden.Add(CombatTargetMesh);
-        }
+    }
+    const bool bTargetIsDrop = target.Object.Kind == ESOLObjectKind::DroppedTarget;
+    if (CombatTargetMesh != nullptr
+        && SOLTargetZoomCapture::HidesDropsInEyePass(GetDropsRule(), bSplit, bTargetIsDrop, mState.Plan.Magnification))
+    {
+        hidden.Add(CombatTargetMesh);
     }
 
     // Near pass: only the target's dedicated primitives
@@ -492,6 +612,50 @@ void ASOLTargetZoomCapture::UpdateVisibilityLists(const bool bStarsShown)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns the drops rule in force (the default unless a smoke override is set)
+ESOLZoomDropsRule ASOLTargetZoomCapture::GetDropsRule() const
+{
+#if !UE_BUILD_SHIPPING
+    if (mDropsRuleOverride.IsSet())
+    {
+        return mDropsRuleOverride.GetValue();
+    }
+#endif
+    return ESOLZoomDropsRule::NeverHide;   // User decision 2026-12-03 (SDD 56 4.5.6; companions: issue #59)
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Writes this frame's exposure into the eye pass's own settings (the rest of its overrides are fixed at construction)
+void ASOLTargetZoomCapture::ApplyPassExposure()
+{
+    EyeCapture->PostProcessSettings.AutoExposureBias = static_cast<float>(WorldExposureBias());
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The manual exposure bias of the world's unbound post-process volumes over the engine default, no allocation
+double ASOLTargetZoomCapture::WorldExposureBias() const
+{
+    static const TConsoleVariableData<float>* defaultBias =
+        IConsoleManager::Get().FindTConsoleVariableDataFloat(ZOOM_DEFAULT_EXPOSURE_BIAS_CVAR);
+    const double baseBias = defaultBias != nullptr ? defaultBias->GetValueOnGameThread() : 0.0;
+    FSOLZoomExposureLayer layers[ZOOM_MAX_EXPOSURE_LAYERS];
+    int32 count = 0;
+    for (IInterface_PostProcessVolume& volume : GetWorld()->GetPostProcessVolumeIterator())
+    {
+        const FPostProcessVolumeProperties properties = volume.GetProperties();
+        if (count < ZOOM_MAX_EXPOSURE_LAYERS && properties.bIsUnbound && properties.bIsEnabled
+            && properties.Settings != nullptr)
+        {
+            layers[count].Bias = properties.Settings->AutoExposureBias;
+            layers[count].Weight = properties.BlendWeight;
+            layers[count].bOverride = properties.Settings->bOverride_AutoExposureBias;
+            ++count;
+        }
+    }
+    return SOLTargetZoomCapture::ManualExposureBias(baseBias, MakeArrayView(layers, count));
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Pushes this capture's parameters to the panel material
 void ASOLTargetZoomCapture::UpdatePanelMaterial()
 {
@@ -499,23 +663,43 @@ void ASOLTargetZoomCapture::UpdatePanelMaterial()
     {
         return;
     }
-    using namespace SOL::TargetZoomPanelParams;
-    PanelMaterial->SetTextureParameterValue(EYE_TEXTURE, EyeTarget);
-    PanelMaterial->SetTextureParameterValue(NEAR_TEXTURE, NearTarget);
-    PanelMaterial->SetScalarParameterValue(MAGNIFICATION, static_cast<float>(mState.Plan.Magnification));
-    PanelMaterial->SetScalarParameterValue(NEAR_ENABLED, mState.bNearDrawn ? 1.0f : 0.0f);
-    PanelMaterial->SetScalarParameterValue(NEAR_EXPOSURE_SCALE, ZOOM_NEAR_EXPOSURE_SCALE);
-    PanelMaterial->SetScalarParameterValue(CAPTURE_SIDE_PX, static_cast<float>(mState.CaptureSidePx));
-    PanelMaterial->SetScalarParameterValue(OCCLUDER_COUNT, static_cast<float>(mState.Occluders.Num));
+    // (the textures are set where they are created; the exposure is the one ApplyPassExposure gave the eye pass)
+    PanelMaterial->SetScalarParameterValue(mMagnificationParam, static_cast<float>(mState.Plan.Magnification));
+    PanelMaterial->SetScalarParameterValue(mNearEnabledParam, mState.bNearDrawn ? 1.0f : 0.0f);
+    PanelMaterial->SetScalarParameterValue(mNearExposureParam,
+        FMath::Exp2(EyeCapture->PostProcessSettings.AutoExposureBias));
+    PanelMaterial->SetScalarParameterValue(mCaptureSideParam, static_cast<float>(mState.CaptureSidePx));
+    PanelMaterial->SetScalarParameterValue(mOccluderCountParam, static_cast<float>(mState.Occluders.Num));
     for (int32 i = 0; i < SOL::TargetZoom::MAX_OCCLUDERS; ++i)
     {
         const FSOLZoomOccluder& disc = mState.Occluders.Discs[i];
         const bool bSet = i < mState.Occluders.Num;
-        PanelMaterial->SetVectorParameterValue(OCCLUDERS[i], bSet
+        PanelMaterial->SetVectorParameterValue(mOccluderParams[i], bSet
             ? FLinearColor(static_cast<float>(disc.DirectionPx.X), static_cast<float>(disc.DirectionPx.Y),
                 static_cast<float>(disc.EdgeDistancePx), static_cast<float>(disc.RadiusPx))
             : FLinearColor(1.0f, 0.0f, TNumericLimits<float>::Max(), 0.0f));
     }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Pushes the player's G vision grade to the panel material where it changed (every shown frame: the G load moves
+// faster than the slowest capture rate)
+void ASOLTargetZoomCapture::UpdateVisionGrade()
+{
+    const APlayerController* controller = GetWorld()->GetFirstPlayerController();
+    const ASOLShipPawn* pawn = controller != nullptr ? Cast<ASOLShipPawn>(controller->GetPawn()) : nullptr;
+    const FSOLZoomVisionGrade grade = SOLTargetZoomCapture::VisionGrade(pawn != nullptr ? pawn->GetGVisionWeight()
+        : 0.0);
+    if (PanelMaterial == nullptr || (mHasVisionGrade && grade.Saturation == mVisionGrade.Saturation
+        && grade.Tint == mVisionGrade.Tint && grade.VignetteIntensity == mVisionGrade.VignetteIntensity))
+    {
+        return;
+    }
+    mVisionGrade = grade;
+    mHasVisionGrade = true;
+    PanelMaterial->SetScalarParameterValue(mVisionSaturationParam, static_cast<float>(grade.Saturation));
+    PanelMaterial->SetVectorParameterValue(mVisionTintParam, grade.Tint);
+    PanelMaterial->SetScalarParameterValue(mVisionVignetteParam, static_cast<float>(grade.VignetteIntensity));
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -558,8 +742,9 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
     }
     mState.bShown = true;
     mState.bCapturedThisFrame = false;
+    UpdateVisionGrade();
     mState.bHasTarget = SOLTargetZoomTargets::ResolveSelected(*Targeting, *Registry, *Anchor, Sources, mState.Target);
-    UpdateProxy();
+    const int32 proxySlot = UpdateProxyVisibility();
     if (!mState.bHasTarget)
     {
         mState.View = FSOLZoomView();
@@ -591,7 +776,8 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
         SOL::TargetZoom::NEAR_CLIP_MIN_M);
 
     // Capture size and rate from the quality preset and the requested panel side
-    const int32 preset = Settings != nullptr ? Settings->GetSavedValues().QualityPreset : 3;
+    const int32 preset = mPresetOverride != INDEX_NONE ? mPresetOverride
+        : (Settings != nullptr ? Settings->GetSavedValues().QualityPreset : ZOOM_DEFAULT_PRESET);
     const int32 sidePx = CaptureSidePx(mRequestedSidePx, CaptureScale(preset));
     mState.CaptureSidePx = sidePx;
     mState.bNearDrawn = SOLTargetZoomCapture::IsNearPassDrawn(mState.Plan, mState.View, target.bHasVisual,
@@ -609,19 +795,6 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
     }
     const FQuat4d rotation = ZoomCameraRotation(lineOfSightCm, viewUp, viewRight);
 
-    // Occluder discs (split only: the unsplit eye pass shows occlusion itself), picked by pixels then capped
-    if (mState.bNearDrawn)
-    {
-        const int32 skipBody = target.Object.Kind == ESOLObjectKind::Body ? target.Object.Index : INDEX_NONE;
-        SOLTargetZoomCapture::CollectOccluders(Registry->GetRegistry().GetPositionsM(), mBodyRadiiM,
-            observerEclipticM, skipBody, mState.DistanceM, rotation, mState.View.HalfFovRad, sidePx,
-            mState.Occluders);
-    }
-    else
-    {
-        mState.Occluders = FSOLZoomOccluderSet();
-    }
-
     // Capture this frame? (rate buckets in real time, or forced)
     FSOLZoomCaptureKey key;
     key.bShown = true;
@@ -638,14 +811,46 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
     }
     mLastCaptureS = nowS;
 
-    // Render targets (created on the first capture, resized only when the side changes)
-    EyeTarget = EnsureTarget(EyeTarget, sidePx);
-    NearTarget = EnsureTarget(NearTarget, sidePx);
-    EyeCapture->TextureTarget = EyeTarget;
-    NearCapture->TextureTarget = NearTarget;
-    UpdateVisibilityLists(EyePassShowsStars(mState.Plan.Magnification, SOL::TargetZoom::STAR_MAX_MAGNIFICATION));
+    // Occluder discs (split only: the unsplit eye pass shows occlusion itself), picked by pixels then capped
+    if (mState.bNearDrawn)
+    {
+        const int32 skipBody = target.Object.Kind == ESOLObjectKind::Body ? target.Object.Index : INDEX_NONE;
+        SOLTargetZoomCapture::CollectOccluders(Registry->GetRegistry().GetPositionsM(), mBodyRadiiM,
+            observerEclipticM, skipBody, mState.DistanceM, rotation, mState.View.HalfFovRad, sidePx,
+            mState.Occluders);
+    }
+    else
+    {
+        mState.Occluders = FSOLZoomOccluderSet();
+    }
 
-    // Eye pass at the player ship, never narrower than the near field
+    // Render targets: the eye one on the first capture, the near one on the first split capture (lazily), each
+    // resized only when the side changes; the panel's texture parameters are set only when a target is created
+    UTextureRenderTarget2D* const eyeBefore = EyeTarget;
+    EyeTarget = EnsureTarget(EyeTarget, sidePx);
+    EyeCapture->TextureTarget = EyeTarget;
+    if (EyeTarget != eyeBefore && PanelMaterial != nullptr)
+    {
+        PanelMaterial->SetTextureParameterValue(mEyeTextureParam, EyeTarget);
+    }
+    if (mState.bNearDrawn)
+    {
+        UTextureRenderTarget2D* const nearBefore = NearTarget;
+        NearTarget = EnsureTarget(NearTarget, sidePx);
+        NearCapture->TextureTarget = NearTarget;
+        if (NearTarget != nearBefore && PanelMaterial != nullptr)
+        {
+            PanelMaterial->SetTextureParameterValue(mNearTextureParam, NearTarget);
+        }
+    }
+    UpdateVisibilityLists(EyePassShowsStars(mState.Plan.Magnification, SOL::TargetZoom::STAR_MAX_MAGNIFICATION));
+    if (proxySlot != INDEX_NONE)
+    {
+        PlaceProxy(proxySlot);
+    }
+
+    // Eye pass at the player ship, never narrower than the near field, with this frame's world exposure
+    ApplyPassExposure();
     SOLTargetZoomCapture::PlaceExact(*EyeCapture, eyeCm, rotation);
     EyeCapture->FOVAngle = static_cast<float>(FMath::RadiansToDegrees(2.0 * mState.Plan.EyeHalfFovRad));
     EyeCapture->CaptureSceneDeferred();

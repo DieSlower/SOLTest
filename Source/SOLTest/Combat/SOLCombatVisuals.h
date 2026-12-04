@@ -58,6 +58,9 @@ public:
     // Creates the root, the bolt Niagara component and the target instanced mesh
     ASOLCombatVisuals();
 
+    // Returns the dropped targets' instanced mesh (the target zoom's eye pass hides it while split on a drop)
+    UInstancedStaticMeshComponent* GetTargetMesh() const { return TargetMesh; }
+
     // Returns the dropped targets' mesh, or nullptr while its asset is missing (the target zoom bounds a dropped target
     // by it, SDD 56 4.6)
     const UStaticMesh* GetTargetStaticMesh() const;

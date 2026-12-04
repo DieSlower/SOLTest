@@ -30,6 +30,9 @@
 #include "Npc/SOLThrusterSmoke.h"
 #include "Ship/SOLPlayerThrusterSmoke.h"
 #include "Ship/SOLThrusterLookSmoke.h"
+#if !UE_BUILD_SHIPPING
+#include "TargetZoom/SOLTargetZoomPanelSmoke.h"
+#endif
 #include "TargetZoom/SOLTargetZoomSmoke.h"
 #include "Visuals/SOLThrusterRibbonParitySmoke.h"
 #include "Ship/SOLShipSmokeInput.h"
@@ -415,6 +418,11 @@ public:
 
     // Returns the pilot G vision post-process blend weight (verification)
     float GetGVisionBlendWeight() const;
+
+#if !UE_BUILD_SHIPPING
+    // Forces the pilot G vision weight (0..1; negative clears it, the G meter drives it again); smoke checks only
+    void SetGVisionWeightOverride(const float weight) { mGVisionWeightOverride = weight; }
+#endif
 
     // Overrides the quality preset and VR flag the hull light gating reads (verification, in memory only; a preset of
     // INDEX_NONE clears it)
@@ -1105,6 +1113,7 @@ private:
     TUniquePtr<FSOLGlossaryCropWriter> mGlossaryCropWriter; // The -SOLWriteGlossaryCrops run (SDD 33 section 9)
 #if !UE_BUILD_SHIPPING
     TUniquePtr<FSOLTargetZoomPrecisionSmoke> mSmokeZoomPrecision; // Verification-only zoom precision gate (56c)
+    TUniquePtr<FSOLTargetZoomPanelSmoke> mSmokeZoomPanel;   // Verification-only zoom capture and panel smoke (56e)
 #endif
     TOptional<bool> mSmokeSavedFocusFlush;                  // Input setting a smoke script turned off, restored at EndPlay
     FSOLShipControl mControl;                               // Control composed from the input state
@@ -1123,6 +1132,9 @@ private:
     bool mIsPlumeShown = true;                              // sol.PlayerPlume as last applied
     int32 mPlumeQualityOverride = INDEX_NONE;               // Verification override of the light gating's preset...
     bool mIsPlumeVrOverride = false;                        // ...and VR flag
+#if !UE_BUILD_SHIPPING
+    float mGVisionWeightOverride = -1.0f;                   // Smoke override of the G vision weight (negative: none)
+#endif
     FSOLSteerGateState mSteerGate;                          // Mouse steering gate: hold, toggle, last result (SDD 19)
     FSOLBoostToggle mBoost;                                 // Boost toggle (SDD 19)
     uint32 mSeenPilotResetCount = 0;                        // Ship subsystem pilot resets already applied to boost

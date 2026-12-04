@@ -211,6 +211,52 @@ Agent: `opus`, high (rendering, engine source first).
   emissive back through each pass to confirm the near alpha polarity (1 = empty) and that both passes share the
   exposure; `GetState().AppliedAngleRad` at double rounding), then the full suite, the review and the commit.
 
+**Progress (2026-12-02, second hand-back, not committed):**
+- Done: step 2 (`Tools/UI/create_target_zoom_panel_material.py` -> `M_SOLTargetZoomPanel`, UI domain, translucent; Filmic
+  port as the display curve; overlay constants `SOL::TargetZoom::PANEL_*`; new parameter names `EffectsStrength`,
+  `Opacity` for 56g) and step 5 (`TargetZoom/SOLTargetZoomPanelSmoke.{h,cpp}`, `-SOLSmokeTargetZoom`, optional
+  `-SOLZoomPanelDump=<folder>`, in ARCHITECTURE): 56 of 56 checks pass.
+- Found by the read-back and fixed: the near scene colour arrives **unexposed** (a constant `NearExposureScale` of 1 was
+  wrong as soon as the bias leaves 0): now `WorldExposureScale()` per capture (`SOLTargetZoomCapture::
+  ManualExposureScale`, test `SOLTest.TargetZoomCapture.ManualExposureScale`, written after the finding: test-after).
+  Also fixed in the capture actor: render targets clamp (`TA_Clamp`), the hidden-list capacity reserved from the real
+  count on the first capture, a smoke-only quality preset override (`SetQualityPresetOverride`, not in Shipping).
+- Confirmed by pixels: near alpha = transmittance (covered 0, empty 1); composite and occluder cut against the C++
+  distance on every pixel; 0.18 grey -> 0.4612; overlay ratios; exact placement (applied angle <= 7.9e-17 rad, also
+  0.05 degrees from render +-Z); capture side and rate per preset; no capture without a target or a request.
+- Results: `SOLTest.TargetZoom` 33 / 33; full suite 2262 run, 0 failed (one pass with the unrelated HTTP-timeout
+  warning in `Npc.TunnelFarField.NoPopsAlong`).
+- Remaining for 56e: the adversarial review (fresh `opus`, xhigh), fixes, commit.
+
+**Progress (2026-12-03, review fixes, not committed):**
+- [1] `OutputLinear` scalar replaces the dead `#if SOURCE_IN_LINEAR_SPACE` (1 = linear for a Slate brush, the default;
+  0 = display for Canvas / the smoke); 56g draws the picture as a Slate brush in the HUD shape layer (step 1 above).
+- [2] (user decision) G vision applies to the panel: both captures hold saturation 1 and tint white in their own
+  settings; the panel applies `VisionGrade(pawn G vision weight)` (tint, cos^4 vignette, AP1 saturation) to the
+  composite every shown frame; `ASOLShipPawn::SetGVisionWeightOverride` (not in Shipping) for the smoke.
+- [3] proxy `SetCustomData(..., false)`; the proxy is placed and its custom data pushed on capture frames only.
+- [4] `ApplyPassExposure` writes the world's bias, manual method and physical camera off into the eye capture's
+  settings (blend order verified); `WorldExposureBias` starts from `r.DefaultFeature.AutoExposure.Bias`; the near
+  pass's missing pre-exposure explained from engine source (SDD 56 4.5.6).
+- [5] lens flares off (show flag and intensity 0; grain intensity 0 too: both flags are fixed on in Shipping).
+- [6] `T_SOLTargetZoomPanelDefault` (1x1 linear black, alpha 1) built by the panel script; 56g's draw rule recorded.
+- [7] the smoke header's engine includes guarded; `SOLShipPawn.h` includes it only outside Shipping (a forward
+  declaration is not possible: UHT defines `~ASOLShipPawn()` in the generated file, where `TUniquePtr` needs the
+  complete type).
+- [8] parameter FNames cached; textures set only when a render target is created; the near target allocated lazily;
+  `CollectOccluders` on capture frames only; nits (unused member, script header and lambda comment, `Time` period,
+  missing-material error, `ASOLCombatVisuals::GetTargetMesh`, `BodyMaterialParams::EMISSIVE_COLOR`, the dust cvar
+  restored to its previous value, the volume assertions). Deferred to TECH_DEBT: `bHiddenInSceneCapture`, the
+  occluder cap by coverage, the two G vision details, `M_SOLHudShape`'s same dead branch.
+- [Drops] `ESOLZoomDropsRule`, a smoke-only override and the comparison (`-SOLSmokeTargetZoom -SOLZoomPanelDump=`);
+  from the contact sheet the user chose **never hide** (SDD 56 D10), now the shipped default; sharp companions are
+  issue #59.
+- Tests (test-after, written by the implementer against the SDD text): `SOLTest.TargetZoomCapture.
+  ManualExposureScale` extended (the base bias), `VisionGrade` and `DropsRule` new. Results: `SOLTest.TargetZoom`
+  35 / 35; full suite 2264 run, 0 failed (the unrelated HTTP-timeout warning in `Npc.TunnelFarField.NoPopsAlong`); `-SOLSmokeTargetZoom` 67 / 67 (the first run's one failure was a meaningless
+  check, the eye pass of a split Mars being black space; dropped, the "G vision 1" parity run covers it).
+- Remaining for 56e: commit.
+
 ### 56f: NPC forced mesh tier and reserved pool slot
 
 Agent: `opus`, high (Mass processors, budgets).
@@ -234,9 +280,15 @@ Agent: `opus`, high (Mass processors, budgets).
 
 Agent: `sonnet`, medium (one class, existing kit).
 
-1. `ASOLFlightHud::DrawTargetZoom`: `PanelRect` from the HUD's `mUiScale`; first verify against the HUD code whether a
-   Canvas tile lands beneath the Slate shape layer's frame lines (else draw the picture as a brush in that layer's paint
-   before its glow lines) and report; the picture with the panel MID (eye and near targets, magnification, occluder discs, effect strength from `mShapeStrength`), the hologram card
+1. `ASOLFlightHud::DrawTargetZoom`: `PanelRect` from the HUD's `mUiScale`. **Path decided in the 56e review fix:
+   the picture is a Slate brush in the HUD's shape layer (`SSOLHudShapeLayer` paint, before its glow lines)**, as
+   every existing HUD panel and material draw (backings `MakeBox`, shapes `MakeCustomVerts` with `M_SOLHudShape`;
+   Canvas is used only for text), with the panel MID's `OutputLinear` at its default 1 (Slate sRGB-encodes after the
+   material). Draw it only while there is a target and a capture exists for the current key (`GetState().bHasTarget`
+   and `GetEyeTarget()` set; a change of target, plan or size forces a capture on that same tick), else the frame
+   alone (56g: prefer an explicit state flag, e.g. a capture exists for the current key, since `Tick` can return before
+   capturing on a degenerate render distance and leave the last picture). Verify on screen that the picture
+   matches the display read-back of the smoke (the 56e smoke reads the Canvas path, `OutputLinear` 0); the picture with the panel MID (eye and near targets, magnification, occluder discs, effect strength from `mShapeStrength`), the hologram card
    frame on the shape layer, `AddHudAvoidBox`, the 0.2 s draw-in / draw-out on select / clear; hidden per Q3.
 2. Smoke: panel rect at 1280x720, 1920x1080, 2560x1440 equals `PanelRect`; no overlap with the speed card at HudScale 1
    (HudScale 2 at 720p reported); panel absent without a target, on the map, in menus, in the warp, HUD hidden.
