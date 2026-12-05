@@ -29,6 +29,9 @@ namespace SOLNpcStatsText
         int32 Mesh = 0;
         bool bInstancedBudgetBound = false;   // The fixed hull pool limits the hull tier (marked "(budget)", SDD 54 Q6)
         bool bMeshBudgetBound = false;        // The fixed mesh pool limits the mesh tier
+        bool bZoomSlotReserved = false;       // A zoom target reserves one mesh pool slot this frame (alive and in
+                                              // space; marked "(1 zoom)": the
+                                              // others' budget is one less, SDD 56 4.7)
         int32 Awake = 0;
         int32 TierChanges = 0;
         bool bCombat = true;

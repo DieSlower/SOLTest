@@ -253,6 +253,29 @@ namespace SOLNpcScale
     SOLTEST_API double BudgetedRadiusM(TConstArrayView<double> distancesM, double nominalRadiusM,
         double hysteresisFraction, int32 budget, TArray<double>& scratch);
 
+    // Returns the mesh budget of the ships other than a held zoom target (SDD 56 4.7): the target owns one pool slot,
+    // so max(0, min(meshBudget - 1, SOL::NPC_MESH_POOL_SIZE - 1)) while one is held, else max(0, meshBudget)
+    SOLTEST_API int32 ZoomMeshBudget(int32 meshBudget, bool bZoomTargetHeld);
+
+    // Returns whether a zoom target reserves its pool slot this frame (SDD 56 4.7): its entity exists, it is alive and
+    // its rail is in space (not docked or parked); otherwise nothing is drawn and the others keep the whole budget
+    SOLTEST_API bool IsZoomSlotReserved(bool bEntityActive, bool bAlive, bool bRailInSpace);
+
+    // Returns whether the zoom target's cached state fragment pointer may be reused without a new entity lookup (SDD 56
+    // 4.7): one is cached for the current target and its archetype has had no entity removed or moved since the lookup
+    // (FMassArchetypeVersionedHandle::IsUpToDate; any removal, also another ship's, can relocate it in its chunk)
+    SOLTEST_API bool IsZoomStateCacheValid(bool bHasCachedState, int32 cachedNpc, int32 targetNpc,
+        bool bArchetypeUpToDate);
+
+    // Returns an NPC's index in its entity table (SDD 56 4.7): a lane ship (npc in [battle, battle + lane)) in the lane
+    // table (bOutLane true); a battle ship at npc and a cluster ship at npc - lane in the other table; INDEX_NONE for a
+    // negative index. The caller checks the result against the table's size
+    SOLTEST_API int32 NpcEntityTableIndex(int32 npcIndex, int32 battleCount, int32 laneCount, bool& bOutLane);
+
+    // Returns the index of element in the array [first, first + count) of strideBytes-sized elements, INDEX_NONE when
+    // it lies outside or a pointer is null (one address range test, no per-element work)
+    SOLTEST_API int32 IndexInArray(const void* element, const void* first, int32 count, SIZE_T strideBytes);
+
     // Returns the value that would sit at index nth (clamped into range) if values were sorted ascending; quickselect,
     // linear on average, reorders values. Returns 0 for an empty array
     SOLTEST_API double SelectNth(TArray<double>& values, int32 nth);

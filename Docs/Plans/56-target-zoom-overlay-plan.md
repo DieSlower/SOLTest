@@ -276,6 +276,126 @@ Agent: `opus`, high (Mass processors, budgets).
    and budget tests (`SOLTest.NpcScaleMath.*`, `SOLTest.Npc.*`), `-SOLSmokeNpcPixel`, `-SOLSmokeNpcTraffic`; NPC update
    delta with a forced Far target at most 0.01 ms (A/B). Review; fixes; commit.
 
+**56f progress (2026-12-04):**
+- **Step 0 decision: the fallback, as a hybrid.** A Far target stays Far and is placed from its rail in double. A
+  Mid or Full target stays in the CPU list with its render tier forced to Mesh. Promotion was rejected because
+  `SelectChunk` and `LaneShipAiTier` demote every frame, and a CPU-tier ship holds its lane slot's blocks and keeps
+  its column active (`mSlotCpuShips`, `mColumnCpuShips`). The parked-bucket ensure and the Far chunk cull are also in
+  the way. Reasons, design and expected cost are in SDD 56 4.7 "Step 0 decision" and "As built".
+- **Step 1 built:**
+  - The subsystem: `SetZoomTargetNpc`, `GetZoomTargetShip`, `GetZoomTargetCpuIndex`, `SetZoomTargetPoolComponent` (now
+    `SetZoomTargetPlacement`, review fixes below),
+    `GetZoomTargetPoolComponent`, `GetZoomTargetPlacedNpc` and `GetShipPositionM`, with `mNonLaneEntities` so every NPC
+    index maps to its entity.
+  - The tier processor: `FFrameInputs::ZoomState`, one address range test per chunk, an Evaluate split, a Select
+    force to Mesh and the Collect index.
+  - `SOLNpcScale::ZoomMeshBudget`, and `SOL::NPC_MESH_POOL_SIZE` moved to `SOLConstants.h`.
+  - The visuals place the target first in its faction's order. The stats line shows "(1 zoom)".
+  - The resolver frames a ship by its pool mesh's `HullBounds`, in the same frame as the placement.
+  - The capture sets the target every shown tick and clears it in `Release`.
+- **Step 2 built:** `USOLZoomNpcSmokeTarget` and `FSOLTargetZoomNpcSmoke` (`-SOLSmokeTargetZoom -SOLZoomNpc`;
+  `-SOLZoomNpcAB` for the 1M A/B), with registration in the smoke only (not in Shipping).
+- **Tests:** `SOLTest.NpcScaleMath.ZoomMeshBudget`, `SOLTest.NpcStatsText.OverlayZoomMark` and the ship cases of
+  `SOLTest.TargetZoomTargets.Bounds` (the old "Ship: snapshot radius with a box" case was replaced). Honest status:
+  they were written by the implementer itself (not by a separate agent against the spec, as the TDD rule asks),
+  before the code, but never run red (the build was mid-edit). The tier, visuals and resolver wiring are covered by the
+  smoke (test-after; no Mass unit test).
+- **Step 3 smoke `-SOLSmokeTargetZoom -SOLZoomNpc`: 26 / 26.** The run uses RenderHysteresis 0, so the budget is exact.
+  At the default hysteresis 0.1 the first run showed 27-28 others, so the claim for default settings is "at most 31".
+  Only battle ships were targeted. A lane ship (in space, docked, parked), a dead Full target and a target beyond
+  1e6 km were not exercised.
+- Re-validated: `SOLTest.NpcScaleMath` 36 / 36, `SOLTest.NpcStatsText` 12 / 12, `SOLTest.Npc.` 33 (1 known warning,
+  `TunnelFarField.NoPopsAlong`), `SOLTest.TargetZoomTargets` 8 / 8, `SOLTest.TargetZoom` 35 / 35,
+  `SOLTest.TargetZoomCapture` 8 / 8.
+  - Smokes: `-SOLSmokeNpcPixel` 20 / 20, `-SOLSmokeNpcTraffic` 21 / 21, `-SOLSmokeTargetZoom` (56e panel) 67 / 67.
+  - Full suite: 2266 run, 0 failed (the same known warning).
+  - The three new tests were written by this agent before the code but never run red; the build was mid-edit.
+  - Battle at the centre without a target: 32 meshes, budget bound.
+  - Target outside the mesh radius and target inside it: the target's pool mesh is drawn every frame (80 of 80) and
+    the others hold exactly 31.
+  - 17 km (Full), 172 km (Mid) and 197,481 km (Far, rail-placed, CPU index none): the pool mesh is drawn every frame
+    (140 of 140) where the subsystem placed it. The resolver frames the ship by the mesh's box half diagonal, and the
+    near pass covers the panel centre (coverage 1.0).
+  - Release on panel hide, held again when shown, release on clear.
+- **Pre-existing bug fixed (found by this smoke):** the budgeted radii were taken from the double distances, but
+  Select compares the float `state.DistanceM`. The next ship could round in, one over the budget (33 meshes at
+  `MeshBudget` 32 with hysteresis 0). Evaluate now stages the float distance.
+- **Re-measurement after the lookup fix (2026-12-04, SDD 56 4.7 "Re-measurement after the fix"): INCONCLUSIVE, not a
+  PASS.**
+  - Setup: four A/B runs (800 pairs) and one A/A control (200 pairs), 1M ships, clock and player pinned.
+  - Deterministic added work inside the timer: 0.0073 ms. The parts are the reservation's one cold lookup at 0.0047,
+    three cache hits at 0.0008 and `UpdateZoomTargetShip` at 0.0018, each CI under +-0.0001 ms. Before the fix it was
+    0.0145 ms.
+  - NPC update delta: +0.0096 ms (95% CI +0.0024..+0.0169). The A/A control gives +0.0082 (-0.0061..+0.0229). The CI
+    does not support a PASS, and tightening it would take about 50 runs.
+  - The pool-mesh placement costs +0.016 ms outside the timer.
+  - `slotRange` and `evaluateRange` keep their counters in registers (DLL disassembly).
+  - Gate: ACCEPTED by the user (2026-12-04) on the deterministic scoped cost of 0.0073 ms; the whole-timer delta stays
+    unresolved within noise (TECH_DEBT).
+  - Remaining: review done, fixes applied; commit next.
+- **First Insights measurement (2026-12-04, before the fix, history): the 0.01 ms gate FAILED.**
+  - Five runs at 1M ships, clock and player pinned, analysed in two batches (600 and 400 ABAB block pairs).
+  - The held Far target adds five cold Mass entity lookups and the rail work: +0.0145 ms in deterministic scopes inside
+    the NPC timer, each CI under +-0.0001 ms. The FAIL rests on these.
+  - The NPC update delta is +0.016 ms (95% CI +0.006..+0.026, straddling the gate). The A/A control gives +0.002
+    (-0.011..+0.014) ms. The smoke's own check failed in 3 of the 5 runs.
+  - Evaluate, Select and Collect do not change.
+  - The visuals' pool-mesh placement costs +0.018 ms outside the NPC timer.
+  - No target, against a HEAD worktree build: no regression within +-0.01 ms. The range lambdas are not inlined
+    (TECH_DEBT).
+  - Proposed fix (user's call): two lookups at most per held frame.
+- **Earlier frame-level A/B (`-SOLZoomNpcAB`, 1M ships, a Far cluster ship, alternating 30-frame blocks, 1,620 frames
+  per mode): could not resolve the gate (superseded by the Insights measurement above).**
+  - Median NPC update deltas over eight runs: +0.0130, +0.0100, +0.0272, +0.0048, +0.0040, -0.0097, +0.0123 and
+    +0.0423 ms (mean +0.0130).
+  - The A/A control (`-SOLZoomNpcABControl`, no target in either mode) over five runs: -0.0074, -0.0101, -0.0351,
+    -0.0030 and +0.0317 ms (mean -0.0048, spread about +-0.035 ms).
+  - The net estimate is about +0.018 ms, but within the noise.
+  - Isolated per-call timings of the target's game-thread work: rail point 0.04-0.10 us, rail motion 0.10-0.23 us,
+    entity lookup plus rail 0.14-0.24 us, so the deterministic added work is about 1 us per frame.
+  - The Collect phase delta in the smoke's stats (+0.004 to +0.008 ms) is the lookups and `UpdateZoomTargetShip`
+    counted in that phase; the `Collect` trace scope itself does not move (Insights, above).
+  - The always-on cost and the redraw were measured in Insights (above).
+- **Finding for the review: hull framing radius.** The drawn pool meshes are the thruster plume meshes (SDD 51), whose
+  bounds include the plume section. `HullBounds` of the drawn mesh therefore frames 19.8565 m (faction 0) and 22.8427 m
+  (faction 1), not the placeholder 17.2337 / 16.9865 m in SDD 56 4.6. The faction 1 bounds centre also sits 2.5 m off
+  the ship point. This follows the SDD wording ("the drawn hull's mesh bounds"). Whether to frame by the plain hull
+  instead is the user's call.
+- **Review fixes (2026-12-04, after the adversarial review):**
+  - **Framing (user decision): the plain hull.** `SOLTargetZoomTargets::NpcHullFraming` frames by
+    `PlainHullMeshes[faction]`'s bounds through the pool component at true scale (17.2337 m faction 0, 16.9865 m
+    faction 1, whatever `sol.NpcPlumes` draws); the drawn extent comes from the drawn (plume) mesh (19.8565 m and
+    25.3427 m measured, the latter with the 2.5 m centre offset), so the near clip never cuts the glow or puffs.
+  - **Float budget staging (user decision: kept)** with a red-proven regression test, and the hysteresis ulp step in
+    `BudgetedRadiusM` (review finding 6: the budget is exact for kept meshes too, also red-proven in its test).
+  - **Beyond 1e6 km** the reserved mesh is placed through the bodies' placement (`BodyPlacement`, pulled in and scaled),
+    and the resolver takes that render scale: at 1e7 km scale 0.123, at 1e8 km 0.0146, |centre| at most 1.17e11 cm (UE's
+    limit 4.40e12 cm). The rendered proof is the near pass covering the panel centre at 1e7 km (6.1 capture px,
+    coverage 1.0); at 1e8 km the hull is 0.61 px, the near pass is skipped (Q10) and there is no rendered
+    confirmation. The smoke's aim check (0 px) only shows that the placement and the resolver agree from the capture
+    eye. The plume material's look on the scaled mesh is unchecked.
+  - **Reservation:** a dead, docked or parked target reserves nothing (no forced Mesh tier, no budget cut, not placed),
+    decided once before Evaluate (`UpdateZoomReservation`, `SOLNpcScale::IsZoomSlotReserved`). `UpdateZoomTargetShip`
+    takes the rail path only for a Far state. `mStats.Mesh` is documented (includes a CPU-tier target, excludes a Far
+    one).
+  - Smoke placement tolerance 2,000 -> 300 cm (measured 0.000 cm at the plain hull centre), one battle target per
+    faction, framing expected from fixed values, new 1e7 km and 1e8 km rides with world-bound, render-scale and aim
+    checks. The `const_cast` is gone, the multi-line function headers are single-line, the SDD 4.7 drift is fixed.
+  - Recorded in `TECH_DEBT.md` (not done): `mNonLaneEntities` memory, the Mid to Far demotion snap. The old item "a Far
+    target's mesh at true render cm" was removed (fixed).
+  - **New tests in this round** (written by the fixing agent, after the code): `SOLTest.NpcScaleMath.BudgetFloatStaging`
+    and `.BudgetKeepUlp` (each runs the old formula in the same test and asserts it admits b + 1, the red proof),
+    `SOLTest.NpcScaleMath.ZoomIndexArithmetic` (entity table index, address range test, reservation rule) and
+    `SOLTest.TargetZoomTargets.NpcHullFraming` (the real hull dimensions). The dead, docked and parked paths are
+    covered only by the pure reservation test (the smoke runs with combat off and targets battle ships).
+  - **Results:** `SOLTest.NpcScaleMath` 39 / 39, `SOLTest.TargetZoom` 36 / 36, `SOLTest.NpcStatsText` 12 / 12,
+    `SOLTest.Npc.` 33 (1 known warning); full suite 2270 run, 0 failed (the same known warning).
+    `-SOLSmokeTargetZoom -SOLZoomNpc` 43 / 43, `-SOLSmokeNpcPixel` 20 / 20, `-SOLSmokeNpcTraffic` 21 / 21,
+    `-SOLSmokeTargetZoom` (56e panel) 67 / 67.
+  - **The 0.01 ms gate:** FAILED before the lookup fix (+0.0145 ms from five cold entity lookups). After the fix
+    (one lookup) it is INCONCLUSIVE: 0.0073 ms deterministic, with a whole-timer CI up to +0.0169 ms. See SDD 56 4.7.
+- Remaining: the user's decision on accepting the gate at the re-measured cost, then commit.
+
 ### 56g: HUD panel (layout, frame, picture)
 
 Agent: `sonnet`, medium (one class, existing kit).

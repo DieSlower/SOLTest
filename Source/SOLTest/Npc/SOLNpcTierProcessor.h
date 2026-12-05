@@ -129,6 +129,12 @@ public:
         TConstArrayView<double> GroupCloseRailS;      // 5.4; NaN = none, so its ships are docked); empty = no network,
                                                       // every lane ship in space. A docked lane ship is never promoted
                                                       // and a promoted one is demoted at once (LaneShipAiTier, P2)
+        const FSOLNpcStateFragment* ZoomState = nullptr; // The zoom target's state fragment for this pass (SDD 56
+                                                      // 4.7; nullptr: none, or no slot reserved this frame: dead,
+                                                      // docked or parked), found by a per-chunk address range test:
+                                                      // Evaluate keeps its distance out of the budget list, Select
+                                                      // forces a CPU-tier one to the Mesh render tier, Collect notes
+                                                      // its CPU list index
     };
 
     // Sets the pass and inputs of the next run
@@ -158,6 +164,9 @@ public:
 
     // Returns the ships evaluated (awake) by the last Evaluate pass
     int32 GetEvaluatedCount() const { return mEvaluated; }
+
+    // Returns the zoom target's index in the CPU ship list of the last Collect pass (INDEX_NONE: none, or Far)
+    int32 GetZoomCpuIndex() const { return mZoomCpuIndex; }
 
 protected:
 
@@ -198,6 +207,10 @@ private:
     // Returns whether a chunk takes part this frame: already CPU-simulated, or a candidate group with an awake ship
     bool IsChunkActive(const FMassExecutionContext& context) const;
 
+    // Returns the zoom target's entity index in a chunk view, INDEX_NONE when the chunk does not hold it (one address
+    // range test per chunk, no per-entity work)
+    int32 ZoomIndexIn(const FChunkView& view) const;
+
     // Records one chunk's view (serial chunk walk; the passes then run over mChunks with ParallelFor)
     void AddChunkView(FMassExecutionContext& context, bool bCollect);
 
@@ -227,4 +240,5 @@ private:
     int32 mTierChanges = 0;
     int32 mEvaluated = 0;
     int32 mBudgetDistanceCount = 0;
+    int32 mZoomCpuIndex = INDEX_NONE;           // Collect: the zoom target's CPU list index
 };

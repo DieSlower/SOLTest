@@ -2009,6 +2009,15 @@ namespace SOL
         // -SOLZoomPanelDump=<folder> writes the panels as PNG
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM = TEXT("SOLSmokeTargetZoom");
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_DUMP = TEXT("SOLZoomPanelDump=");
+        // With -SOLSmokeTargetZoom: runs the NPC ship part instead (SDD 56 4.7, part 56f): a smoke-only targetable
+        // returns {Ship, NpcIndex}; a 500-ship battle at MeshBudget 32 (target never denied, the others hold 31), the
+        // target at 17 km, 172 km, 197,481 km, 1e7 km and 1e8 km (its pool mesh every frame, framed by its plain
+        // hull, aimed exactly; pulled in like a body beyond 1e6 km), release on hide and on clear; -SOLZoomNpcAB instead spawns 1M ships and logs the NPC update A/B with a
+        // forced Far target
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_NPC = TEXT("SOLZoomNpc");
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_NPC_AB = TEXT("SOLZoomNpcAB");
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_NPC_AB_CONTROL = TEXT("SOLZoomNpcABControl"); // With
+                                                    // -SOLZoomNpcAB: no target in either mode (the A/A noise floor)
         inline constexpr const TCHAR* SMOKE_RIBBON_PARITY = TEXT("SOLSmokeRibbonParity");
         // With -SOLSmokeRibbonParity: the R10 flame seam sweep instead of the parity sweep (NPC and player flames at the
         // pixel-floor distances, side / oblique / chase / front views, the burn states and a turn; SDD 51 51e3)
@@ -2751,6 +2760,10 @@ namespace SOL
     inline constexpr double NPC_SHIP_DOT_FULL_PX = 2.0;                // ...its dot fades in linearly to full here
     inline constexpr double NPC_HULL_DOT_PX = 4.0;                     // Instanced hull above this size, else a dot
     inline constexpr double NPC_MESH_MIN_PX = 16.0;                    // Full mesh above this size, else a hull
+    inline constexpr int32 NPC_MESH_POOL_SIZE = 256;                   // Mesh pool components (ASOLNpcVisuals; even
+                                                                       // slots faction 0, odd faction 1): the hard
+                                                                       // limit behind MeshBudget (SDD 54 Q6); a held
+                                                                       // zoom target owns one (SDD 56 4.7)
     inline constexpr double NPC_HULL_BOUNDING_DIAMETER_M = 34.467;     // Bounding diameter of the placeholder hulls
                                                                        // (the 12 x 12 x 30 m cone's box diagonal)
     inline constexpr double NPC_POINT_RASTER_MIN_DEVICE_PX = 1.0;      // A drawn dot is never under this many device

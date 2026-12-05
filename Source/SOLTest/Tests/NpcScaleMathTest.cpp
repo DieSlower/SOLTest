@@ -3,12 +3,15 @@
 * Copyright © 2026 Acid Rain Studios LLC
 */
 
+#include "Npc/SOLNpcFragments.h"
 #include "Npc/SOLNpcPixelMath.h"
 #include "Npc/SOLNpcScaleMath.h"
 #include "Traffic/SOLLaneNetworkMath.h"
 
 #include "Tests/SOLTestHelpers.h"
 
+#include "MassEntityManager.h"
+#include "MassEntityView.h"
 #include "Misc/AutomationTest.h"
 
 #include <limits>
@@ -2449,6 +2452,274 @@ bool FSOLNpcScaleRenderTierRadiiTest::RunTest(const FString& /*parameters*/)
     TestNearlyEqual(TEXT("NaN hull radius reads as 0"), HandOverStartM(nan, d, f, 1.0), onePxM, 1.0e-9);
     TestNearlyEqual(TEXT("Negative hull radius reads as 0"), HandOverStartM(-5.0, d, f, 1.0), onePxM, 1.0e-9);
     TestEqual(TEXT("Bad focal: the hull radius alone"), HandOverStartM(8000.0, d, nan, 1.0), 8000.0);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLNpcScaleZoomMeshBudgetTest, "SOLTest.NpcScaleMath.ZoomMeshBudget",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Issue #56 (part 56f), written before the code against SDD 56 4.7 item 3: while a zoom target is held it owns one
+// pool slot, so the other ships' mesh budget is max(0, min(MeshBudget - 1, pool - 1)); without one the budget is the
+// option as before (never negative). The pool is a hard 256-component limit
+bool FSOLNpcScaleZoomMeshBudgetTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLNpcScale::ZoomMeshBudget;
+    TestEqual(TEXT("Pool size"), SOL::NPC_MESH_POOL_SIZE, 256);
+    TestEqual(TEXT("Default 32, no target"), ZoomMeshBudget(32, false), 32);
+    TestEqual(TEXT("Default 32, target held: 31 for the others"), ZoomMeshBudget(32, true), 31);
+    TestEqual(TEXT("1, target held"), ZoomMeshBudget(1, true), 0);
+    TestEqual(TEXT("0, target held: still 0 (the target keeps its slot)"), ZoomMeshBudget(0, true), 0);
+    TestEqual(TEXT("0, no target"), ZoomMeshBudget(0, false), 0);
+    TestEqual(TEXT("Negative, no target: 0"), ZoomMeshBudget(-5, false), 0);
+    TestEqual(TEXT("Negative, target held: 0"), ZoomMeshBudget(-5, true), 0);
+    TestEqual(TEXT("Whole pool, target held: pool - 1"), ZoomMeshBudget(256, true), 255);
+    TestEqual(TEXT("Above the pool, target held: pool - 1"), ZoomMeshBudget(1000, true), 255);
+    TestEqual(TEXT("Whole pool, no target: unchanged"), ZoomMeshBudget(256, false), 256);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLNpcScaleBudgetFloatStagingTest, "SOLTest.NpcScaleMath.BudgetFloatStaging",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+namespace
+{
+    //////////////////////////////////////////////////////////////////////////
+    // Counts the ships Select would promote to the mesh tier at radius r: their float distance (state.DistanceM)
+    int32 NpcScaleAdmittedMeshes(TConstArrayView<double> distancesM, const double radiusM, const double hysteresis,
+        const SOLNpcScale::ERenderTier current)
+    {
+        int32 admitted = 0;
+        for (const double distanceM : distancesM)
+        {
+            const double selectM = static_cast<double>(static_cast<float>(distanceM));
+            admitted += SOLNpcScale::SelectRenderTier(current, selectM, radiusM, 1.0e9, hysteresis)
+                == SOLNpcScale::ERenderTier::Mesh ? 1 : 0;
+        }
+        return admitted;
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Issue #56 (part 56f review): Evaluate stages the float distance Select compares. A list whose (b+1)-th distance
+// rounds down in float admits b + 1 meshes when the radius comes from the double distances (the old staging, kept here
+// as the red proof) and at most b from the float ones
+bool FSOLNpcScaleBudgetFloatStagingTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLNpcScale::BudgetedRadiusM;
+    constexpr int32 budget = 3;
+    const double roundsDownM = 1000.00001;
+    TestTrue(TEXT("Precondition: the 4th distance rounds down in float"),
+        static_cast<double>(static_cast<float>(roundsDownM)) < roundsDownM);
+    const TArray<double> doubleM = { 100.0, 200.0, 300.0, roundsDownM, 5000.0 };
+    TArray<double> floatM;
+    for (const double distanceM : doubleM)
+    {
+        floatM.Add(static_cast<double>(static_cast<float>(distanceM)));
+    }
+    TArray<double> scratch;
+    const double oldRadiusM = BudgetedRadiusM(doubleM, 1.0e6, 0.0, budget, scratch);
+    const double newRadiusM = BudgetedRadiusM(floatM, 1.0e6, 0.0, budget, scratch);
+    TestEqual(TEXT("Double staging (old): b + 1 admitted, one over the budget"),
+        NpcScaleAdmittedMeshes(doubleM, oldRadiusM, 0.0, SOLNpcScale::ERenderTier::Instanced), budget + 1);
+    TestEqual(TEXT("Float staging: exactly b admitted"),
+        NpcScaleAdmittedMeshes(doubleM, newRadiusM, 0.0, SOLNpcScale::ERenderTier::Instanced), budget);
+    TestEqual(TEXT("Float staging, ships already meshes (h 0): b kept"),
+        NpcScaleAdmittedMeshes(doubleM, newRadiusM, 0.0, SOLNpcScale::ERenderTier::Mesh), budget);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLNpcScaleBudgetKeepUlpTest, "SOLTest.NpcScaleMath.BudgetKeepUlp",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Issue #56 (part 56f review finding 6): with hysteresis above 0 a kept mesh stays up to radius * (1 + h); where
+// s[b] / (1 + h) * (1 + h) rounds above s[b] the radius steps down an ulp, so the ship at s[b] is out and the budget
+// is exact for ships that are already meshes too (the unstepped radius admits b + 1, the red proof)
+bool FSOLNpcScaleBudgetKeepUlpTest::RunTest(const FString& /*parameters*/)
+{
+    constexpr double hysteresis = 0.1;
+    constexpr int32 budget = 3;
+    const double keepScale = 1.0 + hysteresis;
+    double nthM = 0.0;
+    for (int32 step = 0; step < 100000 && nthM == 0.0; ++step)
+    {
+        const double candidateM = static_cast<double>(static_cast<float>(100.0 + step * 0.013));
+        nthM = candidateM / keepScale * keepScale > candidateM ? candidateM : 0.0;
+    }
+    if (!TestTrue(TEXT("A distance whose radius rounds up through the keep scale exists"), nthM > 0.0))
+    {
+        return false;
+    }
+    const TArray<double> distancesM = { 10.0, 20.0, 30.0, nthM, nthM * 4.0 };
+    TArray<double> scratch;
+    const double radiusM = SOLNpcScale::BudgetedRadiusM(distancesM, 1.0e6, hysteresis, budget, scratch);
+    TestTrue(TEXT("The radius times the keep scale is at most s[b]"), radiusM * keepScale <= nthM);
+    TestTrue(TEXT("One ulp below s[b] / (1 + h) at most"), radiusM < nthM / keepScale);
+    TestEqual(TEXT("Unstepped radius (old): b + 1 kept meshes"), NpcScaleAdmittedMeshes(distancesM,
+        nthM / keepScale, hysteresis, SOLNpcScale::ERenderTier::Mesh), budget + 1);
+    TestEqual(TEXT("Stepped radius: b kept meshes"), NpcScaleAdmittedMeshes(distancesM, radiusM, hysteresis,
+        SOLNpcScale::ERenderTier::Mesh), budget);
+    TestTrue(TEXT("New ships: at most b promoted"), NpcScaleAdmittedMeshes(distancesM, radiusM, hysteresis,
+        SOLNpcScale::ERenderTier::Instanced) <= budget);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLNpcScaleZoomIndexTest, "SOLTest.NpcScaleMath.ZoomIndexArithmetic",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Issue #56 (part 56f review, written after the code): the NPC index to entity table map (battle ships, then lane
+// ships in their own table, then cluster ships after the battle ships), the address range test the tier processor
+// finds the zoom target with, and the slot reservation rule (alive and in space)
+bool FSOLNpcScaleZoomIndexTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLNpcScale::NpcEntityTableIndex;
+    constexpr int32 battle = 10;
+    constexpr int32 lane = 5;
+    constexpr int32 cluster = 7;
+    bool bLane = true;
+    TestEqual(TEXT("First battle ship"), NpcEntityTableIndex(0, battle, lane, bLane), 0);
+    TestFalse(TEXT("...in the other table"), bLane);
+    TestEqual(TEXT("Last battle ship"), NpcEntityTableIndex(battle - 1, battle, lane, bLane), battle - 1);
+    TestEqual(TEXT("First lane ship"), NpcEntityTableIndex(battle, battle, lane, bLane), 0);
+    TestTrue(TEXT("...in the lane table"), bLane);
+    TestEqual(TEXT("Last lane ship"), NpcEntityTableIndex(battle + lane - 1, battle, lane, bLane), lane - 1);
+    TestTrue(TEXT("...in the lane table "), bLane);
+    TestEqual(TEXT("First cluster ship: after the battle ships"), NpcEntityTableIndex(battle + lane, battle, lane,
+        bLane), battle);
+    TestFalse(TEXT("...in the other table "), bLane);
+    TestEqual(TEXT("Last cluster ship"), NpcEntityTableIndex(battle + lane + cluster - 1, battle, lane, bLane),
+        battle + cluster - 1);
+    TestEqual(TEXT("Negative: none"), NpcEntityTableIndex(-1, battle, lane, bLane), INDEX_NONE);
+    TestFalse(TEXT("Negative: not a lane ship"), bLane);
+    TestEqual(TEXT("No lane ships: a cluster ship follows the battle ships"), NpcEntityTableIndex(12, battle, 0,
+        bLane), 12);
+    TestEqual(TEXT("No battle ships: the first ship is a lane ship"), NpcEntityTableIndex(0, 0, lane, bLane), 0);
+    TestTrue(TEXT("No battle ships: lane table"), bLane);
+
+    // Every index maps once, inside its table
+    TArray<int32> laneHits;
+    TArray<int32> otherHits;
+    laneHits.Init(0, lane);
+    otherHits.Init(0, battle + cluster);
+    bool bAllInRange = true;
+    for (int32 npc = 0; npc < battle + lane + cluster; ++npc)
+    {
+        const int32 index = NpcEntityTableIndex(npc, battle, lane, bLane);
+        TArray<int32>& hits = bLane ? laneHits : otherHits;
+        bAllInRange &= hits.IsValidIndex(index);
+        if (hits.IsValidIndex(index))
+        {
+            ++hits[index];
+        }
+    }
+    TestTrue(TEXT("Every NPC index lands inside its table"), bAllInRange);
+    TestTrue(TEXT("Each lane slot once"), !laneHits.ContainsByPredicate([](const int32 hit) { return hit != 1; }));
+    TestTrue(TEXT("Each other slot once"), !otherHits.ContainsByPredicate([](const int32 hit) { return hit != 1; }));
+
+    // The address range test over an array of fragments
+    struct FElement
+    {
+        double Values[5];
+    };
+    FElement elements[8] = {};
+    using SOLNpcScale::IndexInArray;
+    TestEqual(TEXT("First element"), IndexInArray(&elements[0], elements, 8, sizeof(FElement)), 0);
+    TestEqual(TEXT("Last element"), IndexInArray(&elements[7], elements, 8, sizeof(FElement)), 7);
+    TestEqual(TEXT("One past the end"), IndexInArray(elements + 8, elements, 8, sizeof(FElement)), INDEX_NONE);
+    TestEqual(TEXT("Before the first"), IndexInArray(&elements[0], elements + 1, 7, sizeof(FElement)), INDEX_NONE);
+    TestEqual(TEXT("Null element"), IndexInArray(nullptr, elements, 8, sizeof(FElement)), INDEX_NONE);
+    TestEqual(TEXT("Null array"), IndexInArray(&elements[0], nullptr, 8, sizeof(FElement)), INDEX_NONE);
+    TestEqual(TEXT("Empty array"), IndexInArray(&elements[0], elements, 0, sizeof(FElement)), INDEX_NONE);
+
+    // The slot is reserved only for a ship that exists, is alive and is in space
+    using SOLNpcScale::IsZoomSlotReserved;
+    TestTrue(TEXT("Alive in space: reserved"), IsZoomSlotReserved(true, true, true));
+    TestFalse(TEXT("Not created: free"), IsZoomSlotReserved(false, true, true));
+    TestFalse(TEXT("Dead: free"), IsZoomSlotReserved(true, false, true));
+    TestFalse(TEXT("Docked or parked: free"), IsZoomSlotReserved(true, true, false));
+
+    // The cached state pointer is reused only for the same target while its archetype is unchanged (test-after, the
+    // held-frame lookup cut after the 56f measurement)
+    using SOLNpcScale::IsZoomStateCacheValid;
+    TestTrue(TEXT("Cached, same target, archetype unchanged: reuse"), IsZoomStateCacheValid(true, 7, 7, true));
+    TestFalse(TEXT("Archetype changed (a move or removal): look up"), IsZoomStateCacheValid(true, 7, 7, false));
+    TestFalse(TEXT("Nothing cached: look up"), IsZoomStateCacheValid(false, 7, 7, true));
+    TestFalse(TEXT("Another target: look up"), IsZoomStateCacheValid(true, 7, 8, true));
+    TestFalse(TEXT("No target: no reuse"), IsZoomStateCacheValid(true, INDEX_NONE, INDEX_NONE, true));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLNpcScaleZoomStateCacheMassTest, "SOLTest.NpcScaleMath.ZoomStateCacheMass",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The engine rule the zoom target's cached state pointer rests on (SDD 56 4.7, test-after): on a standalone entity
+// manager, a versioned archetype handle stays up to date while fragments are written and entities are added (the
+// target's pointer still matches a fresh lookup), and goes stale when another entity leaves the archetype (the
+// target, last in its chunk, is swapped into the hole, so the old pointer no longer names it) or one is destroyed
+bool FSOLNpcScaleZoomStateCacheMassTest::RunTest(const FString& /*parameters*/)
+{
+    const TSharedRef<FMassEntityManager> manager = MakeShareable(new FMassEntityManager());
+    manager->Initialize(FMassEntityManagerStorageInitParams(TInPlaceType<FMassEntityManager_InitParams_Concurrent>()));
+    const UScriptStruct* const elements[] = {
+        FSOLNpcStateFragment::StaticStruct(),
+        FSOLNpcCombatFragment::StaticStruct(),
+    };
+    const FMassArchetypeHandle archetype = manager->CreateArchetype(MakeArrayView(elements));
+    TArray<FMassEntityHandle> created;
+    manager->BatchCreateEntities(archetype, FMassArchetypeSharedFragmentValues(), 10, created);
+    if (!TestEqual(TEXT("Ten entities"), created.Num(), 10))
+    {
+        return false;
+    }
+
+    // Returns the target's state fragment from a fresh lookup
+    const auto freshState = [&manager](const FMassEntityHandle entity)
+    {
+        return FMassEntityView(*manager, entity).GetFragmentDataPtr<FSOLNpcStateFragment>();
+    };
+
+    // The target is the last entity created, so it is the one swapped into a hole
+    const FMassEntityHandle target = created.Last();
+    FSOLNpcStateFragment* cached = freshState(target);
+    cached->WakeKeyM = 42.0;
+    // The handle is built from a named handle: only the const-reference constructor is exported by MassEntity
+    const FMassArchetypeHandle targetArchetype = manager->GetArchetypeForEntity(target);
+    FMassArchetypeVersionedHandle versioned(targetArchetype);
+    TestTrue(TEXT("Fresh handle: up to date"), versioned.IsUpToDate());
+
+    // Writing fragments moves nothing
+    freshState(created[0])->WakeKeyM = 1.0;
+    TestTrue(TEXT("Fragment writes: up to date"), versioned.IsUpToDate());
+    TestTrue(TEXT("Fragment writes: cached pointer still the target"), freshState(target) == cached);
+
+    // Another entity leaving the archetype (a tier move) relocates the target
+    manager->AddTagToEntity(created[0], FSOLNpcMidAiTag::StaticStruct());
+    TestFalse(TEXT("Another entity moved out: stale"), versioned.IsUpToDate());
+    FSOLNpcStateFragment* moved = freshState(target);
+    TestTrue(TEXT("Moved out: the target was relocated"), moved != cached);
+    TestEqual(TEXT("Moved out: the fresh lookup finds the target's data"), moved->WakeKeyM, 42.0);
+
+    // Adding entities keeps existing ones in place
+    cached = moved;
+    const FMassArchetypeHandle targetArchetypeAfterMove = manager->GetArchetypeForEntity(target);
+    versioned = FMassArchetypeVersionedHandle(targetArchetypeAfterMove);
+    TArray<FMassEntityHandle> more;
+    manager->BatchCreateEntities(archetype, FMassArchetypeSharedFragmentValues(), 5, more);
+    TestTrue(TEXT("Entities added: up to date"), versioned.IsUpToDate());
+    TestTrue(TEXT("Entities added: cached pointer still the target"), freshState(target) == cached);
+
+    // A destroy in the archetype makes it stale
+    manager->DestroyEntity(created[1]);
+    TestFalse(TEXT("Entity destroyed: stale"), versioned.IsUpToDate());
+    TestEqual(TEXT("Destroyed: the fresh lookup finds the target's data"), freshState(target)->WakeKeyM, 42.0);
     return true;
 }
 

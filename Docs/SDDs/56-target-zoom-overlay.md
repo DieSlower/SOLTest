@@ -509,7 +509,7 @@ radius, render centre and radius, the dedicated primitive list, `bHasVisual`.
 | Kind | Bounding radius | Render placement | Primitives (near pass, hidden from the split eye pass) |
 |---|---|---|---|
 | Star, planet, moon, dwarf planet (body index) | The registry radius (`FSOLTargetInfo::RadiusM`; rings and atmosphere overflow, Q12) | `ComputeBodyRenderPlacement` (log depth beyond 1e6 km, angular size kept) | `BodyMeshes[i]`, the body's gas giant shells and near cloud layer, its ring component (accessors added) |
-| NPC ship (`{Ship, NpcIndex}`, after #40 or by the smoke hook) | Half the box diagonal of the drawn hull's mesh bounds times its scale (`HullBounds`: 17.2337 m cone, 16.9865 m box), centred at the bounds centre | The forced pool mesh's transform (4.7) | The pool `UStaticMeshComponent` of its reserved slot |
+| NPC ship (`{Ship, NpcIndex}`, after #40 or by the smoke hook) | Half the box diagonal of the **plain** hull's mesh bounds times its true scale (`HullBounds`: 17.2337 m cone, 16.9865 m box, whatever `sol.NpcPlumes` draws; user decision after the 56f review), centred at the plain hull's bounds centre | The forced pool mesh's transform (4.7), pulled in like a body beyond 1,000,000 km | The pool `UStaticMeshComponent` of its reserved slot |
 | Dropped target (`{DroppedTarget, slot}`) | The mesh bounds of its instance: centre from `HullBounds`, radius the smaller of the box half diagonal and the bounds' sphere radius times the largest scale magnitude (user decision after the 56d review, so the round target fills the panel: a 10 m target frames 10 m); without the mesh, the shared sphere at its hit radius (the same size), else `COMBAT_TARGET_RADIUS_M` | `ComputePointRenderLocationCm` | A dedicated proxy `UStaticMeshComponent` (same mesh, material and custom data, double transform, visible in scene captures only), because ISM instance positions are float render-space cm (10 m steps at 1e8 m) |
 | Registered targetable without a kind (smoke targets, future kinds) | `FSOLTargetInfo::RadiusM` if positive, else none (zoom 1) | `ComputePointRenderLocationCm` | None: `bHasVisual` false |
 | Asteroid | Not targetable yet | - | - |
@@ -538,7 +538,17 @@ lists, with differences from the table above:
   until then and once the drop is gone (`IsTargetAlive` false) it has no visual. Its framing radius is min(box half
   diagonal, bounds sphere x max |scale|) of the combat visuals' mesh (user decision after the 56d review: 10 m for a
   10 m target, not the 17.32 m box half diagonal); the no-mesh fallback is the same size.
-- An NPC ship (`{Ship, NpcIndex}`) has its snapshot radius and no primitive until 56f adds the pool component.
+- An NPC ship (`{Ship, NpcIndex}`) has its snapshot radius and no primitive when its reserved pool mesh was not drawn
+  this frame (the first frame after it is selected, or a dead, docked or parked ship). Otherwise (part 56f) it is
+  placed from the same frame (see 4.7, as built) and framed by the **plain hull** (user decision after the 56f
+  review): `SOLTargetZoomTargets::NpcHullFraming` takes `HullBounds` of `PlainHullMeshes[faction]`'s local bounds
+  through the pool component's rotation at true scale (the component scale over the render scale), so the radius is
+  17.2337 m (faction 0) or 16.9865 m (faction 1) with or without `sol.NpcPlumes`. The drawn extent comes from the
+  drawn (plume) mesh: its box half diagonal plus its centre's offset from the framing centre (19.8565 / 22.8427 m
+  half diagonals, the faction 1 plume centre 2.5 m off), so the near clip never cuts the glow or puffs. The render
+  centre is the plain hull's bounds origin through the component transform. Not checked: how the plume material
+  looks on the scaled-down mesh beyond 1,000,000 km (its CPU gates take the true distance; it is a few capture px at
+  1e7 km and sub-pixel at 1e8 km, where the near pass is skipped, so there is no rendered confirmation there).
 `MAX_TARGET_PRIMITIVES` (4) is the inline list's hard capacity, never an LOD rule.
 
 **No visual (Q11):** the camera still aims at the target and zooms by its radius and shows what is there (honest), the
@@ -549,10 +559,12 @@ readouts name it, and a small "NO VISUAL" tag replaces the zoom picture's empty 
 `USOLNpcSubsystem::SetZoomTargetNpc(int32 npcIndex)` (`INDEX_NONE` clears), set each frame by the capture actor from the
 resolved target. While set:
 
-1. **Evaluate:** the ship is evaluated every frame (exempt from the temporal cull), its distance kept out of the budget
-   distance lists.
-2. **AI tier at least Mid (feasibility unverified, part 56f starts with a read and stops and reports if it does not
-   hold):** a Far ship (beyond the 2,000 km Mid radius, the 197,481 km case) is promoted to Mid (rail motion, analytic and
+1. **Evaluate:** a CPU-tier target is evaluated every frame like every CPU-tier ship, its distance kept out of the
+   budget distance lists. (As built, nothing is exempted from the temporal cull: a Far target is evaluated like any Far
+   ship when its chunk is awake, its distance left out of the list, and it is drawn from the subsystem's rail
+   placement, see "As built".)
+2. **AI tier at least Mid (superseded by the 56f step 0 decision below: the fallback was built, a Far target stays
+   Far and is placed from its rail):** a Far ship (beyond the 2,000 km Mid radius, the 197,481 km case) is promoted to Mid (rail motion, analytic and
    cheap) so it has a CPU position and a drawn attitude; a Full ship stays Full; the Mid budget for the others is reduced
    by one. **Not yet checked against `USOLNpcTierProcessor`:** AI tiers are chunk archetypes (a promotion is an archetype
    move), and Far chunks are processed only when their group is a candidate or their wake key is due
@@ -560,7 +572,8 @@ resolved target. While set:
    promotion is too costly or intrusive: leave the entity Far and let `ASOLNpcVisuals` place the reserved pool component
    directly from the ship's rail (`SOLNpcRail::EvaluateM` and the rail heading, in double) for the zoom target only. The
    56f implementer picks one after reading the code and reports the choice and its cost.
-3. **Render tier Mesh, slot reserved:** the others' mesh radius is budgeted with `max(0, min(MeshBudget - 1,
+3. **Render tier Mesh, slot reserved** (as built: only while the target reserves its slot, alive and in space): the
+   others' mesh radius is budgeted with `max(0, min(MeshBudget - 1,
    NPC_MESH_POOL_SIZE - 1))` slots (31 at the default 32), and the target always gets a pool component (also at
    `MeshBudget` 0), placed first in its
    faction's slot order so its component is stable. Reported as a limitation in the stats overlay ("mesh budget minus
@@ -577,6 +590,226 @@ resolved target. While set:
 6. **Neighbours:** every other ship keeps the main view's tiers in both passes (dots up to 4 px, hidden under 1 px):
    the `TECH_DEBT.md` item stays open for them (Q9). Per-view tiers from the narrowest view would make every ship a mesh
    at 1e7x, so they are not proposed.
+
+**Step 0 decision (part 56f feasibility read, 2026-12-04): the fallback, as a hybrid. A Far target is never promoted.**
+Promotion to Mid was rejected after reading `USOLNpcTierProcessor`, the subsystem and the lane block moves:
+- Every frame, `SelectChunk` would demote a promoted ship by distance (`SelectAiTier` against the Mid radius), and
+  `LaneShipAiTier` demotes a docked lane ship at once. Holding it Mid would need a per-entity override in the hot loop.
+- A promoted ship enters `mCpuShips`. That list feeds `mColumnCpuShips`, which keeps its lane column's traffic active
+  (`LaneTrafficActive`), and `mSlotCpuShips`, where "a slot keeps its blocks while one flies". So a far zoom target would
+  hold a lane slot's ship blocks and keep a far lane's traffic active, which changes the lane network.
+- A parked lane ship (the bucket past the groups) promoted to CPU tier trips the `AddChunkView` ensure. On release, the
+  demotion marks its group's wake keys dirty (`GroupWakeDirty`).
+- The Far chunk would have to be visited (`IsFarChunkActive`: the group may not be a candidate, the entity sleeps).
+
+**As built (part 56f):**
+- **Reservation (review fix):** before the Evaluate pass `UpdateZoomReservation` decides whether the target reserves
+  its slot this frame: its entity exists, it is alive (`FSOLNpcCombatFragment::bAlive`) and its rail is in space (not
+  a parked or docked lane ship; `IsRailInSpace`, the test `UpdateZoomTargetShip` used), `SOLNpcScale::
+  IsZoomSlotReserved`. Only then do the passes get its state fragment, the others' budget drop by one, the stats mark
+  "(1 zoom)" and the ship get placed. A dead, docked or parked target draws nothing, so the others keep the whole
+  budget.
+- **Mid or Full target:** it is already in `mCpuShips` and stays there. The tier processor finds it with **one address
+  range test per chunk** (`SOLNpcScale::IndexInArray`): its state fragment pointer is looked up through the NPC
+  index to entity tables (`SOLNpcScale::NpcEntityTableIndex`) by the reservation and reused by the passes while its
+  archetype is unchanged (see "Fix as built" under the measured cost), so no per-entity work is added for the other
+  ships.
+  - **Evaluate** runs the chunk that holds it in two ranges around it and keeps its distance out of the budget list.
+  - **Select** forces its render tier to Mesh after the chunk loop and counts it in the mesh tier.
+  - **Collect** records its CPU list index.
+- **Far target:** it stays Far, with no Mass change. After Collect, `USOLNpcSubsystem::UpdateZoomTargetShip` builds it
+  from its bare rail in double on the game thread: `SOLNpcRail::EvaluateM`, with the rail heading (`HullForward` of
+  `HullHeadingVelocityMps`) and the radial top (`HullUpHint`) that a Mid ship gets. A target that reserved no slot is
+  not placed, and the rail path is taken only when its state fragment says it is Far (otherwise not placed). It is not
+  added to `mCpuShips`, so lanes, overlay icons and the HUD do not see it.
+- **Budget:** the others' mesh budget is `SOLNpcScale::ZoomMeshBudget` = `max(0, min(MeshBudget - 1,
+  NPC_MESH_POOL_SIZE - 1))` while the target reserves its slot (alive and in space), at any tier. The Mid budget is
+  unchanged (nothing is promoted).
+- **Visuals:** `ASOLNpcVisuals` places the target first on its faction's first pool mesh (slot 0 or 1, stable, also at
+  `MeshBudget` 0). Beyond 1,000,000 km from the viewpoint the mesh goes through the bodies' placement
+  (`FSOLRenderOrigin::BodyPlacement`: pulled in along its direction, scaled by the same factor), so it stays inside
+  UE's world (a true-cm mesh at 1e8 km would sit past `UE_LARGE_HALF_WORLD_MAX`, about 43,980,465 km) and the panel
+  aims at it exactly; its plume and burst gates keep the true distance. It reports the component, the plain hull's
+  bounds and that render scale through `USOLNpcSubsystem::SetZoomTargetPlacement`.
+  `GetZoomTargetPoolComponent()` and `GetZoomTargetPlacedNpc()` return it only for the NPC drawn this frame. A CPU
+  target is skipped by the slot loop, which runs in two ranges around it. A Far target gets no ribbon feed (part 56j
+  feeds the target's flame).
+- **Resolver:** an NPC target with that component is framed by the plain hull (`NpcHullFraming`, 4.6). The position,
+  the render centre (the component transform of the plain hull's bounds origin), `RenderScale` (the visuals' render
+  scale: 1 within 1,000,000 km) and the primitive all come from the same frame as the mesh placement, not from the
+  targeting snapshot (which is taken before the NPC update), so the near camera aims at the mesh at any distance.
+- **Lifecycle:** the capture actor calls `SetZoomTargetNpc` right after `ResolveSelected` on every shown tick, and
+  clears it in `Release` (panel hidden, `EndPlay`). A respawn also clears it. The capture ticks in `TG_PostUpdateWork`,
+  after the NPC update, so a newly selected ship gets its mesh one frame later. That first frame resolves without a
+  visual.
+- **Stats:** the overlay's render line shows "mesh N (1 zoom)" while a target reserves its slot. `mesh N` counts the
+  Mesh render tier CPU ships, so it includes a CPU-tier target (forced to Mesh) and excludes a Far one (placed from its
+  rail, in no CPU list).
+- **Memory:** `mNonLaneEntities` takes 8 bytes per battle or cluster ship; lane ships already had `mLaneEntities`.
+
+**Smoke findings (56f, plan step 3):**
+- **Budget rounding.** The budgeted radii were taken from double distances while Select compares the float
+  `state.DistanceM`, so the next ship could round in, one over the budget. Evaluate now stages the float distance.
+- **Framing radius (decided by the user after the review: the plain hull).** The drawn pool meshes are the plume
+  meshes of SDD 51, so `HullBounds` of the drawn mesh framed 19.8565 m (faction 0) and 22.8427 m (faction 1). The
+  ship is now framed by the plain hull (17.2337 / 16.9865 m) and the plume mesh only sets the drawn extent (4.6).
+- **Budget hysteresis (review finding 6).** With hysteresis above 0 a kept mesh stays up to radius x (1 + h); where
+  s[b] / (1 + h) x (1 + h) rounds above s[b], `BudgetedRadiusM` now steps the radius down an ulp, so the budget is
+  exact for kept meshes too.
+
+**Measured cost.** History: the first measurement (below) FAILED the 0.01 ms NPC update gate at five lookups per held
+frame. After the fix ("Fix as built"), the re-measurement is **INCONCLUSIVE** at about 0.009 ms (see "Re-measurement
+after the fix" at the end of this section).
+
+**First measurement (2026-12-04, Unreal Insights, before the fix; the 0.01 ms NPC update gate FAILED).**
+
+Method:
+- 1M ships (the default population), the `-SOLZoomNpcAB` smoke, sim clock pinned at 2026-11-27T09:41:25Z, player state
+  pinned every frame. The work was constant: about 2,081 awake candidates, 2,058 CPU ships, 0 tier changes.
+- ABAB blocks of 30 frames (3 transition frames dropped), with a Far target held or not, 12,000 frames per run, traced
+  with `-trace=cpu,frame` and exported headless with `TimingInsights.ExportTimingEvents`.
+- Each frame is labelled by the reservation the update actually ran with. The statistic is the per-pair difference of
+  block medians, with a bootstrap 95% CI over pairs.
+- Two batches, analysed separately:
+  - Batch 1: three runs, 600 pairs.
+  - Batch 2: two runs, 400 pairs, with one more temporary scope, around `UpdateZoomReservation`.
+- The temporary scopes and markers used for this were removed afterwards.
+
+| Game-thread scope | Median free / held, batch 1 (ms) | Delta, batch 1 (95% CI) | Delta, batch 2 (95% CI) |
+|---|---|---|---|
+| `USOLNpcTierProcessor::Evaluate` | 0.3839 / 0.3838 | +0.0002 (-0.0024..+0.0029) | -0.0008 (-0.0040..+0.0023) |
+| `USOLNpcTierProcessor::Select` | 0.3535 / 0.3530 | -0.0010 (-0.0038..+0.0017) | +0.0014 (-0.0018..+0.0046) |
+| `USOLNpcTierProcessor::Collect` | 0.1450 / 0.1451 | +0.0003 (-0.0006..+0.0011) | +0.0004 (-0.0005..+0.0014) |
+| `UpdateZoomReservation` (1 lookup) | not scoped | not scoped | +0.0038 (+0.0038..+0.0038) |
+| `ZoomTargetState` before each pass (3 lookups) | 0.0003 / 0.0078 | +0.0074 (+0.0074..+0.0075) | +0.0069 (+0.0069..+0.0070) |
+| `USOLNpcSubsystem::UpdateZoomTargetShip` | 0.0002 / 0.0040 | +0.0039 (+0.0039..+0.0040) | +0.0038 (+0.0038..+0.0038) |
+| NPC update (`Update` minus `Redraw`) | 1.8817 / 1.8956 | +0.0161 (+0.0062..+0.0262) | +0.0165 (+0.0043..+0.0283) |
+| `ASOLNpcVisuals::UpdateCpuShips` (outside the NPC timer) | 0.3938 / 0.4107 | +0.0174 (+0.0149..+0.0199) | +0.0191 (+0.0157..+0.0224) |
+| of which the zoom pool-mesh placement | 0 / 0.0180 | +0.0183 (+0.0181..+0.0185) | +0.0187 (+0.0184..+0.0190) |
+| `UWorld_SendAllEndOfFrameUpdates` | 0.9744 / 0.9750 | +0.0023 (-0.0046..+0.0094) | +0.0027 (-0.0063..+0.0117) |
+
+What the numbers show:
+- The parallel passes do not change, so the per-chunk range test costs nothing measurable.
+- **The FAIL rests on the direct scopes.** All three scopes run inside the NPC update timer (`startS` to `endS`).
+  - The added work is five Mass entity lookups and the rail point and motion.
+  - In batch 2 they add up to **+0.0145 ms per frame** (0.0038 + 0.0069 + 0.0038), each with a CI under +-0.0001 ms.
+    That is above the 0.01 ms gate even without the reservation (0.0107 ms).
+  - The whole-update delta (+0.016 ms) agrees, but its CI straddles the gate.
+  - The smoke's own frame-level check (median delta at most 0.01 ms) failed in 3 of the 5 runs.
+- The lookups are slow because they run cold. Each one after a ParallelFor pass takes 3.2-3.8 us (the Select and
+  Collect pass lookups); the one right after the reservation takes 0.8 us.
+- The A/A control (two runs, 400 pairs, no target in either mode) gives an NPC update delta of +0.002
+  (-0.011..+0.014) ms and every phase within +-0.004 ms. The earlier "Collect +0.004..0.008 ms" came from the
+  smoke's phase stats, which count the lookups and `UpdateZoomTargetShip`; the `Collect` scope itself does not move.
+- The visuals' extra pool-mesh placement costs 0.018 ms outside the NPC timer. In this scene there were no other
+  meshes. When the budget binds, the placement is expected to replace another mesh's placement (not measured).
+
+No target held (the always-on cost):
+- Compared against a build of HEAD 27f9690 without the 56f changes: a worktree build, interleaved runs, plain game,
+  1M ships, unpinned, the median over 20-70 s.
+- Pair deltas of 56f minus HEAD: Evaluate +0.003 / -0.005 / -0.008 ms, Select +0.004 / -0.009 / -0.013 ms,
+  Collect -0.001 / -0.003 / -0.006 ms, UpdateCpuShips +0.007 / +0.002 / -0.002 ms. No regression is visible at the
+  run-to-run resolution of about +-0.01 ms.
+  - Pair 1 is weaker: the first HEAD run was the worktree's first launch and had 3,718 frames in the window, against
+    about 5,700 for the others.
+- Generated code: `ZoomIndexIn` is inlined, and with no target it is one null test per chunk, with no `IndexInArray`
+  call.
+  - The 56f object was compiled standalone (adaptive unity, the file is modified) and HEAD's inside a unity object, so
+    the inlining may differ once the file is committed. The range lambdas `evaluateRange` (tier processor) and `slotRange` (visuals) are not inlined. They are called
+  once per chunk or once per frame, and they read their by-reference captures through the closure on every ship.
+  HEAD kept those values in registers: in the Far-sleeping path, `minWakeKeyM` is now a load, min and store per ship
+  instead of a register min. This is not measurable in the above. Fixed afterwards (see "Fix as built" below).
+
+Fix as built (after the measurement; the gate is re-measured separately, so no pass is claimed here):
+- **One entity lookup per held frame** when no entity left the target's archetype that frame (the `-SOLZoomNpc` smoke,
+  with temporary counters and a fresh-lookup `ensure` at every reuse, since removed: 902 lookups over 900 held frames,
+  no mismatch), two when Select's tier moves, the Mid pass or `UpdateFullAi` flushed a move there (five before):
+  - `UpdateZoomReservation` makes the frame's only regular lookup (`LookUpZoomTarget`: `IsEntityActive`, then one
+    `FMassEntityView` built from `GetArchetypeForEntityUnsafe`), takes the combat and state pointers from the same view
+    and caches the state pointer, the NPC index and an `FMassArchetypeVersionedHandle` of the target's archetype.
+  - Evaluate, Select, Collect and `UpdateZoomTargetShip` get the pointer from `ZoomTargetState()`, which returns the
+    cached one while `SOLNpcScale::IsZoomStateCacheValid` holds (same target, archetype handle `IsUpToDate()`), and
+    otherwise looks it up again (with `IsEntityActive`) and refreshes the cache.
+- **Why the version, not a list of flush points** (engine source, `MassArchetypeData.cpp`, UE 5.8): a state fragment
+  lives in its chunk's separately allocated raw memory and moves only when an entity of its archetype is removed.
+  `RemoveEntityInternal` swaps the chunk's last entity into the hole and drops trailing empty chunks, so another
+  ship's tier move can relocate the target. Every removal path (single and batch removal, moves to another archetype,
+  shared-fragment chunk changes, destroys, `CompactEntities`) bumps the archetype's `EntityOrderVersion`, which the
+  versioned handle compares. Adding entities and writing fragments do not move existing ones. So any flush (Select's
+  deferred tier moves, the Mid pass, `UpdateFullAi`, the Collect pass's own flush) that touches the target's
+  archetype forces a new lookup, and one that does not is safely skipped. A stale pointer is never dereferenced or
+  used for the range test.
+- More lookups happen only if the Evaluate or Collect pass's own flush carries a move in the target's archetype
+  (neither pass defers anything itself, so only commands queued elsewhere could), up to four in the worst case.
+- The pinned A/B measurement scene has 0 tier changes, so a re-measurement there sees the one-lookup case.
+- Cache lifetime: reset when the target reserves no slot, on the update's early return, at respawn and in
+  `Deinitialize` (the handle holds a reference to the archetype).
+- Tests (test-after): `SOLTest.NpcScaleMath.ZoomIndexArithmetic` covers `IsZoomStateCacheValid`;
+  `SOLTest.NpcScaleMath.ZoomStateCacheMass` checks the engine rule on a standalone entity manager (writes and adds keep
+  the handle up to date and the pointer valid; another entity moved out relocates the target and makes it stale; a
+  destroy makes it stale).
+- The range lambdas `evaluateRange` and `slotRange` now copy their captured counters and loop invariants to locals
+  and write the counters back after the loop (and around a staging flush), with identical results. Checked with
+  `dumpbin /disasm` (the lambdas are still out-of-line calls, once per range): in `evaluateRange` the wake minimum, the
+  staged count and the invariants stay in registers (the Far-sleeping path is a compare, a register `minsd` and a
+  jump); in `slotRange` the point and dot-flame counters and the array bases stay in registers (the per-faction
+  instance counters are a two-element stack array indexed by faction).
+- Expected result: about 0.004 ms per held frame inside the NPC timer (one cold lookup plus the Far rail placement).
+  Measured: 0.0073 ms (below).
+
+**Re-measurement after the fix (2026-12-04, same method; verdict INCONCLUSIVE, not a PASS).**
+- Same scene and method as the first measurement:
+  - 1M ships, clock and player pinned.
+  - Constant work: 2,081-2,084 candidates, 2,058 CPU ships, 0 tier changes.
+  - Four A/B runs (800 pairs), plus one A/A control run (200 pairs).
+  - The same temporary scopes, then restored byte-exact and rebuilt.
+- Held-frame deltas (ms):
+
+| Game-thread scope | Median free / held | Delta (95% CI) |
+|---|---|---|
+| `USOLNpcTierProcessor::Evaluate` | 0.3377 / 0.3367 | -0.0005 (-0.0023..+0.0015) |
+| `USOLNpcTierProcessor::Select` | 0.3099 / 0.3104 | +0.0004 (-0.0015..+0.0022) |
+| `USOLNpcTierProcessor::Collect` | 0.1334 / 0.1345 | +0.0006 (-0.0001..+0.0013) |
+| `UpdateZoomReservation` (the one cold lookup) | 0.0005 / 0.0052 | +0.0047 (+0.0047..+0.0047) |
+| `ZoomTargetState` before each pass (3 cache hits) | 0.0002 / 0.0010 | +0.0008 (+0.0008..+0.0008) |
+| `USOLNpcSubsystem::UpdateZoomTargetShip` | 0.0002 / 0.0019 | +0.0018 (+0.0017..+0.0018) |
+| Passes and zoom scopes together | | +0.0085 (+0.0045..+0.0127) |
+| Rest of the NPC timer | | +0.0007 (-0.0025..+0.0039) |
+| NPC update (`Update` minus `Redraw`) | 1.7281 / 1.7387 | +0.0096 (+0.0024..+0.0169) |
+| Zoom pool-mesh placement (`UpdateCpuShips`, outside the NPC timer) | 0 / 0.0155 | +0.0159 (+0.0157..+0.0160) |
+| `UpdateCpuShips` total | 0.3574 / 0.3748 | +0.0178 (+0.0160..+0.0196) |
+
+- **Deterministic added work inside the timer: 0.0073 ms** (0.0047 + 0.0008 + 0.0018, each CI under +-0.0001 ms),
+  half of the 0.0145 ms before the fix. The reservation's single lookup is still cold, at about 4.7 us.
+- **The whole timer is not resolved.** The NPC update delta is +0.0096 ms with a 95% CI up to +0.0169 ms, and the
+  scopes the zoom touches sum to +0.0085 (CI up to +0.0127). Neither CI is below the gate.
+  - The A/A control resolves no better: NPC update +0.0082 (-0.0061..+0.0229), and the rest of the timer +0.0061
+    (-0.0001..+0.0124), with no target in either mode.
+  - Frame-level differences of a few microseconds are below this method's resolution. A CI half-width of about
+    0.002 ms would need roughly 10,000 pairs (about 50 runs).
+- Verdict: **ACCEPTED by the user on the deterministic scoped cost** (2026-12-04). The scoped costs inside the NPC
+  update timer sum to 0.0073 ms (0.0047 + 0.0008 + 0.0018, each CI within +-0.0001 ms), under the 0.01 ms gate, and
+  apply only while an NPC target is selected. The whole-timer delta (+0.0096 ms, 95% CI +0.0024..+0.0169) stays
+  INCONCLUSIVE within A/A noise (+0.0082, -0.0061..+0.0229), and resolving it would take about 50 runs. The pool-mesh
+  placement adds +0.0159 ms on the game thread outside the timer. Recorded in TECH_DEBT.
+  - The smoke's own frame-level check passed in 2 of the 4 runs.
+- **The 0.0073 ms is the best case (review finding, not measured).** The archetype version is per archetype, not per
+  chunk: a Far target shares one archetype with every Far ship (a Mid target with every Mid ship), so any tier move
+  anywhere in that archetype during Select's flush makes the cached handle stale and Collect does a second cold lookup
+  (about 3.2-3.8 us each, so roughly 0.011 ms with two lookups, derived from the first measurement, not measured).
+  The A/B scene was pinned at 0 tier changes, so it measured only the one-lookup case, and the whole-timer number
+  with tier changes is unmeasured. Optional improvement: invalidate only when the target's own chunk had a removal,
+  or on a compaction or shared-fragment move.
+- Outside the timer, the pool-mesh placement costs 0.016 ms, as before.
+- The range lambdas were re-checked in the final build's DLL (`dumpbin /disasm`):
+  - `slotRange` keeps the point and dot-flame counters (`r13d`, `r15d`) and the array bases in registers. Its two
+    instance counters are a stack-local array indexed by faction, and all counters are written back once after the
+    loop.
+  - The Far-sleeping path of `evaluateRange` is a register compare and `minsd`, as in HEAD 27f9690.
+- No HEAD-against-56f timing pair was run for this re-measurement. The earlier pairs could not resolve +-0.01 ms, and
+  the generated code now has the HEAD form.
+- Known small effect: the target's distance is not in the budget list, so with the Full AI budget binding it does not
+  take one of the 4,000 Full slots (the Full tier can hold one ship more than its budget).
 
 ### 4.8 Readouts (D4, D4a)
 
@@ -780,6 +1013,12 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
 
 ## 13. Change log
 
+- 2026-12-04: part 56f cost gate ACCEPTED by the user on the deterministic scoped cost (0.0073 ms inside the NPC timer,
+  4.7 measured cost); the whole-timer delta is unresolved within noise (TECH_DEBT).
+- 2026-12-04: part 56f review fixes: NPC ships framed by the plain hull (user decision; the plume mesh sets only the
+  drawn extent), the float budget staging kept (user decision) with a regression test and the hysteresis ulp step, the
+  zoom target's pool mesh pulled in like a body beyond 1,000,000 km (render scale to the resolver), the slot reserved
+  only for a live target in space (4.6, 4.7 as built).
 - 2026-12-03: part 56e review fixes: explicit `OutputLinear` (the dead `SOURCE_IN_LINEAR_SPACE` branch removed; 56g
   draws a Slate brush), G vision on the panel (D9; captures ungraded, the grade on the composite), the eye pass's
   exposure in its own settings from the engine default bias, the near pass's missing pre-exposure explained, lens

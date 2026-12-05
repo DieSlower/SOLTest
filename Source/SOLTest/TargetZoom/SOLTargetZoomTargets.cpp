@@ -9,6 +9,7 @@
 #include "Flight/SOLTargeting.h"
 #include "GasGiants/SOLGasGiantVisuals.h"
 #include "MinorBodies/SOLRingVisuals.h"
+#include "Npc/SOLNpcSubsystem.h"
 #include "Targeting/SOLTargetable.h"
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "UI/SOLOverlayIcons.h"
@@ -104,6 +105,27 @@ namespace
             : SOL::COMBAT_TARGET_RADIUS_M;
         return SOLTargetZoomTargets::MeshBoxFromBounds(mesh->GetBounds(),
             FVector3d(ASOLCombatVisuals::TargetInstanceScale(radiusM)));
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the pool mesh that drew an NPC ship as the zoom target this frame and the ship as placed, else nullptr
+    UStaticMeshComponent* ZoomTargetsNpcPool(const FSOLZoomVisualSources& sources, const int32 npcIndex,
+        FVector3d& outPositionEclipticM)
+    {
+        const USOLNpcSubsystem* npcs = sources.Npcs.Get();
+        if (npcs == nullptr || npcIndex < 0 || npcs->GetZoomTargetPlacedNpc() != npcIndex)
+        {
+            return nullptr;
+        }
+        UStaticMeshComponent* pool = npcs->GetZoomTargetPoolComponent();
+        const FSOLNpcCpuShip* ship = npcs->GetZoomTargetShip();
+        if (pool == nullptr || ship == nullptr || ship->NpcIndex != npcIndex || pool->GetStaticMesh() == nullptr
+            || !pool->IsVisible())
+        {
+            return nullptr;
+        }
+        outPositionEclipticM = ship->PositionM;
+        return pool;
     }
 }
 
@@ -210,8 +232,45 @@ FSOLZoomBounds SOLTargetZoomTargets::TargetBounds(const ESOLObjectKind kind, con
         return bounds;
     }
 
-    // A body (its registry radius is the snapshot's), a ship until its pool mesh exists (56f), or no kind
+    // An NPC ship with its reserved pool mesh this frame (56f): the box half diagonal times the scale (HullBounds),
+    // centred at the bounds centre
+    if (kind == ESOLObjectKind::Ship && meshBox.bValid)
+    {
+        const FSOLZoomBounds hull = SOLTargetZoom::HullBounds(positionM, meshBox.Rotation, meshBox.Scale,
+            meshBox.OriginLocalM, meshBox.ExtentLocalM);
+        if (hull.RadiusM > 0.0)
+        {
+            return hull;
+        }
+    }
+
+    // A body (its registry radius is the snapshot's), a ship without its pool mesh this frame, or no kind
     bounds.RadiusM = snapshotRadiusM;
+    return bounds;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns an NPC ship's framing by its plain hull at true scale, and the radius about it covering the drawn mesh
+FSOLZoomBounds SOLTargetZoomTargets::NpcHullFraming(const FVector3d& positionM, const FQuat4d& rotation,
+    const FVector3d& componentScale, const double renderScale, const FBoxSphereBounds& plainHullCm,
+    const FBoxSphereBounds& drawnMeshCm, const double infoRadiusM, double& outDrawnExtentM)
+{
+    const double scale = renderScale > 0.0 && FMath::IsFinite(renderScale) ? renderScale : 1.0;
+    const FVector3d trueScale = componentScale / scale;
+    FSOLZoomMeshBox hull = MeshBoxFromBounds(plainHullCm, trueScale);
+    hull.Rotation = rotation;
+    const FSOLZoomBounds bounds = TargetBounds(ESOLObjectKind::Ship, positionM, infoRadiusM, hull);
+    outDrawnExtentM = bounds.RadiusM;
+
+    // The drawn mesh's box about the same ship point, measured from the framing centre (its centre may sit apart)
+    const FSOLZoomMeshBox drawn = MeshBoxFromBounds(drawnMeshCm, trueScale);
+    if (hull.bValid && drawn.bValid)
+    {
+        const FSOLZoomBounds drawnBounds = SOLTargetZoom::HullBounds(positionM, rotation, drawn.Scale,
+            drawn.OriginLocalM, drawn.ExtentLocalM);
+        outDrawnExtentM = FMath::Max(bounds.RadiusM, (drawnBounds.CentreM - bounds.CentreM).Size()
+            + drawnBounds.RadiusM);
+    }
     return bounds;
 }
 
@@ -274,6 +333,7 @@ void SOLTargetZoomTargets::BuildVisualSources(UWorld* world, const int32 bodyCou
     {
         return;
     }
+    outSources.Npcs = world->GetSubsystem<USOLNpcSubsystem>();
     for (TActorIterator<ASOLBodyVisuals> it(world); it && outSources.BodyVisuals == nullptr; ++it)
     {
         outSources.BodyVisuals = *it;
@@ -326,16 +386,37 @@ bool SOLTargetZoomTargets::ResolveCandidate(const int32 candidateIndex, const in
     outTarget.Name = info.Name;
     outTarget.VelocityMps = info.VelocityMps;
 
-    // Bounds (true metres, Unreal-handed) and, for dropped targets, the mesh box of the instance
-    const FSOLZoomMeshBox meshBox = object.Kind == ESOLObjectKind::DroppedTarget
-        ? ZoomTargetsDroppedMeshBox(sources, info.RadiusM) : FSOLZoomMeshBox();
-    const FSOLZoomBounds bounds = TargetBounds(object.Kind, info.PositionM, info.RadiusM, meshBox);
+    // Bounds (true metres, Unreal-handed) and, for dropped targets, the mesh box of the instance; an NPC ship drawn on
+    // its reserved pool mesh this frame is framed by that mesh, at the position the mesh was placed from (the
+    // targeting snapshot is taken before the NPC update, a frame behind a fast ship)
+    const bool bAlive = targetable == nullptr || targetable->IsTargetAlive();
+    FVector3d shipEclipticM = FVector3d::ZeroVector;
+    UStaticMeshComponent* npcPool = object.Kind == ESOLObjectKind::Ship && bAlive
+        ? ZoomTargetsNpcPool(sources, object.Index, shipEclipticM) : nullptr;
+    const USOLNpcSubsystem* npcs = sources.Npcs.Get();
+    const double npcRenderScale = npcPool != nullptr ? npcs->GetZoomTargetRenderScale() : 1.0;
+    double npcDrawnExtentM = 0.0;
+    FSOLZoomBounds bounds;
+    if (npcPool != nullptr)
+    {
+        // Framed by the plain hull at true scale; the drawn (plume) mesh only widens the near clip's drawn extent
+        bounds = NpcHullFraming(SOLRender::EclipticToUnreal(shipEclipticM), FQuat4d(npcPool->GetComponentQuat()),
+            FVector3d(npcPool->GetComponentScale()), npcRenderScale, npcs->GetZoomTargetPlainHullBoundsCm(),
+            npcPool->GetStaticMesh()->GetBounds(), info.RadiusM, npcDrawnExtentM);
+    }
+    else
+    {
+        bounds = TargetBounds(object.Kind, info.PositionM, info.RadiusM, object.Kind == ESOLObjectKind::DroppedTarget
+            ? ZoomTargetsDroppedMeshBox(sources, info.RadiusM) : FSOLZoomMeshBox());
+    }
     outTarget.PositionM = bounds.CentreM;
     outTarget.BoundingRadiusM = bounds.RadiusM;
-    outTarget.DrawnExtentRadiusM = bounds.RadiusM;
+    outTarget.DrawnExtentRadiusM = npcPool != nullptr ? npcDrawnExtentM : bounds.RadiusM;
 
-    // Render placement: bodies exactly as their meshes; any other point through the same placement (the placement
-    // takes ecliptic metres, the candidates are Unreal-handed, and the Y flip is its own inverse)
+    // Render placement: bodies exactly as their meshes; an NPC ship's pool mesh where it was drawn (the plain hull's
+    // bounds centre through the component transform, at the render scale it was placed with: 1 within 1,000,000 km,
+    // pulled in like a body beyond); any other point through the same placement (the placement takes ecliptic metres,
+    // the candidates are Unreal-handed, and the Y flip is its own inverse)
     FSOLRenderPlacement placement;
     double placedRadiusM = 0.0;
     if (bIsBody)
@@ -352,9 +433,14 @@ bool SOLTargetZoomTargets::ResolveCandidate(const int32 candidateIndex, const in
     const double placedRadiusCm = placedRadiusM * SOL::METERS_TO_CM;
     outTarget.RenderScale = placedRadiusCm > 0.0 && FMath::IsFinite(placement.RadiusCm)
         ? placement.RadiusCm / placedRadiusCm : 1.0;
+    if (npcPool != nullptr)
+    {
+        outTarget.RenderCentreCm = npcPool->GetComponentTransform().TransformPosition(
+            npcs->GetZoomTargetPlainHullBoundsCm().Origin);
+        outTarget.RenderScale = npcRenderScale;
+    }
 
     // Dedicated primitives and the drawn extent; a targetable that is gone keeps its framing but shows no visual
-    const bool bAlive = targetable == nullptr || targetable->IsTargetAlive();
     if (bIsBody)
     {
         outTarget.DrawnExtentRadiusM = ZoomTargetsAddBodyVisuals(object.Index, bounds.RadiusM, sources, outTarget);
@@ -362,6 +448,10 @@ bool SOLTargetZoomTargets::ResolveCandidate(const int32 candidateIndex, const in
     else if (object.Kind == ESOLObjectKind::DroppedTarget && bAlive)
     {
         ZoomTargetsAddChecked(outTarget, sources.DroppedTargetProxy);
+    }
+    else if (npcPool != nullptr)
+    {
+        ZoomTargetsAddChecked(outTarget, npcPool);
     }
     outTarget.RenderRadiusM = outTarget.BoundingRadiusM * outTarget.RenderScale;
     outTarget.RenderDrawnExtentM = outTarget.DrawnExtentRadiusM * outTarget.RenderScale;

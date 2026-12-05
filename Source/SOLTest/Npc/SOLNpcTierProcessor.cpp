@@ -150,6 +150,15 @@ bool USOLNpcTierProcessor::IsChunkActive(const FMassExecutionContext& context) c
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns the zoom target's entity index in a chunk view (its state fragment's address inside the chunk's array)
+int32 USOLNpcTierProcessor::ZoomIndexIn(const FChunkView& view) const
+{
+    // No target (the common case): no call at all
+    return mInputs.ZoomState == nullptr ? INDEX_NONE
+        : SOLNpcScale::IndexInArray(mInputs.ZoomState, view.States, view.Count, sizeof(FSOLNpcStateFragment));
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Records one chunk's view (serial chunk walk; the passes then run over mChunks with ParallelFor)
 void USOLNpcTierProcessor::AddChunkView(FMassExecutionContext& context, const bool bCollect)
 {
@@ -274,11 +283,18 @@ void USOLNpcTierProcessor::Execute(FMassEntityManager& /*entityManager*/, FMassE
             AddChunkView(chunkContext, true);
         });
 
-        // Every Mid / Full ship gets a slot in chunk order (dead ones hidden), so the list stays deterministic
+        // Every Mid / Full ship gets a slot in chunk order (dead ones hidden), so the list stays deterministic; the
+        // zoom target's slot is noted (one range test per chunk while a target is held)
         int32 total = 0;
+        mZoomCpuIndex = INDEX_NONE;
         for (FChunkView& view : mChunks)
         {
             view.Offset = total;
+            if (mInputs.ZoomState != nullptr && mZoomCpuIndex == INDEX_NONE)
+            {
+                const int32 zoom = ZoomIndexIn(view);
+                mZoomCpuIndex = zoom != INDEX_NONE ? total + zoom : INDEX_NONE;
+            }
             total += view.Count;
         }
         mCpuShips->SetNumUninitialized(total, EAllowShrinking::No);
@@ -325,33 +341,72 @@ void USOLNpcTierProcessor::EvaluateChunk(const FChunkView& view)
 
     int32 evaluated = 0;
     double minWakeKeyM = TNumericLimits<double>::Max();
-    for (int32 entity = 0; entity < view.Count; ++entity)
-    {
-        // A sleeping Far ship cannot have reached the keep radius yet
-        FSOLNpcStateFragment& state = view.States[entity];
-        if (bFarChunk && state.WakeKeyM > wakeClockM)
-        {
-            minWakeKeyM = FMath::Min(minWakeKeyM, state.WakeKeyM);
-            continue;
-        }
-        ++evaluated;
-        state.PrevPositionM = state.PositionM;
-        state.bHasPrevPosition = state.AiTier != NPC_TIER_FAR ? 1 : 0;
-        state.PositionM = SOLNpcRail::EvaluateM(view.Rails[entity].Rail, frame) + view.Deviations[entity].DeviationM;
-        const double distanceM = (state.PositionM - viewpointM).Size();
-        state.DistanceM = static_cast<float>(distanceM);
 
-        // Beyond the keep radius a Far ship sleeps until the wake clock covers the gap; CPU ships stay awake
-        state.WakeKeyM = (bFarChunk && distanceM > keepRadiusM) ? wakeClockM + (distanceM - keepRadiusM) : wakeClockM;
-        minWakeKeyM = FMath::Min(minWakeKeyM, state.WakeKeyM);
-        if (distanceM < keepRadiusM)
+    // Evaluates the ships [first, end), staging their distances for the budgets unless bBudget (the zoom target). The
+    // captured counters and loop invariants are copied to locals and the counters written back after the loop (and
+    // around a flush), so the per-ship loop keeps them in registers instead of reading the closure after every store
+    const auto evaluateRange = [&](const int32 first, const int32 end, const bool bBudget)
+    {
+        FSOLNpcStateFragment* const states = view.States;
+        const FSOLNpcRailFragment* const rails = view.Rails;
+        const FSOLNpcDeviationFragment* const deviations = view.Deviations;
+        const FSOLNpcRailFrame& railFrame = frame;
+        const FVector3d viewM = viewpointM;
+        const double keepM = keepRadiusM;
+        const double clockM = wakeClockM;
+        const bool bFar = bFarChunk;
+        double* const stage = staged;
+        int32 rangeStaged = stagedCount;
+        int32 rangeEvaluated = 0;
+        double rangeMinWakeKeyM = minWakeKeyM;
+        for (int32 entity = first; entity < end; ++entity)
         {
-            staged[stagedCount++] = distanceM;
-            if (stagedCount == STAGE_SIZE)
+            // A sleeping Far ship cannot have reached the keep radius yet
+            FSOLNpcStateFragment& state = states[entity];
+            if (bFar && state.WakeKeyM > clockM)
             {
-                flushStaged();
+                rangeMinWakeKeyM = FMath::Min(rangeMinWakeKeyM, state.WakeKeyM);
+                continue;
+            }
+            ++rangeEvaluated;
+            state.PrevPositionM = state.PositionM;
+            state.bHasPrevPosition = state.AiTier != NPC_TIER_FAR ? 1 : 0;
+            state.PositionM = SOLNpcRail::EvaluateM(rails[entity].Rail, railFrame) + deviations[entity].DeviationM;
+            const double distanceM = (state.PositionM - viewM).Size();
+            state.DistanceM = static_cast<float>(distanceM);
+
+            // Beyond the keep radius a Far ship sleeps until the wake clock covers the gap; CPU ships stay awake
+            state.WakeKeyM = (bFar && distanceM > keepM) ? clockM + (distanceM - keepM) : clockM;
+            rangeMinWakeKeyM = FMath::Min(rangeMinWakeKeyM, state.WakeKeyM);
+            if (bBudget && distanceM < keepM)
+            {
+                // The float distance Select compares (state.DistanceM): a budgeted radius taken from the double one let
+                // the next ship in when its float rounded below it (one ship over the budget, found in part 56f)
+                stage[rangeStaged++] = static_cast<double>(state.DistanceM);
+                if (rangeStaged == STAGE_SIZE)
+                {
+                    stagedCount = rangeStaged;
+                    flushStaged();
+                    rangeStaged = stagedCount;
+                }
             }
         }
+        stagedCount = rangeStaged;
+        evaluated += rangeEvaluated;
+        minWakeKeyM = rangeMinWakeKeyM;
+    };
+
+    // The chunk holding the zoom target runs in ranges around it, so no other ship pays a per-ship test
+    const int32 zoom = ZoomIndexIn(view);
+    if (zoom == INDEX_NONE)
+    {
+        evaluateRange(0, view.Count, true);
+    }
+    else
+    {
+        evaluateRange(0, zoom, true);
+        evaluateRange(zoom, zoom + 1, false);
+        evaluateRange(zoom + 1, view.Count, true);
     }
     if (stagedCount > 0)
     {
@@ -488,6 +543,20 @@ void USOLNpcTierProcessor::SelectChunk(const FChunkView& view)
     if (stagedCount > 0)
     {
         flushStaged();
+    }
+
+    // The zoom target (SDD 56 4.7): a CPU-tier one is a mesh whatever its size, counted in the mesh tier (its slot is
+    // reserved outside the others' budget); a Far one keeps the point tier and is placed from its rail by the subsystem
+    const int32 zoom = ZoomIndexIn(view);
+    if (zoom != INDEX_NONE && view.States[zoom].AiTier != NPC_TIER_FAR)
+    {
+        FSOLNpcStateFragment& state = view.States[zoom];
+        if (state.RenderTier < NPC_RENDER_POINT)
+        {
+            --renderCounts[state.RenderTier];
+        }
+        state.RenderTier = static_cast<uint8>(SOLNpcScale::ERenderTier::Mesh);
+        ++renderCounts[state.RenderTier];
     }
 
     // A ship landing in a Far chunk makes that chunk's minimum stale: the group is evaluated in full next frame

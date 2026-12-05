@@ -441,6 +441,14 @@ void ASOLShipPawn::BeginPlay()
         mSmokeZoomPrecision = MakeUnique<FSOLTargetZoomPrecisionSmoke>();
         mSmokeZoomPrecision->Start(*this);
     }
+    else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM)
+        && (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM_NPC)
+        || FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM_NPC_AB)))
+    {
+        // The target zoom NPC ship part (SDD 56 4.7, part 56f): reserved pool mesh and budget, then quit
+        mSmokeZoomNpc = MakeUnique<FSOLTargetZoomNpcSmoke>();
+        mSmokeZoomNpc->Start(*this);
+    }
     else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM))
     {
         // The target zoom capture and panel smoke (SDD 56 4.5, part 56e): read back and judged, then quit
@@ -530,6 +538,7 @@ void ASOLShipPawn::EndPlay(const EEndPlayReason::Type endPlayReason)
 #if !UE_BUILD_SHIPPING
     mSmokeZoomPrecision.Reset();
     mSmokeZoomPanel.Reset();
+    mSmokeZoomNpc.Reset();
 #endif
     mSmokeRibbonParity.Reset();
     mSmokeLaneMerge.Reset();
@@ -690,6 +699,10 @@ void ASOLShipPawn::Tick(const float deltaSeconds)
     if (mSmokeZoomPanel.IsValid() && mSmokeZoomPanel->Update(*this, deltaSeconds))
     {
         mSmokeZoomPanel.Reset();
+    }
+    if (mSmokeZoomNpc.IsValid() && mSmokeZoomNpc->Update(*this, deltaSeconds))
+    {
+        mSmokeZoomNpc.Reset();
     }
 #endif
 

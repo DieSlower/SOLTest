@@ -15,6 +15,9 @@ namespace
     // Suffix of a render tier count whose fixed pool bound its radius this frame (SDD 54 Q6)
     constexpr const TCHAR* STATS_TEXT_BUDGET_MARK = TEXT(" (budget)");
 
+    // Suffix of the mesh count while a zoom target owns its reserved pool slot (SDD 56 4.7)
+    constexpr const TCHAR* STATS_TEXT_ZOOM_MARK = TEXT(" (1 zoom)");
+
     //////////////////////////////////////////////////////////////////////////
     // Returns the value, or 0 when it is NaN or infinite
     double StatsTextFinite(const double value)
@@ -90,10 +93,13 @@ TArray<FString> SOLNpcStatsText::FormatOverlayLines(const FOverlayInput& input)
         StatsTextFinite(input.RenderMs), StatsTextFinite(input.GpuMs), StatsTextFinite(input.NpcMs)));
     lines.Add(FString::Printf(TEXT("NPCs %s  far %s  mid %s  full %s"), *FormatGroupedInteger(input.Total),
         *FormatGroupedInteger(input.Far), *FormatGroupedInteger(input.Mid), *FormatGroupedInteger(input.Full)));
-    // A tier whose fixed pool shrank its pixel radius this frame is marked: the pool is the limit, not the pixel rule
-    lines.Add(FString::Printf(TEXT("render  point %s  instanced %s%s  mesh %s%s"), *FormatGroupedInteger(input.Point),
-        *FormatGroupedInteger(input.Instanced), input.bInstancedBudgetBound ? STATS_TEXT_BUDGET_MARK : TEXT(""),
-        *FormatGroupedInteger(input.Mesh), input.bMeshBudgetBound ? STATS_TEXT_BUDGET_MARK : TEXT("")));
+    // A tier whose fixed pool shrank its pixel radius this frame is marked: the pool is the limit, not the pixel rule;
+    // the mesh count also notes a zoom target's reserved slot (the mesh budget minus one)
+    lines.Add(FString::Printf(TEXT("render  point %s  instanced %s%s  mesh %s%s%s"),
+        *FormatGroupedInteger(input.Point), *FormatGroupedInteger(input.Instanced),
+        input.bInstancedBudgetBound ? STATS_TEXT_BUDGET_MARK : TEXT(""), *FormatGroupedInteger(input.Mesh),
+        input.bMeshBudgetBound ? STATS_TEXT_BUDGET_MARK : TEXT(""),
+        input.bZoomSlotReserved ? STATS_TEXT_ZOOM_MARK : TEXT("")));
     lines.Add(FString::Printf(TEXT("awake %s  tier changes %s"), *FormatGroupedInteger(input.Awake),
         *FormatGroupedInteger(input.TierChanges)));
     lines.Add(input.bCombat

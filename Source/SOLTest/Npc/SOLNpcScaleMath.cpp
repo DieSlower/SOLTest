@@ -10,6 +10,8 @@
 
 #include "Async/ParallelFor.h"
 
+#include <cmath>
+
 namespace
 {
     // Hash streams, one per hashed spawn field (any distinct values; new ones are appended so the battle and cluster
@@ -304,8 +306,15 @@ double SOLNpcScale::BudgetedRadiusM(TConstArrayView<double> distancesM, double n
     }
 
     // s[b] by selection (linear on average) instead of a full sort (SDD 11 Amendment 6: the sort of ~60k distances
-    // four times a frame cost ~3 ms)
-    return FMath::Min(nominalRadiusM, NpcSelectNth(scratch, allowed) / keepScale);
+    // four times a frame cost ~3 ms). A kept ship stays up to radius * keepScale (SelectTierIndex, the same product):
+    // where s[b] / keepScale * keepScale rounds above s[b], the radius steps down an ulp so the ship at s[b] is out
+    const double nth = NpcSelectNth(scratch, allowed);
+    double radius = nth / keepScale;
+    for (int32 step = 0; step < 4 && radius > 0.0 && radius * keepScale > nth; ++step)
+    {
+        radius = std::nextafter(radius, 0.0);
+    }
+    return FMath::Min(nominalRadiusM, radius);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -317,6 +326,62 @@ double SOLNpcScale::SelectNth(TArray<double>& values, const int32 nth)
         return 0.0;
     }
     return NpcSelectNth(values, FMath::Clamp(nth, 0, values.Num() - 1));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the mesh budget of the ships other than a held zoom target (the target owns one pool slot, SDD 56 4.7)
+int32 SOLNpcScale::ZoomMeshBudget(const int32 meshBudget, const bool bZoomTargetHeld)
+{
+    return bZoomTargetHeld ? FMath::Max(0, FMath::Min(meshBudget - 1, SOL::NPC_MESH_POOL_SIZE - 1))
+        : FMath::Max(0, meshBudget);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether a zoom target reserves its pool slot this frame: it exists, is alive and is in space
+bool SOLNpcScale::IsZoomSlotReserved(const bool bEntityActive, const bool bAlive, const bool bRailInSpace)
+{
+    return bEntityActive && bAlive && bRailInSpace;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether the zoom target's cached state pointer is still valid: cached for this target, archetype unchanged
+bool SOLNpcScale::IsZoomStateCacheValid(const bool bHasCachedState, const int32 cachedNpc, const int32 targetNpc,
+    const bool bArchetypeUpToDate)
+{
+    return bHasCachedState && targetNpc != INDEX_NONE && cachedNpc == targetNpc && bArchetypeUpToDate;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns an NPC's index in the lane table (bOutLane) or the battle-then-cluster table; INDEX_NONE when negative
+int32 SOLNpcScale::NpcEntityTableIndex(const int32 npcIndex, const int32 battleCount, const int32 laneCount,
+    bool& bOutLane)
+{
+    bOutLane = false;
+    if (npcIndex < 0)
+    {
+        return INDEX_NONE;
+    }
+    const int32 laneLocal = npcIndex - battleCount;
+    if (laneLocal >= 0 && laneLocal < laneCount)
+    {
+        bOutLane = true;
+        return laneLocal;
+    }
+    return laneLocal < 0 ? npcIndex : npcIndex - FMath::Max(laneCount, 0);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns an element's index in an array by one address range test, INDEX_NONE outside it or for a null pointer
+int32 SOLNpcScale::IndexInArray(const void* element, const void* first, const int32 count, const SIZE_T strideBytes)
+{
+    if (element == nullptr || first == nullptr || count <= 0 || strideBytes == 0)
+    {
+        return INDEX_NONE;
+    }
+    const UPTRINT target = reinterpret_cast<UPTRINT>(element);
+    const UPTRINT begin = reinterpret_cast<UPTRINT>(first);
+    const UPTRINT end = begin + static_cast<UPTRINT>(count) * strideBytes;
+    return target >= begin && target < end ? static_cast<int32>((target - begin) / strideBytes) : INDEX_NONE;
 }
 
 //////////////////////////////////////////////////////////////////////////

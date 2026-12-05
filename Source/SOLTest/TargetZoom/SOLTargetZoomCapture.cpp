@@ -8,6 +8,7 @@
 #include "Combat/SOLCombatSubsystem.h"
 #include "Combat/SOLCombatVisuals.h"
 #include "Menu/SOLSettingsSubsystem.h"
+#include "Npc/SOLNpcSubsystem.h"
 #include "Npc/SOLNpcTunnelComponent.h"
 #include "Npc/SOLNpcVisuals.h"
 #include "OrbitLines/SOLOrbitLineComponent.h"
@@ -494,6 +495,12 @@ void ASOLTargetZoomCapture::Release()
         DroppedTargetProxy->SetVisibility(false);
         mIsProxyShown = false;
     }
+
+    // The NPC ship's reserved pool slot is freed with the panel (SDD 56 4.7)
+    if (USOLNpcSubsystem* npcs = Sources.Npcs.Get())
+    {
+        npcs->SetZoomTargetNpc(INDEX_NONE);
+    }
     const int64 captureCount = mState.CaptureCount;
     mState = FSOLZoomCaptureState();
     mState.CaptureCount = captureCount;
@@ -744,6 +751,14 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
     mState.bCapturedThisFrame = false;
     UpdateVisionGrade();
     mState.bHasTarget = SOLTargetZoomTargets::ResolveSelected(*Targeting, *Registry, *Anchor, Sources, mState.Target);
+
+    // An NPC ship target holds its reserved pool mesh from the next NPC update on (SDD 56 4.7; the update runs before
+    // this tick, so a newly selected ship has its mesh one frame later); anything else frees it
+    if (USOLNpcSubsystem* npcs = Sources.Npcs.Get())
+    {
+        npcs->SetZoomTargetNpc(mState.bHasTarget && mState.Target.Object.Kind == ESOLObjectKind::Ship
+            ? mState.Target.Object.Index : INDEX_NONE);
+    }
     const int32 proxySlot = UpdateProxyVisibility();
     if (!mState.bHasTarget)
     {

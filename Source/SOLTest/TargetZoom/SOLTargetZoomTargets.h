@@ -22,6 +22,7 @@ class ISOLTargetable;
 class UPrimitiveComponent;
 class USOLAnchorSubsystem;
 class USOLBodyRegistrySubsystem;
+class USOLNpcSubsystem;
 class USOLTargetingSubsystem;
 class UWorld;
 struct FSOLTargetInfo;
@@ -91,6 +92,10 @@ struct SOLTEST_API FSOLZoomVisualSources
     /** The dropped target's capture-only proxy mesh (set by the capture actor, part 56e); null until then. */
     UPROPERTY(Transient)
     TObjectPtr<UPrimitiveComponent> DroppedTargetProxy;
+
+    /** The NPC subsystem, whose reserved pool mesh draws an NPC ship target (part 56f); null without NPCs. */
+    UPROPERTY(Transient)
+    TObjectPtr<USOLNpcSubsystem> Npcs;
 };
 
 namespace SOLTargetZoomTargets
@@ -110,9 +115,19 @@ namespace SOLTargetZoomTargets
     // Returns a target's bounding sphere: a body by its registry radius; a dropped target by its mesh (centre from
     // HullBounds, radius the smaller of the box half diagonal and the bounds' sphere radius times the largest |scale|,
     // so a round target fills the panel), else the shared sphere at its hit radius (COMBAT_TARGET_RADIUS_M without
-    // one); anything else by its snapshot radius (0 when not positive)
+    // one); an NPC ship with a mesh box (its pool mesh) by HullBounds (box half diagonal times the scale, centred at
+    // the bounds centre); anything else by its snapshot radius (0 when not positive)
     SOLTEST_API FSOLZoomBounds TargetBounds(ESOLObjectKind kind, const FVector3d& positionM, double infoRadiusM,
         const FSOLZoomMeshBox& meshBox);
+
+    // Returns an NPC ship's framing from its pool mesh (SDD 56 4.6, user decision after the 56f review): the plain
+    // hull's box half diagonal times the true scale (the component scale over the render scale of a pulled-in
+    // placement), centred at its bounds centre, whatever mesh is drawn; outDrawnExtentM is the radius about that centre
+    // that covers the drawn mesh's box (the plume meshes reach past the hull, so the near clip never cuts them). The
+    // snapshot radius without a valid plain hull box
+    SOLTEST_API FSOLZoomBounds NpcHullFraming(const FVector3d& positionM, const FQuat4d& rotation,
+        const FVector3d& componentScale, double renderScale, const FBoxSphereBounds& plainHullCm,
+        const FBoxSphereBounds& drawnMeshCm, double infoRadiusM, double& outDrawnExtentM);
 
     // Returns the outermost shell of a gas giant (the haze shell or the near cloud layer's top), 0 for a bad radius
     SOLTEST_API double GasGiantShellRadiusM(double registryRadiusM);

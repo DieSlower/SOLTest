@@ -219,11 +219,29 @@ bool FSOLZoomTargetsBoundsTest::RunTest(const FString& /*parameters*/)
         TargetBounds(ESOLObjectKind::DroppedTarget, position, ZOOM_TARGETS_TEST_NAN, FSOLZoomMeshBox()).RadiusM,
         SOL::COMBAT_TARGET_RADIUS_M);
 
+    // An NPC ship (56f, written before the code against SDD 56 4.6): its pool mesh's box half diagonal times the
+    // scale (HullBounds, Z14), never the bounds' sphere, centred at the bounds centre; without a mesh box (no pool
+    // mesh this frame) its snapshot radius
+    const FBoxSphereBounds coneCm(FVector::ZeroVector, FVector(1500.0, 600.0, 600.0), 1500.0);
+    ZoomTargetsExpectRel(*this, TEXT("Ship: cone hull half diagonal, not the smaller sphere"),
+        TargetBounds(ESOLObjectKind::Ship, position, 17.2335, MeshBoxFromBounds(coneCm, FVector3d(1.0))).RadiusM,
+        17.233687939614086);
+    ZoomTargetsExpectRel(*this, TEXT("Ship: the sphere box at scale 20 frames its half diagonal"),
+        TargetBounds(ESOLObjectKind::Ship, position, 17.2335, box).RadiusM, 10.0 * FMath::Sqrt(3.0));
+    FSOLZoomMeshBox turned = MeshBoxFromBounds(FBoxSphereBounds(FVector(100.0, 0.0, 0.0), FVector(1500.0, 600.0,
+        600.0), 1500.0), FVector3d(2.0, 1.0, 1.0));
+    turned.Rotation = FQuat4d(FVector3d(0.0, 0.0, 1.0), UE_DOUBLE_PI / 2.0);
+    const FSOLZoomBounds turnedShip = TargetBounds(ESOLObjectKind::Ship, FVector3d(100.0, 200.0, 300.0), 17.2335,
+        turned);
+    TestTrue(TEXT("Ship: offset and rotated centre (Z14)"),
+        turnedShip.CentreM.Equals(FVector3d(100.0, 202.0, 300.0), 1.0e-9));
+    TestNearlyEqual(TEXT("Ship: offset and rotated radius (Z14)"), turnedShip.RadiusM, 31.176914536239792, 1.0e-9);
+    ZoomTargetsExpectRel(*this, TEXT("Ship without a mesh box: snapshot radius"),
+        TargetBounds(ESOLObjectKind::Ship, position, 17.2335, FSOLZoomMeshBox()).RadiusM, 17.2335);
+
     // Other kinds use the snapshot radius, never the mesh box
     ZoomTargetsExpectRel(*this, TEXT("Body: snapshot radius"),
         TargetBounds(ESOLObjectKind::Body, position, 3389.5e3, box).RadiusM, 3389.5e3);
-    ZoomTargetsExpectRel(*this, TEXT("Ship: snapshot radius"),
-        TargetBounds(ESOLObjectKind::Ship, position, 17.2335, box).RadiusM, 17.2335);
     TestEqual(TEXT("No kind, radius 0: none"), TargetBounds(ESOLObjectKind::None, position, 0.0, box).RadiusM, 0.0);
     TestEqual(TEXT("No kind, negative radius: none"),
         TargetBounds(ESOLObjectKind::None, position, -4.0, box).RadiusM, 0.0);
@@ -537,6 +555,56 @@ bool FSOLZoomTargetsRingTableTest::RunTest(const FString& /*parameters*/)
         }
     }
     TestTrue(TEXT("Saturn has a ring"), bFound);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLZoomTargetsNpcHullFramingTest, "SOLTest.TargetZoomTargets.NpcHullFraming",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Issue #56 (part 56f review, user decision; written after the code): an NPC ship is framed by its plain hull, the
+// placeholder hulls of SDD 56 4.6 (the 100 cm basic shapes scaled to a 12 x 12 x 30 m cone, half extents 6, 6, 15 m,
+// and a 30 x 15 x 5.4 m box, half extents 15, 7.5, 2.7 m), at true scale whatever the render scale of a pulled-in
+// placement; the drawn (plume) mesh only widens the drawn extent, measured from the framing centre
+bool FSOLZoomTargetsNpcHullFramingTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLTargetZoomTargets::NpcHullFraming;
+    const FBoxSphereBounds basicShapeCm(FVector::ZeroVector, FVector(50.0), 50.0 * FMath::Sqrt(3.0));
+    const FVector3d coneScale = FVector3d(0.4, 0.4, 1.0) * 30.0;
+    const FVector3d boxScale = FVector3d(1.0, 0.5, 0.18) * 30.0;
+    const FVector3d position(1.0e5, -2.0e5, 3.0e5);
+    const FQuat4d rotation(FVector3d(0.0, 0.0, 1.0), 0.7);
+    double drawnM = 0.0;
+
+    // The plain hulls at render scale 1: 17.2337 m and 16.9865 m, centred on the ship point
+    const FSOLZoomBounds cone = NpcHullFraming(position, rotation, coneScale, 1.0, basicShapeCm, basicShapeCm, 5.0,
+        drawnM);
+    TestNearlyEqual(TEXT("Cone hull: sqrt(6^2 + 6^2 + 15^2)"), cone.RadiusM, 17.233687939614086, 1.0e-9);
+    TestTrue(TEXT("Cone hull: centred on the ship point"), cone.CentreM.Equals(position, 1.0e-9));
+    TestNearlyEqual(TEXT("Plain mesh drawn: drawn extent = framing"), drawnM, cone.RadiusM, 1.0e-9);
+    const FSOLZoomBounds box = NpcHullFraming(position, rotation, boxScale, 1.0, basicShapeCm, basicShapeCm, 5.0,
+        drawnM);
+    TestNearlyEqual(TEXT("Box hull: sqrt(15^2 + 7.5^2 + 2.7^2)"), box.RadiusM, 16.98646520027048, 1.0e-9);
+
+    // Pulled in by 1e-3 (a target beyond 1,000,000 km): the component carries the render scale, the framing does not
+    const FSOLZoomBounds far = NpcHullFraming(position, rotation, coneScale * 1.0e-3, 1.0e-3, basicShapeCm,
+        basicShapeCm, 5.0, drawnM);
+    TestNearlyEqual(TEXT("Pulled in: true radius kept"), far.RadiusM, 17.233687939614086, 1.0e-9);
+
+    // A plume mesh reaching 25 cm (local) behind the hull: its box half diagonal plus its centre's offset
+    const FBoxSphereBounds plumeCm(FVector(0.0, 0.0, -25.0), FVector(50.0, 50.0, 75.0), 100.0);
+    const FSOLZoomBounds plumed = NpcHullFraming(position, FQuat4d::Identity, coneScale, 1.0, basicShapeCm, plumeCm,
+        5.0, drawnM);
+    TestNearlyEqual(TEXT("Plume drawn: framing still the plain hull"), plumed.RadiusM, 17.233687939614086, 1.0e-9);
+    TestNearlyEqual(TEXT("Plume drawn: drawn extent = 7.5 m offset + |(6, 6, 22.5)|"), drawnM, 31.546829312822098,
+        1.0e-9);
+
+    // Without a plain hull box: the snapshot radius, for the drawn extent too
+    const FSOLZoomBounds none = NpcHullFraming(position, rotation, coneScale, 1.0, FBoxSphereBounds(ForceInit),
+        plumeCm, 5.0, drawnM);
+    TestNearlyEqual(TEXT("No hull box: snapshot radius"), none.RadiusM, 5.0, 1.0e-12);
+    TestNearlyEqual(TEXT("No hull box: drawn extent = snapshot radius"), drawnM, 5.0, 1.0e-12);
     return true;
 }
 

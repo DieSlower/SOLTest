@@ -33,6 +33,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Engine/World.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -342,6 +343,7 @@ void USOLNpcSubsystem::Deinitialize()
         StatsWidget = nullptr;
     }
     mEntities.Empty();
+    ResetZoomStateCache();      // Holds a reference to an archetype of the entity manager
     mCommandBuffer.Reset();
     mEntityManager.Reset();
     TierProcessor = nullptr;
@@ -582,6 +584,14 @@ void USOLNpcSubsystem::Despawn()
     mBlockHalo.Empty();
     mBlockShips.Empty();
     mLaneEntities.Empty();
+    mNonLaneEntities.Empty();
+    mZoomTargetNpc = INDEX_NONE;    // The NPC indices name new ships after a respawn: the panel sets its target again
+    mZoomCpuIndex = INDEX_NONE;
+    mHasZoomShip = false;
+    mIsZoomSlotReserved = false;
+    ResetZoomStateCache();
+    ZoomPoolComponent = nullptr;
+    mZoomPlacedNpc = INDEX_NONE;
     mBlockSlotLanes.Reset();
     mBlockSlotInSet.Reset();
     mBlockMoveRanges.Reset();
@@ -1296,6 +1306,7 @@ void USOLNpcSubsystem::Spawn(const int32 count)
         }
     }
     mLaneEntities.Init(FMassEntityHandle(), counts.Lane);
+    mNonLaneEntities.Init(FMassEntityHandle(), counts.Battle + counts.Cluster);
 
     // Rails for every NPC index, in parallel blocks (stateless per-index hash), and each block's largest lane peak. A
     // lane ship's group is its block's slot column (LaneRailGroup), never the slot number; a ship of a free block is
@@ -1486,10 +1497,13 @@ void USOLNpcSubsystem::ContinueSpawn()
             {
                 // One entity lookup for both fragments; alive at full health
                 const int32 npcIndex = mSpawnOrder[mSpawnCreated + local];
-                const int32 laneLocal = npcIndex - mLaneSpawn.Counts.Battle;
-                if (mLaneEntities.IsValidIndex(laneLocal))
+                bool bLane = false;
+                const int32 tableIndex = SOLNpcScale::NpcEntityTableIndex(npcIndex, mLaneSpawn.Counts.Battle,
+                    mLaneEntities.Num(), bLane);
+                TArray<FMassEntityHandle>& table = bLane ? mLaneEntities : mNonLaneEntities;
+                if (table.IsValidIndex(tableIndex))
                 {
-                    mLaneEntities[laneLocal] = mEntities[firstEntity + local];
+                    table[tableIndex] = mEntities[firstEntity + local];
                 }
                 const FMassEntityView view(*mEntityManager, mEntities[firstEntity + local]);
                 view.GetFragmentData<FSOLNpcRailFragment>().Rail = mRails[npcIndex];
@@ -1512,6 +1526,229 @@ void USOLNpcSubsystem::ContinueSpawn()
         mSpawnBucketStarts.Empty();
         mSpawnCreated = 0;
     }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Sets the NPC the target zoom panel frames (INDEX_NONE or an index outside the population clears it)
+void USOLNpcSubsystem::SetZoomTargetNpc(const int32 npcIndex)
+{
+    mZoomTargetNpc = mRails.IsValidIndex(npcIndex) ? npcIndex : INDEX_NONE;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the zoom target as this frame's update placed it, or nullptr
+const FSOLNpcCpuShip* USOLNpcSubsystem::GetZoomTargetShip() const
+{
+    return mHasZoomShip ? &mZoomShip : nullptr;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Records how the zoom target was drawn this frame: its pool component, the plain hull's bounds and the render scale
+void USOLNpcSubsystem::SetZoomTargetPlacement(UStaticMeshComponent* component, const int32 npcIndex,
+    const FBoxSphereBounds& plainHullBoundsCm, const double renderScale)
+{
+    ZoomPoolComponent = component;
+    mZoomPlacedNpc = component != nullptr ? npcIndex : INDEX_NONE;
+    mZoomPlainHullBoundsCm = plainHullBoundsCm;
+    mZoomRenderScale = component != nullptr && renderScale > 0.0 && FMath::IsFinite(renderScale) ? renderScale : 1.0;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns an NPC's entity: lane ships from the lane table, battle and cluster ships from the other one
+FMassEntityHandle USOLNpcSubsystem::NpcEntity(const int32 npcIndex) const
+{
+    bool bLane = false;
+    const int32 tableIndex = SOLNpcScale::NpcEntityTableIndex(npcIndex, mLaneSpawn.Counts.Battle, mLaneEntities.Num(),
+        bLane);
+    const TArray<FMassEntityHandle>& table = bLane ? mLaneEntities : mNonLaneEntities;
+    return table.IsValidIndex(tableIndex) ? table[tableIndex] : FMassEntityHandle();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Drops the cached zoom target state pointer and its archetype handle
+void USOLNpcSubsystem::ResetZoomStateCache()
+{
+    mZoomState = nullptr;
+    mZoomStateNpc = INDEX_NONE;
+    mZoomArchetype = FMassArchetypeVersionedHandle();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Looks the zoom target up once (IsEntityActive, entity view), caching its state pointer and archetype version
+const FSOLNpcStateFragment* USOLNpcSubsystem::LookUpZoomTarget(const FSOLNpcCombatFragment** outCombat)
+{
+    ResetZoomStateCache();
+    if (outCombat != nullptr)
+    {
+        *outCombat = nullptr;
+    }
+    if (mZoomTargetNpc == INDEX_NONE || !mEntityManager.IsValid())
+    {
+        return nullptr;
+    }
+    const FMassEntityHandle entity = NpcEntity(mZoomTargetNpc);
+    if (!entity.IsSet() || !mEntityManager->IsEntityActive(entity))
+    {
+        return nullptr;
+    }
+
+    // The fragment pointers stay valid until an entity of this archetype is removed or moved (a tier move, a destroy,
+    // a compaction): every such path bumps the archetype's entity-order version, which the versioned handle records
+    const FMassArchetypeHandle archetype = mEntityManager->GetArchetypeForEntityUnsafe(entity);
+    const FMassEntityView view(archetype, entity);
+    if (outCombat != nullptr)
+    {
+        *outCombat = view.GetFragmentDataPtr<FSOLNpcCombatFragment>();
+    }
+    mZoomState = view.GetFragmentDataPtr<FSOLNpcStateFragment>();
+    mZoomStateNpc = mZoomTargetNpc;
+    mZoomArchetype = FMassArchetypeVersionedHandle(archetype);
+    return mZoomState;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the zoom target's state fragment: the cached pointer while still valid, else a new lookup, or nullptr
+const FSOLNpcStateFragment* USOLNpcSubsystem::ZoomTargetState()
+{
+    if (SOLNpcScale::IsZoomStateCacheValid(mZoomState != nullptr, mZoomStateNpc, mZoomTargetNpc,
+        mZoomState != nullptr && mZoomArchetype.IsUpToDate()))
+    {
+        return mZoomState;
+    }
+    return LookUpZoomTarget(nullptr);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Writes a ship's universe position: the placed zoom target, a CPU ship's simulated position, a Far ship's rail point
+bool USOLNpcSubsystem::GetShipPositionM(const int32 npcIndex, FVector3d& outPositionM) const
+{
+    if (!mRails.IsValidIndex(npcIndex))
+    {
+        return false;
+    }
+    if (mHasZoomShip && mZoomShip.NpcIndex == npcIndex)
+    {
+        outPositionM = mZoomShip.PositionM;
+        return true;
+    }
+    const FMassEntityHandle entity = NpcEntity(npcIndex);
+    if (!mEntityManager.IsValid() || !entity.IsSet() || !mEntityManager->IsEntityActive(entity))
+    {
+        return false;
+    }
+    const FSOLNpcStateFragment* state = FMassEntityView(*mEntityManager, entity)
+        .GetFragmentDataPtr<FSOLNpcStateFragment>();
+    if (state != nullptr && state->AiTier != static_cast<uint8>(SOLNpcScale::EAiTier::Far))
+    {
+        outPositionM = state->PositionM;
+        return true;
+    }
+
+    // A Far ship (its state may be asleep and stale): its bare rail; a parked lane ship has none
+    const FSOLNpcRail& rail = mRails[npcIndex];
+    if (rail.Group >= mGroups.Num() || !mRailFrame.GroupBodyM.IsValidIndex(rail.Group))
+    {
+        return false;
+    }
+    outPositionM = SOLNpcRail::EvaluateM(rail, mRailFrame);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether a ship's rail is in space: not a parked lane ship (the bucket past the groups) nor a docked one
+bool USOLNpcSubsystem::IsRailInSpace(const int32 npcIndex) const
+{
+    if (!mRails.IsValidIndex(npcIndex))
+    {
+        return false;
+    }
+    const FSOLNpcRail& rail = mRails[npcIndex];
+    const int32 group = rail.Group;
+    if (group >= mGroups.Num() || !mRailFrame.GroupBodyM.IsValidIndex(group))
+    {
+        return false;
+    }
+
+    // A docked lane ship is hidden everywhere (SDD 53 4.5)
+    return !(mRailFrame.LaneProfile.IsValidIndex(group) && mGroupOpenStartRailS.IsValidIndex(group)
+        && mGroupCloseRailS.IsValidIndex(group) && !SOLNpcRail::LaneRailInSpace(rail, mRailFrame.LaneProfile[group],
+        mRailFrame.RailTimeS, mGroupOpenStartRailS[group], mGroupCloseRailS[group]));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Decides before the tier passes whether the zoom target reserves its slot this frame (alive and in space)
+void USOLNpcSubsystem::UpdateZoomReservation()
+{
+    // The frame's one entity lookup: its state pointer is cached for the passes and UpdateZoomTargetShip, which reuse
+    // it while its archetype is unchanged (SDD 56 4.7, as built)
+    mIsZoomSlotReserved = false;
+    if (mZoomTargetNpc == INDEX_NONE || !mEntityManager.IsValid())
+    {
+        ResetZoomStateCache();
+        return;
+    }
+    const FSOLNpcCombatFragment* combat = nullptr;
+    const FSOLNpcStateFragment* state = LookUpZoomTarget(&combat);
+    const bool bActive = state != nullptr || combat != nullptr;
+    mIsZoomSlotReserved = SOLNpcScale::IsZoomSlotReserved(bActive, combat != nullptr && combat->bAlive != 0,
+        IsRailInSpace(mZoomTargetNpc));
+    if (!mIsZoomSlotReserved)
+    {
+        ResetZoomStateCache();
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Builds this frame's zoom target ship after Collect (SDD 56 4.7): a CPU ship's copy, or a Far ship from its rail
+void USOLNpcSubsystem::UpdateZoomTargetShip(const FVector3d& viewpointM)
+{
+    // A CPU-tier target is a copy of its CPU ship (Select forced it to the Mesh tier); a Far one stays Far and is built
+    // here from its bare rail in double (a Far ship has no deviation), with the rail heading and the radial top a Mid
+    // ship would get, so nothing in Mass moves and its lane column and slot are untouched. A target that reserved no
+    // slot this frame (dead, docked, parked) is not placed, nor one that is neither in the CPU list nor Far
+    TRACE_CPUPROFILER_EVENT_SCOPE(USOLNpcSubsystem::UpdateZoomTargetShip);
+    const bool bHadFarShip = mHasZoomShip && mZoomShip.NpcIndex == mZoomTargetNpc
+        && mZoomShip.AiTier == static_cast<uint8>(SOLNpcScale::EAiTier::Far);
+    const FVector3d lastPositionM = mZoomShip.PositionM;
+    mHasZoomShip = false;
+    if (!mIsZoomSlotReserved || !mRails.IsValidIndex(mZoomTargetNpc))
+    {
+        return;
+    }
+    if (mCpuShips.IsValidIndex(mZoomCpuIndex))
+    {
+        // A CPU entry that is not the target (a stale index) leaves the target not placed
+        if (mCpuShips[mZoomCpuIndex].NpcIndex != mZoomTargetNpc)
+        {
+            return;
+        }
+        mZoomShip = mCpuShips[mZoomCpuIndex];
+        mHasZoomShip = mZoomShip.bHidden == 0;
+        return;
+    }
+    // The Collect pass's pointer (no new lookup unless something flushed since moved an entity of its archetype)
+    const FSOLNpcStateFragment* state = ZoomTargetState();
+    if (state == nullptr || state->AiTier != static_cast<uint8>(SOLNpcScale::EAiTier::Far))
+    {
+        return;
+    }
+    const FSOLNpcRail& rail = mRails[mZoomTargetNpc];
+    const int32 group = rail.Group;
+    FSOLNpcCpuShip& ship = mZoomShip;
+    ship = FSOLNpcCpuShip();
+    ship.PositionM = SOLNpcRail::EvaluateM(rail, mRailFrame);
+    ship.PrevPositionM = bHadFarShip ? lastPositionM : ship.PositionM;
+    ship.Faction = rail.Faction;
+    ship.RenderTier = static_cast<uint8>(SOLNpcScale::ERenderTier::Mesh);
+    ship.AiTier = static_cast<uint8>(SOLNpcScale::EAiTier::Far);
+    ship.NpcIndex = mZoomTargetNpc;
+    ship.RailDistanceM = static_cast<float>((ship.PositionM - viewpointM).Size());
+    const FVector3d upHint = ship.PositionM - mRailFrame.GroupBodyM[group];
+    const FSOLNpcRailMotion motion = SOLNpcRail::Motion(rail, mRailFrame, mZoomTargetNpc);
+    ship.HeadingDirection = FVector3f(SOLNpcAi::HullForward(SOLNpcRail::HullHeadingVelocityMps(motion,
+        FVector3d::ZeroVector), upHint));
+    ship.HeadingTop = FVector3f(SOLNpcRail::HullUpHint(motion, upHint).GetSafeNormal());
+    mHasZoomShip = true;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1542,8 +1779,12 @@ void USOLNpcSubsystem::Update()
         FParse::Value(FCommandLine::Get(), SOL::CommandLine::NPC_FACE_BATTLE, mPendingFaceBattle);
     }
     ContinueSpawn();
+    mZoomCpuIndex = INDEX_NONE;
     if (mSpawnedCount == 0 || TierProcessor == nullptr || MidProcessor == nullptr || FullAiProcessor == nullptr)
     {
+        mHasZoomShip = false;
+        mIsZoomSlotReserved = false;
+        ResetZoomStateCache();
         mOnNpcsUpdated.Broadcast();
         return;
     }
@@ -1647,9 +1888,12 @@ void USOLNpcSubsystem::Update()
     inputs.bReseedBurstRotation = bClockSet;
     TierProcessor->SetOutputs(&mDistancesM, &mCpuShips);
 
-    // Runs one tier-processor pass with its own processing context (commands flush when it ends)
+    // Runs one tier-processor pass with its own processing context (commands flush when it ends); the zoom target's
+    // state fragment, only while it reserves its slot this frame, is the reservation's pointer, looked up again only
+    // when its archetype had an entity removed or moved since (Select's tier moves, a Mid or Full AI flush)
     const auto runTierPass = [this, &inputs, realDeltaS](ESOLNpcTierPass pass)
     {
+        inputs.ZoomState = mIsZoomSlotReserved ? ZoomTargetState() : nullptr;
         TierProcessor->SetPass(pass, inputs);
         UE::Mass::FProcessingContext context(*mEntityManager, static_cast<float>(realDeltaS));
         context.SetCommandBuffer(mCommandBuffer);
@@ -1657,6 +1901,7 @@ void USOLNpcSubsystem::Update()
     };
 
     // Evaluate rails and distances of awake candidates; the distances inside the Mid keep radius feed the budgets
+    UpdateZoomReservation();
     runTierPass(ESOLNpcTierPass::Evaluate);
     SOLNpcScale::ClearVisitedWakeDirty(mGroupWakeDirty, mGroupCandidate);
     const double evaluatedS = FPlatformTime::Seconds();
@@ -1698,12 +1943,17 @@ void USOLNpcSubsystem::Update()
         mOptions.MeshMinPx, qualityScale, inputs.MidRadiusM);
     const double hullNominalM = SOLNpcPixel::TierRadiusM(SOL::NPC_HULL_BOUNDING_DIAMETER_M, focalRefPx,
         mOptions.HullMinPx, qualityScale, inputs.MidRadiusM);
-    ParallelFor(2, [this, &inputs, budgetDistancesM, meshNominalM, hullNominalM](const int32 tier)
+
+    // A zoom target that reserves its slot owns one mesh pool slot (its distance is not in the list): the others get
+    // one less; a dead, docked or parked one draws nothing, so the others keep the whole budget
+    const bool bZoomTargetHeld = mIsZoomSlotReserved;
+    const int32 meshBudget = SOLNpcScale::ZoomMeshBudget(mOptions.MeshBudget, bZoomTargetHeld);
+    ParallelFor(2, [this, &inputs, budgetDistancesM, meshNominalM, hullNominalM, meshBudget](const int32 tier)
     {
         if (tier == 0)
         {
             inputs.MeshRadiusM = SOLNpcScale::BudgetedRadiusM(budgetDistancesM, meshNominalM,
-                mOptions.RenderHysteresis, mOptions.MeshBudget, mBudgetScratch[0]);
+                mOptions.RenderHysteresis, meshBudget, mBudgetScratch[0]);
             return;
         }
         inputs.InstancedRadiusM = SOLNpcScale::BudgetedRadiusM(budgetDistancesM, hullNominalM,
@@ -1724,6 +1974,11 @@ void USOLNpcSubsystem::Update()
     UpdateFullAi(realDeltaS);
     const double fullAiS = FPlatformTime::Seconds();
     runTierPass(ESOLNpcTierPass::Collect);
+    mZoomCpuIndex = TierProcessor->GetZoomCpuIndex();
+    UpdateZoomTargetShip(viewpointM);
+
+    // The cached state pointer is for this frame only: the next frame starts with a fresh lookup
+    ResetZoomStateCache();
     ++mBurstFrame.CollectCount;
     mBurstFrame.RealDeltaS = realDeltaS;
     mBurstFrame.bThrusterBursts = inputs.bThrusterBursts;
@@ -1756,6 +2011,7 @@ void USOLNpcSubsystem::Update()
     mStats.InstancedRadiusM = inputs.InstancedRadiusM;
     mStats.bMeshBudgetBound = inputs.MeshRadiusM < meshNominalM;
     mStats.bInstancedBudgetBound = inputs.InstancedRadiusM < hullNominalM;
+    mStats.bZoomSlotReserved = bZoomTargetHeld;
     TRACE_COUNTER_SET(NpcFull, mStats.Full);
     TRACE_COUNTER_SET(NpcMid, mStats.Mid);
     TRACE_COUNTER_SET(NpcCandidates, mStats.Candidates);
@@ -1986,6 +2242,7 @@ void USOLNpcSubsystem::UpdateOverlay(const double realDeltaS)
     input.Instanced = mStats.Instanced;
     input.Mesh = mStats.Mesh;
     input.bMeshBudgetBound = mStats.bMeshBudgetBound;
+    input.bZoomSlotReserved = mStats.bZoomSlotReserved;
     input.bInstancedBudgetBound = mStats.bInstancedBudgetBound;
     input.Awake = mStats.Candidates;
     input.TierChanges = mStats.TierChanges;

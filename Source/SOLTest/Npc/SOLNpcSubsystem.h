@@ -27,8 +27,10 @@ class USOLNpcMidProcessor;
 class USOLNpcStatsWidget;
 class USOLShipSubsystem;
 class USOLSimClockSubsystem;
+class UStaticMeshComponent;
 struct FMassCommandBuffer;
 struct FMassEntityManager;
+struct FSOLNpcStateFragment;
 
 // Fired after the NPCs are updated for the frame (positions and tiers final)
 DECLARE_MULTICAST_DELEGATE(FSOLOnNpcsUpdated);
@@ -51,7 +53,8 @@ struct FSOLNpcStats
     int32 Full = 0;
     int32 Mid = 0;
     int32 Far = 0;
-    int32 Mesh = 0;
+    int32 Mesh = 0;                     // Mesh render tier CPU ships, a CPU-tier zoom target included (forced to Mesh);
+                                        // a Far zoom target, placed from its rail, is not counted (SDD 56 4.7)
     int32 Instanced = 0;
     int32 Point = 0;                    // CPU-fed points (Mid or Full beyond the instanced radius)
     int32 Candidates = 0;               // Ships evaluated this frame
@@ -70,6 +73,9 @@ struct FSOLNpcStats
     double InstancedRadiusM = 0.0;
     bool bMeshBudgetBound = false;      // The fixed mesh pool shrank the mesh radius this frame (a reported limit)
     bool bInstancedBudgetBound = false; // The fixed hull pool shrank the hull radius this frame
+    bool bZoomSlotReserved = false;     // A zoom target reserves its slot this frame (held, alive and in space): it
+                                        // owns one mesh pool slot, the others' mesh budget
+                                        // is one less (a reported limit, SDD 56 4.7)
     FSOLNpcCombatStats Combat;          // Full AI and NPC combat (Part 10d)
 };
 
@@ -208,6 +214,47 @@ public:
     // Returns the sim time (seconds since J2000) of the population's rail epoch
     double GetEpochSecondsSinceJ2000() const { return mEpochSecondsSinceJ2000; }
 
+    // Target zoom (SDD 56 4.7, part 56f). Sets the NPC the zoom panel frames (INDEX_NONE or an index outside the
+    // population clears it); from the next update, while it is alive and in space, it is drawn as a mesh in its
+    // faction's first pool slot whatever its size and tier, its distance kept out of the budget distances, and the
+    // others' mesh budget is one less
+    // (SOLNpcScale::ZoomMeshBudget). A Far target stays Far: it is placed from its rail in double (the step 0 choice)
+    void SetZoomTargetNpc(int32 npcIndex);
+
+    // Returns the NPC index the zoom panel asked for (INDEX_NONE: none)
+    int32 GetZoomTargetNpc() const { return mZoomTargetNpc; }
+
+    // Returns the zoom target as this frame's update placed it (its CPU ship, or for a Far one the ship built from its
+    // rail), or nullptr: none held, or it reserved no slot this frame (dead, docked or parked)
+    const FSOLNpcCpuShip* GetZoomTargetShip() const;
+
+    // Returns the zoom target's index in GetCpuShips this frame (INDEX_NONE: none, or a Far one placed from its rail)
+    int32 GetZoomTargetCpuIndex() const { return mZoomCpuIndex; }
+
+    // Records how ASOLNpcVisuals drew the zoom target this frame (nullptr and INDEX_NONE: not drawn): its pool
+    // component, the plain hull's local bounds (the framing box: user decision after the 56f review, whatever
+    // sol.NpcPlumes draws) and the render scale of its placement (1 within 1,000,000 km, below 1 when pulled in)
+    void SetZoomTargetPlacement(UStaticMeshComponent* component, int32 npcIndex,
+        const FBoxSphereBounds& plainHullBoundsCm, double renderScale);
+
+    // Returns the pool component that drew the zoom target this frame (the reserved slot), valid for
+    // GetZoomTargetPlacedNpc only; nullptr when none was drawn
+    UStaticMeshComponent* GetZoomTargetPoolComponent() const { return ZoomPoolComponent.Get(); }
+
+    // Returns the NPC index GetZoomTargetPoolComponent drew this frame (INDEX_NONE: none)
+    int32 GetZoomTargetPlacedNpc() const { return mZoomPlacedNpc; }
+
+    // Returns the plain hull's local bounds (cm) the zoom target is framed by, valid with GetZoomTargetPoolComponent
+    const FBoxSphereBounds& GetZoomTargetPlainHullBoundsCm() const { return mZoomPlainHullBoundsCm; }
+
+    // Returns the render scale the zoom target's pool mesh was placed with (1 within 1,000,000 km of the viewpoint)
+    double GetZoomTargetRenderScale() const { return mZoomRenderScale; }
+
+    // Writes a ship's universe position (ecliptic metres): a CPU ship's simulated one, a Far ship's rail point (also a
+    // docked lane ship's, which is hidden); false for an index outside the population, a ship not yet created or a
+    // parked lane ship
+    bool GetShipPositionM(int32 npcIndex, FVector3d& outPositionM) const;
+
     // Returns this frame's statistics
     const FSOLNpcStats& GetStats() const { return mStats; }
 
@@ -259,8 +306,37 @@ private:
     // Records the frame time and refreshes the stats overlay's text at 4 Hz while it is on
     void UpdateOverlay(double realDeltaS);
 
+    // Returns an NPC's entity (invalid for an index outside the population or a ship not yet created)
+    FMassEntityHandle NpcEntity(int32 npcIndex) const;
+
+    // Returns the zoom target's state fragment (nullptr: none held or not yet created): the cached pointer while its
+    // archetype has had no entity removed or moved since the lookup, else a new lookup (IsEntityActive, entity view)
+    // that refreshes the cache. Any flushed archetype move (Select's tier moves, a Mid or Full AI flush) can relocate it
+    const FSOLNpcStateFragment* ZoomTargetState();
+
+    // Looks the zoom target's entity up once (validated with IsEntityActive) and caches its state fragment pointer and
+    // its archetype's entity-order version; writes its combat fragment (nullptr when inactive). Returns the state
+    const FSOLNpcStateFragment* LookUpZoomTarget(const FSOLNpcCombatFragment** outCombat);
+
+    // Drops the cached zoom target state pointer (the next ZoomTargetState looks it up again)
+    void ResetZoomStateCache();
+
+    // Returns whether a ship's rail is in space (false for a parked or docked lane ship, or an index outside the rails)
+    bool IsRailInSpace(int32 npcIndex) const;
+
+    // Decides before the tier passes whether the zoom target reserves its slot this frame (alive and in space)
+    void UpdateZoomReservation();
+
+    // Builds this frame's zoom target ship after the Collect pass: its CPU ship, else (a Far ship) from its rail in
+    // double; not placed when it reserved no slot
+    void UpdateZoomTargetShip(const FVector3d& viewpointM);
+
     UPROPERTY(Transient)
     TObjectPtr<USOLNpcStatsWidget> StatsWidget;
+
+    /** The pool component that drew the zoom target this frame (ASOLNpcVisuals' reserved slot), else null. */
+    UPROPERTY(Transient)
+    TWeakObjectPtr<UStaticMeshComponent> ZoomPoolComponent;
 
     UPROPERTY(Transient)
     TObjectPtr<USOLAnchorSubsystem> Anchor;
@@ -378,6 +454,24 @@ private:
     TArray<int32> mBlockHalo;                               // Per block: halo ships
     TArray<int32> mBlockShips;                              // Per block: ships (the last block partial)
     TArray<FMassEntityHandle> mLaneEntities;                // Per lane-local ship index: its entity (ContinueSpawn)
+    TArray<FMassEntityHandle> mNonLaneEntities;             // The battle ships' entities, then the cluster ships'
+                                                            // (NpcEntity; with mLaneEntities every NPC index maps)
+
+    // Target zoom (SDD 56 4.7)
+    int32 mZoomTargetNpc = INDEX_NONE;                      // Requested by the zoom panel (SetZoomTargetNpc)
+    int32 mZoomCpuIndex = INDEX_NONE;                       // This frame: its index in mCpuShips (a CPU-tier ship)
+    bool mHasZoomShip = false;                              // This frame: mZoomShip holds the placed target
+    FSOLNpcCpuShip mZoomShip;                               // This frame's target (a copy of its CPU ship, or a Far
+                                                            // one built from its rail)
+    int32 mZoomPlacedNpc = INDEX_NONE;                      // ZoomPoolComponent's NPC this frame
+    bool mIsZoomSlotReserved = false;                       // This frame: the target is alive and in space, so it
+                                                            // owns a pool slot (UpdateZoomReservation)
+    FBoxSphereBounds mZoomPlainHullBoundsCm;                // The plain hull's local bounds it is framed by
+    double mZoomRenderScale = 1.0;                          // The render scale its pool mesh was placed with
+    const FSOLNpcStateFragment* mZoomState = nullptr;       // This frame: its state fragment from the last lookup,
+                                                            // valid only while mZoomArchetype is up to date
+    int32 mZoomStateNpc = INDEX_NONE;                       // The NPC mZoomState was looked up for
+    FMassArchetypeVersionedHandle mZoomArchetype;           // Its archetype and entity-order version at the lookup
     TArray<FSOLLanePair> mBlockSlotLanes;                   // Per slot: its lane at the last block step
     TArray<uint8> mBlockSlotInSet;                          // Per slot: its lane in the set at the last block step
     TArray<FSOLLanePair> mSlotLanesNow;                     // Per slot: its lane now (scratch)

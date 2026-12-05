@@ -421,4 +421,32 @@ bool FNpcStatsTextOverlayBudgetMarkTest::RunTest(const FString& /*parameters*/)
     return true;
 }
 
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNpcStatsTextOverlayZoomMarkTest, "SOLTest.NpcStatsText.OverlayZoomMark",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Issue #56 (part 56f), written before the code against SDD 56 4.7 item 3: while a zoom target holds its reserved
+// mesh pool slot the render line says so after the mesh count (and after a pool budget mark); nothing else changes
+bool FNpcStatsTextOverlayZoomMarkTest::RunTest(const FString& /*parameters*/)
+{
+    SOLNpcStatsText::FOverlayInput in = NpcStatsTextFullInput();
+    in.bZoomSlotReserved = true;
+    TArray<FString> lines = SOLNpcStatsText::FormatOverlayLines(in);
+    TestEqual(TEXT("eight lines"), lines.Num(), NPCSTATSTEXT_LINE_COUNT);
+    TestEqual(TEXT("zoom slot reserved"), NpcStatsTextLine(lines, 3),
+        FString(TEXT("render  point 980,000  instanced 19,968  mesh 32 (1 zoom)")));
+    in.bMeshBudgetBound = true;
+    lines = SOLNpcStatsText::FormatOverlayLines(in);
+    TestEqual(TEXT("zoom slot reserved, mesh pool bound"), NpcStatsTextLine(lines, 3),
+        FString(TEXT("render  point 980,000  instanced 19,968  mesh 32 (budget) (1 zoom)")));
+    in.bZoomSlotReserved = false;
+    lines = SOLNpcStatsText::FormatOverlayLines(in);
+    TestEqual(TEXT("no zoom target: no mark"), NpcStatsTextLine(lines, 3),
+        FString(TEXT("render  point 980,000  instanced 19,968  mesh 32 (budget)")));
+    TestEqual(TEXT("AI tier line unchanged"), NpcStatsTextLine(lines, 2),
+        FString(TEXT("NPCs 1,000,000  far 900,000  mid 96,000  full 4,000")));
+    return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

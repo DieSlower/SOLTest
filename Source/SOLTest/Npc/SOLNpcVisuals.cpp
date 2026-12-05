@@ -94,9 +94,6 @@ namespace
     // Scale of the billboard corners in the block mesh's local positions (cm), so triangles are not degenerate
     constexpr float POINT_CORNER_LOCAL_SCALE = 0.01f;
 
-    // Size of the mesh pool for the closest ships
-    constexpr int32 NPC_MESH_POOL_SIZE = 256;
-
     // Basic-shape meshes are 100 cm across
     constexpr double BASIC_SHAPE_SIZE_CM = 100.0;
 
@@ -293,8 +290,8 @@ void ASOLNpcVisuals::BeginPlay()
         hulls[faction]->SetHasPerInstancePrevTransforms(true);
         hulls[faction]->SetNumCustomDataFloats(mArePlumeMeshes ? PLUME_FLOATS : 0);
     }
-    MeshPool.Reserve(NPC_MESH_POOL_SIZE);
-    for (int32 slot = 0; slot < NPC_MESH_POOL_SIZE; ++slot)
+    MeshPool.Reserve(SOL::NPC_MESH_POOL_SIZE);
+    for (int32 slot = 0; slot < SOL::NPC_MESH_POOL_SIZE; ++slot)
     {
         UStaticMeshComponent* mesh = NewObject<UStaticMeshComponent>(this);
         mesh->SetupAttachment(RootComponent);
@@ -307,12 +304,12 @@ void ASOLNpcVisuals::BeginPlay()
         mesh->RegisterComponent();
         MeshPool.Add(mesh);
     }
-    mMeshPoolOwners.Init(INDEX_NONE, NPC_MESH_POOL_SIZE);
-    mMeshPoolShips.Reserve(NPC_MESH_POOL_SIZE);
+    mMeshPoolOwners.Init(INDEX_NONE, SOL::NPC_MESH_POOL_SIZE);
+    mMeshPoolShips.Reserve(SOL::NPC_MESH_POOL_SIZE);
     for (int32 faction = 0; faction < 2; ++faction)
     {
         UMaterialInterface* tint = hulls[faction]->GetMaterial(0);
-        for (int32 slot = faction; slot < NPC_MESH_POOL_SIZE; slot += 2)
+        for (int32 slot = faction; slot < SOL::NPC_MESH_POOL_SIZE; slot += 2)
         {
             MeshPool[slot]->SetStaticMesh(hullMeshes[faction]);
             MeshPool[slot]->SetMaterial(0, tint);
@@ -1359,6 +1356,36 @@ void ASOLNpcVisuals::UpdateCpuShips()
             faction);
     };
 
+    // Places a ship on its faction's next pool mesh (transform, per-ship floats, owner) and returns that mesh
+    const auto placePoolMesh = [&](const FSOLNpcCpuShip& ship, const int32 faction, const double renderScale,
+        const FVector& pulledInCm) -> UStaticMeshComponent*
+    {
+        // A positive renderScale below 1 draws it at pulledInCm scaled by it (the zoom target beyond 1,000,000 km)
+        FVector locationCm, prevLocationCm;
+        FQuat rotation;
+        placeShip(ship, faction, locationCm, prevLocationCm, rotation);
+        const int32 poolSlot = meshSlots[faction];
+        UStaticMeshComponent* mesh = MeshPool[poolSlot];
+        meshSlots[faction] += 2;
+        const bool bPulledIn = renderScale > 0.0 && renderScale < 1.0;
+        mesh->SetWorldTransform(HullTransform(bPulledIn ? pulledInCm : locationCm, rotation, faction,
+            bPulledIn ? lengthCm * renderScale : lengthCm));
+
+        // The plume and burst gates take the true distance (the pulled-in mesh keeps the angular size)
+        float plume[PLUME_FLOATS];
+        const double poolDistanceCm = (locationCm - viewRenderCm).Size();
+        writeThrusterFloats(ship, shipPlume(ship, poolDistanceCm), poolDistanceCm, MakeArrayView(plume, PLUME_FLOATS));
+        mesh->SetCustomPrimitiveDataFloatArray(0, MakeArrayView(plume, PLUME_FLOATS));
+        if (mMeshPoolOwners[poolSlot] != ship.NpcIndex)
+        {
+            // A new owner: no motion vector from where the previous ship was
+            mesh->ResetSceneVelocity();
+            mMeshPoolOwners[poolSlot] = ship.NpcIndex;
+        }
+        mesh->SetVisibility(true);
+        return mesh;
+    };
+
     // Serial pass: each ship's slot in its layer (texel or per-faction instance; mesh-pool ships are placed here,
     // INDEX_NONE), so the heavy per-ship work below can run in parallel (SDD 11 Amendment 6)
     mShipSlots.SetNumUninitialized(ships.Num(), EAllowShrinking::No);
@@ -1367,58 +1394,102 @@ void ASOLNpcVisuals::UpdateCpuShips()
     int32 pointCount = 0;
     int32 dotFlameCount = 0;
     int32 instanceCounts[2] = { 0, 0 };
-    for (int32 index = 0; index < ships.Num(); ++index)
-    {
-        const FSOLNpcCpuShip& ship = ships[index];
-        const int32 faction = ship.Faction & 1;
-        mDotFlameSlots[index] = INDEX_NONE;
-        if (ship.bHidden != 0)
-        {
-            mShipSlots[index] = INDEX_NONE;
-            continue;
-        }
-        if (ship.RenderTier == static_cast<uint8>(SOLNpcScale::ERenderTier::Point))
-        {
-            // At or beyond the Mid radius the far layer draws this ship's rail point (Mid hysteresis band): drawing it
-            // here too would double it (the hand-over pass above decided by the far layer's own test)
-            const float drawnW = mPointRelM[index].W;
-            mShipSlots[index] = drawnW > 0.5f ? pointCount++ : INDEX_NONE;
 
-            // A ribbon feed slot for every dot or hidden ship with flame data that is ever drawn (SDD 54 4.7): coasting
-            // ones too, so a flame that is already lit spools down instead of vanishing with its feed
-            if (ribbons != nullptr && ship.bFlameData != 0 && drawnW >= 0.0f)
-            {
-                mDotFlameSlots[index] = dotFlameCount++;
-            }
-            continue;
-        }
-        if (ship.RenderTier == static_cast<uint8>(SOLNpcScale::ERenderTier::Mesh)
-            && meshSlots[faction] < NPC_MESH_POOL_SIZE)
+    // The zoom target first, on its faction's first pool mesh (SDD 56 4.7): never denied (also at MeshBudget 0), its
+    // component stable while it is held. A CPU-tier target is skipped by the loop below (run in two ranges around it,
+    // no per-ship test); a Far one (built from its rail by the subsystem) is in no CPU list and gets no ribbon feed
+    const FSOLNpcCpuShip* zoomShip = Npcs->GetZoomTargetShip();
+    const int32 zoomCpuIndex = zoomShip != nullptr && ships.IsValidIndex(Npcs->GetZoomTargetCpuIndex())
+        ? Npcs->GetZoomTargetCpuIndex() : INDEX_NONE;
+    UStaticMeshComponent* zoomMesh = nullptr;
+    int32 zoomFaction = 0;
+    double zoomRenderScale = 1.0;
+    if (zoomShip != nullptr)
+    {
+        // Beyond 1,000,000 km (a Far target) the pool mesh goes through the bodies' placement, pulled in along its
+        // direction and scaled by the same factor, so it stays inside UE's world at any distance and the panel aims
+        // at it exactly (the resolver uses this scale)
+        zoomFaction = zoomShip->Faction & 1;
+        const FSOLRenderPlacement placement = origin.BodyPlacement(zoomShip->PositionM, viewpointM,
+            0.5 * SOL::NPC_HULL_BOUNDING_DIAMETER_M, SOL::DEFAULT_MAX_RENDER_DISTANCE_CM);
+        const double trueRadiusCm = 0.5 * SOL::NPC_HULL_BOUNDING_DIAMETER_M * SOL::METERS_TO_CM;
+        zoomRenderScale = FMath::IsFinite(placement.RadiusCm) && placement.RadiusCm > 0.0
+            ? FMath::Min(1.0, placement.RadiusCm / trueRadiusCm) : 1.0;
+        zoomMesh = placePoolMesh(*zoomShip, zoomFaction, zoomRenderScale, FVector(placement.LocationCm));
+    }
+    const UStaticMesh* zoomPlainHull = PlainHullMeshes[zoomFaction].Get();
+    Npcs->SetZoomTargetPlacement(zoomMesh, zoomShip != nullptr ? zoomShip->NpcIndex : INDEX_NONE,
+        zoomPlainHull != nullptr ? zoomPlainHull->GetBounds() : FBoxSphereBounds(ForceInit), zoomRenderScale);
+    if (zoomCpuIndex != INDEX_NONE)
+    {
+        mMeshPoolShips.Add(zoomCpuIndex);
+        mShipSlots[zoomCpuIndex] = INDEX_NONE;
+        mDotFlameSlots[zoomCpuIndex] = INDEX_NONE;
+    }
+
+    // Gives the ships [first, end) their slots in their layers, or places them on pool meshes (a call per range). The
+    // counters and array bases are copied to locals and the counters written back at the end of each call, so the
+    // per-ship loop keeps them in registers instead of reading the closure after every store (placePoolMesh touches
+    // none of them; the slot arrays were sized above and do not grow in the loop)
+    const auto slotRange = [&](const int32 first, const int32 end)
+    {
+        const FSOLNpcCpuShip* const shipData = ships.GetData();
+        int32* const shipSlots = mShipSlots.GetData();
+        int32* const dotFlameSlots = mDotFlameSlots.GetData();
+        const FVector4f* const pointRelM = mPointRelM.GetData();
+        const bool bRibbons = ribbons != nullptr;
+        int32 rangePointCount = pointCount;
+        int32 rangeDotFlameCount = dotFlameCount;
+        int32 rangeInstanceCounts[2] = { instanceCounts[0], instanceCounts[1] };
+        for (int32 index = first; index < end; ++index)
         {
-            FVector locationCm, prevLocationCm;
-            FQuat rotation;
-            placeShip(ship, faction, locationCm, prevLocationCm, rotation);
-            const int32 poolSlot = meshSlots[faction];
-            UStaticMeshComponent* mesh = MeshPool[poolSlot];
-            meshSlots[faction] += 2;
-            mesh->SetWorldTransform(HullTransform(locationCm, rotation, faction, lengthCm));
-            float plume[PLUME_FLOATS];
-            const double poolDistanceCm = (locationCm - viewRenderCm).Size();
-            writeThrusterFloats(ship, shipPlume(ship, poolDistanceCm), poolDistanceCm,
-                MakeArrayView(plume, PLUME_FLOATS));
-            mesh->SetCustomPrimitiveDataFloatArray(0, MakeArrayView(plume, PLUME_FLOATS));
-            if (mMeshPoolOwners[poolSlot] != ship.NpcIndex)
+            const FSOLNpcCpuShip& ship = shipData[index];
+            const int32 faction = ship.Faction & 1;
+            dotFlameSlots[index] = INDEX_NONE;
+            if (ship.bHidden != 0)
             {
-                // A new owner: no motion vector from where the previous ship was
-                mesh->ResetSceneVelocity();
-                mMeshPoolOwners[poolSlot] = ship.NpcIndex;
+                shipSlots[index] = INDEX_NONE;
+                continue;
             }
-            mesh->SetVisibility(true);
-            mMeshPoolShips.Add(index);
-            mShipSlots[index] = INDEX_NONE;
-            continue;
+            if (ship.RenderTier == static_cast<uint8>(SOLNpcScale::ERenderTier::Point))
+            {
+                // At or beyond the Mid radius the far layer draws this ship's rail point (Mid hysteresis band):
+                // drawing it here too would double it (the hand-over pass above decided by the far layer's own test)
+                const float drawnW = pointRelM[index].W;
+                shipSlots[index] = drawnW > 0.5f ? rangePointCount++ : INDEX_NONE;
+
+                // A ribbon feed slot for every dot or hidden ship with flame data that is ever drawn (SDD 54 4.7):
+                // coasting ones too, so a flame that is already lit spools down instead of vanishing with its feed
+                if (bRibbons && ship.bFlameData != 0 && drawnW >= 0.0f)
+                {
+                    dotFlameSlots[index] = rangeDotFlameCount++;
+                }
+                continue;
+            }
+            if (ship.RenderTier == static_cast<uint8>(SOLNpcScale::ERenderTier::Mesh)
+                && meshSlots[faction] < SOL::NPC_MESH_POOL_SIZE)
+            {
+                placePoolMesh(ship, faction, 1.0, FVector::ZeroVector);
+                const int32 poolShip = index;   // Add takes a reference: passes a copy, not the loop index itself
+                mMeshPoolShips.Add(poolShip);
+                shipSlots[index] = INDEX_NONE;
+                continue;
+            }
+            shipSlots[index] = rangeInstanceCounts[faction]++;
         }
-        mShipSlots[index] = instanceCounts[faction]++;
+        pointCount = rangePointCount;
+        dotFlameCount = rangeDotFlameCount;
+        instanceCounts[0] = rangeInstanceCounts[0];
+        instanceCounts[1] = rangeInstanceCounts[1];
+    };
+    if (zoomCpuIndex == INDEX_NONE)
+    {
+        slotRange(0, ships.Num());
+    }
+    else
+    {
+        slotRange(0, zoomCpuIndex);
+        slotRange(zoomCpuIndex + 1, ships.Num());
     }
     cpuTexels.SetNumUninitialized(pointCount, EAllowShrinking::No);
     const int32 blockCount = FMath::DivideAndRoundUp(ships.Num(), SHIPS_PER_TASK);
@@ -1532,7 +1603,7 @@ void ASOLNpcVisuals::UpdateCpuShips()
     // Hide the unused pool meshes
     for (int32 faction = 0; faction < 2; ++faction)
     {
-        for (int32 slot = meshSlots[faction]; slot < NPC_MESH_POOL_SIZE; slot += 2)
+        for (int32 slot = meshSlots[faction]; slot < SOL::NPC_MESH_POOL_SIZE; slot += 2)
         {
             mMeshPoolOwners[slot] = INDEX_NONE;
             if (MeshPool[slot]->IsVisible())
