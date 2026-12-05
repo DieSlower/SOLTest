@@ -61,7 +61,12 @@ struct FSOLZoomCaptureState
     int32 CaptureSidePx = 0;
     FSOLZoomOccluderSet Occluders;      // Split only
     bool bCapturedThisFrame = false;
+    bool bCaptureCurrent = false;       // The render targets hold a capture of the current key (target, plan, size):
+                                        // the HUD draws the picture only then (56g; a degenerate render distance
+                                        // returns before capturing and must not leave the last picture shown)
     int64 CaptureCount = 0;             // Captures since BeginPlay
+    FSOLZoomPanelTargetId Held;         // The target of the last capture, what the render targets hold (unset before
+                                        // the first; kept by Release like CaptureCount: the HUD fades it out, D2)
     double AppliedAngleRad = 0.0;       // Largest angle between the rotation requested for last frame's captures and
                                         // the one they hold at the start of this tick, i.e. what the deferred render
                                         // used (0 up to double rounding: the placement bypasses the rotator check)
@@ -137,6 +142,11 @@ namespace SOLTargetZoomCapture
 
     // Whether a capture is forced: the panel appears, the target changes, the plan switches, the size changes
     SOLTEST_API bool IsCaptureForced(const FSOLZoomCaptureKey& previous, const FSOLZoomCaptureKey& current);
+
+    // Whether a capture of the current key exists after this frame: a capture sets it, a frame of the same key without
+    // a capture keeps it, a key change without a capture clears it (56g; release, no target and a degenerate render
+    // distance clear it in the actor)
+    SOLTEST_API bool NextCaptureCurrent(bool bWasCurrent, bool bKeyChanged, bool bCaptured);
 }
 
 /**

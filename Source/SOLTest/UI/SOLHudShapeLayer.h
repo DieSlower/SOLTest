@@ -74,6 +74,25 @@ public:
     bool AddBacking(const FBox2f& rect, float cornerPx, float featherPx, float opacity = 1.0f,
         const FLinearColor& color = SOL::Hologram::HUD_PANEL_BACKING_COLOR);
 
+    // (56g) Sets this frame's picture: a UI material drawn as one image brush over a rect in canvas pixels, between the
+    // backings and the shapes (the target zoom panel under its frame lines); the brush's resource changes only when
+    // the material does. The layer does not keep the material alive (a widget is not a GC referencer): it holds it
+    // weakly, never paints it once it is gone and then drops the brush (and its cached handle). A null material or an
+    // invalid rect clears the picture. ResetFrame clears the picture, not the brush
+    void SetPicture(UMaterialInterface* material, const FBox2f& rect);
+
+    // Returns whether the last paint drew the picture (verification)
+    bool WasPicturePainted() const { return mWasPicturePainted; }
+
+    // Returns this frame's picture rect in canvas pixels, invalid without a picture (verification)
+    const FBox2f& GetPictureRect() const { return mPictureRect; }
+
+    // Returns the picture brush's resource while its material is alive, else null (verification)
+    const UObject* GetPictureBrushResource() const
+    {
+        return mPictureMaterial.IsValid() ? mPictureBrush.GetResourceObject() : nullptr;
+    }
+
     // Sets the font a text line of a given ESOLHudFont is drawn with (the engine fonts' legacy Slate font info)
     void SetFont(ESOLHudFont font, const FSlateFontInfo& fontInfo);
 
@@ -194,6 +213,10 @@ private:
     bool mIsRetainBatch = false;                        // Retain mode: paint the batch every paint (still picture)
     mutable int32 mLastPaintedTextCount = 0;            // Text lines drawn by the last paint
     mutable int32 mLastPaintedBackingCount = 0;         // Panel backings drawn by the last paint
+    FSlateBrush mPictureBrush;                          // (56g) Image brush wrapping the picture material
+    TWeakObjectPtr<UMaterialInterface> mPictureMaterial;  // The material in the brush, weak (its owner keeps it)
+    FBox2f mPictureRect = FBox2f(ForceInit);            // This frame's picture rect, canvas pixels (invalid: none)
+    mutable bool mWasPicturePainted = false;            // The last paint drew the picture
     FSlateBrush mBrush;                                 // Brush wrapping the shape material
     mutable FSlateResourceHandle mResourceHandle;       // Renderer handle of the brush, fetched once
     mutable TArray<FSlateVertex> mPaintVertices;        // The batch in window space, reused every paint

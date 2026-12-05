@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Interaction/SOLObjectRef.h"
 
 // Pure math of the target zoom overlay (SDD 56 sections 4.2-4.9): zoom and field conversions, the fill-and-clamp view,
 // the pass plan, occluder discs, closing state, readout texts, panel layout, capture quality and refresh, camera
@@ -22,6 +23,43 @@ struct FSOLZoomView
                                                 // SOL::TargetZoom::MAX_TARGET_FRACTION, that value with the eye inside)
     bool bAtMax = false;                        // Clamped at the minimum FOV (the readout shows MAX)
     bool bAtReference = false;                  // Clamped at 90 degrees (target as large as the view, or eye inside)
+};
+
+// What the zoom panel shows a picture of (SDD 56 4.2, part 56g): the target's object and its targeting candidate. The
+// plan, the split and the capture size are not part of it, so crossing the split never replays the draw-in
+struct FSOLZoomPanelTargetId
+{
+    FSOLObjectRef Object;
+    int32 CandidateIndex = INDEX_NONE;
+
+    // Returns true for a candidate (INDEX_NONE: no target)
+    bool IsSet() const { return CandidateIndex != INDEX_NONE; }
+
+    // Two ids are equal when the object and the candidate match
+    bool operator==(const FSOLZoomPanelTargetId& other) const
+    {
+        return Object == other.Object && CandidateIndex == other.CandidateIndex;
+    }
+    bool operator!=(const FSOLZoomPanelTargetId& other) const { return !(*this == other); }
+};
+
+// The HUD panel's memory between HUD frames (SDD 56 4.2, user decision D2 of 2026-12-04)
+struct FSOLZoomPanelMemory
+{
+    FSOLZoomPanelTargetId LiveTarget;   // The target the panel was last live on (another one replays the draw-in)
+    FSOLZoomPanelTargetId Picture;      // The target whose picture the panel drew last frame (unset: none drawn)
+};
+
+// One HUD frame of the panel as the picture rule sees it (SDD 56 4.2, D2)
+struct FSOLZoomPanelFrame
+{
+    bool bContinuous = false;           // The HUD drew the panel last frame too (no map, menu, warp or hidden gap)
+    bool bLive = false;                 // A target is selected and the overlay is on (IsPanelLive)
+    bool bFrameVisible = false;         // The frame's anim is not Closed (it opens, is open or draws out)
+    bool bCaptureShown = false;         // The capture actor runs for the panel this frame (its state is answering)
+    bool bCaptureCurrent = false;       // It resolved the target and holds a capture of the current key
+    FSOLZoomPanelTargetId Selected;     // The selected target (unset: none)
+    FSOLZoomPanelTargetId Held;         // The target of the last capture in the render targets (unset: none yet)
 };
 
 // The pass plan (SDD 56 4.5.2)
@@ -108,6 +146,34 @@ namespace SOLTargetZoom
 
     // The panel rectangle in canvas px, left of the radar at the bottom right
     SOLTEST_API FBox2D PanelRect(double canvasWidthPx, double canvasHeightPx, double uiScale);
+
+    // Whether the HUD panel is live (its frame opens or stays open): the flight HUD draws, the map is closed, the
+    // overlay is on and a target is selected (SDD 56 4.10, Q3). The HUD calls it only after its flight-view early
+    // returns, so there the first two are always true and Q3 is enforced by the call site; the parameters keep the
+    // full contract stated and tested
+    SOLTEST_API bool IsPanelLive(bool bFlightHudDrawn, bool bMapOpen, bool bEnabled, bool bTargetSelected);
+
+    // Steps the panel's live target one HUD frame and returns whether the 0.2 s draw-in restarts from closed (D2): live
+    // after a gap in the HUD frames, or live on another target than the last live one; a re-select of the same target
+    // while the frame draws out reverses the draw-out instead. A gap forgets the live target and the picture
+    SOLTEST_API bool StepPanelDrawIn(FSOLZoomPanelMemory& memory, bool bLive, bool bContinuous,
+        const FSOLZoomPanelTargetId& selected);
+
+    // Steps the panel's picture one HUD frame and returns whether it is drawn (D2; its opacity is the frame's fill
+    // fade, so it fades in and out with the frame). Never with the frame closed or after a gap. While the capture
+    // answers and the panel is live: only with a capture of the current key (else the frame alone). While the frame
+    // draws out: only if the picture was drawn last frame and the render targets still hold that target. On a live
+    // frame the capture does not answer yet (a re-select during the draw-out): only if the picture was drawn last
+    // frame and the render targets hold the selected target. So a different target's image is never shown
+    SOLTEST_API bool StepPanelPicture(FSOLZoomPanelMemory& memory, const FSOLZoomPanelFrame& frame);
+
+    // The frame's backing opacity under the picture: the backing alpha times (1 - the picture's opacity), so an opaque
+    // picture has no backing behind it and the frame alone keeps its own; inputs clamped to [0, 1], NaN reading 0
+    SOLTEST_API float PanelBackdropAlpha(float backdropAlpha, float pictureOpacity);
+
+    // The card content rect whose frameless card (grown by cardPadPx a side) is exactly the panel rect; invalid for an
+    // invalid panel, a negative or NaN pad, or a pad of half the side or more
+    SOLTEST_API FBox2D PanelCardContent(const FBox2D& panelRect, double cardPadPx);
 
     // The capture render target side in px
     SOLTEST_API int32 CaptureSidePx(double panelSidePx, double scale);

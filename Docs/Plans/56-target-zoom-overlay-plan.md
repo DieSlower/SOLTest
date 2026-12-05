@@ -414,6 +414,82 @@ Agent: `sonnet`, medium (one class, existing kit).
    (HudScale 2 at 720p reported); panel absent without a target, on the map, in menus, in the warp, HUD hidden.
 3. Re-validate `SOLTest.HudSymbols.*` / `HudPanels.*`; full suite; review; commit.
 
+**56g progress (2026-12-04, built and smoked, not committed; the main session reviews and commits):**
+- Done: step 1 as SDD 56 4.11 "As built (part 56g)" describes: `ASOLFlightHud::DrawTargetZoom` (UI/SOLFlightHud),
+  `SSOLHudShapeLayer::SetPicture` (picture layer between backings and shapes, `HUDLAYER_LAYERS_USED` 5),
+  `FSOLZoomCaptureState::bCaptureCurrent` with `SOLTargetZoomCapture::NextCaptureCurrent`, the pure
+  `SOLTargetZoom::IsPanelLive`, `IsPanelPictureDrawn` (replaced by `StepPanelPicture` in the review fixes), `PanelCardContent`; the HUD panel is turned off under the other
+  zoom smokes and the precision gate. Step 2: `TargetZoom/SOLTargetZoomHudSmoke` (`-SOLSmokeTargetZoom -SOLZoomHud`,
+  in ARCHITECTURE; `-SOLZoomPanelDump=<folder>` adds one full-window PNG).
+- Tests: `Tests/TargetZoomHudTest.cpp`, `SOLTest.TargetZoomHud.*` (PanelLive, PictureDrawn, CaptureCurrent,
+  CardContent), written by the implementing agent from the SDD text before the bodies, red run seen (stub values),
+  then green. No separate test author (same agent). The layer paint, the HUD wiring and the capture flag in `Tick` are
+  covered by the smoke, not by unit tests.
+- Results: `SOLTest.TargetZoom*` 40 / 40; `-SOLSmokeTargetZoom -SOLZoomHud` 28 / 28 at 1280x720, 1920x1080 and
+  2560x1440 (panel rect = `PanelRect` = the SDD table; card rect = panel, 8 ticks; first live frame without a picture,
+  the picture one frame later; draw-in 0.202-0.204 s, draw-out 0.207-0.210 s; clear of the speed card; on screen vs
+  read-back mean 0.0010-0.0016, p99 0.0039-0.0196; absent on the map, in the pause menu, with the HUD hidden and in the
+  warp, back after each); HudScale 2 overlaps the speed card at all three sizes (reported: 1280x720 panel
+  (376, 268)-(796, 688) vs speed card (16, 372)-(528, 702)); `DrawTargetZoom` 0.003 ms mean, 0.006 ms max; the 56e
+  smoke 67 / 67 and `-SOLZoomNpc` 43 / 43 still pass. Full suite (`Tools\RunTests.ps1 -Build`): 2275 run, 0 failed (the known HTTP-timeout warning in
+  `Npc.TunnelFarField.NoPopsAlong`).
+- Other HUD smokes with the panel live: `-SOLSmokeHud` 45 / 45; `-SOLSmokeHoloMenu` 84 / 86, the same two mouse checks
+  (`j-cursor-strength`, `o-overlay-tab-hover`) failing identically with `sol.TargetZoom 0`, so not caused by 56g
+  (unfocused-window mouse input, not investigated). `-SOLSmokeTargetZoomPrecision` not re-run under the suppression.
+- Deviations to review: the frame's ticks are on the HUD layer (HUD glow), not the menu layer like the other cards
+  (the menu layer paints over the picture); no fill and no sweep line on the card (Q18 no tint, the material's sweep).
+- Resolved by the user (D1-D3, 2026-12-04, applied in the review fixes below): the frame keeps the D15 corner ticks
+  (SDD 4.2 no longer says "cut corners"); a target change replays the 0.2 s draw-in and on clear the picture fades out
+  with the frame over 0.2 s; the frame (pad, anim, backing) follows the hologram menu strength, the picture's effects
+  the HUD effects slider. Still open (another agent prepares a visual): HudScale 2 overlaps the speed card at all three
+  sizes, not only at 720 px; the layout math and the panel rect are unchanged.
+- Not exercised: the split picture (near pass, occluder discs) through the Slate brush on screen (TECH_DEBT);
+  `sol.HudRenderer 0` (Canvas fallback: no panel at all, TECH_DEBT); the degenerate render-distance path (unit-tested
+  rule only); `sol.TargetZoom 0` at runtime (56k; open question under 56h).
+
+**56g review fixes (2026-12-05, built and verified, not committed; the main session reviews and commits):**
+- D2: `SOLTargetZoom::StepPanelDrawIn` / `StepPanelPicture` with `FSOLZoomPanelMemory`, `FSOLZoomPanelFrame` and
+  `FSOLZoomPanelTargetId` (SOLTargetZoomMath); `FSOLZoomCaptureState::Held`, the target of the last capture, written at
+  the capture site and kept by `Release`. Another target replays the draw-in; the picture fades in and out with the
+  frame; a re-select of the same target during the draw-out reverses it with the held picture (no one-frame pop); the
+  fading picture is never another target's (rule in SDD 4.11). `IsPanelPictureDrawn` was removed (its contract no longer
+  held), `IsPanelLive` kept with a comment that its first two inputs are constant at the call site (Q3 is the call site).
+- F1: `SOLTargetZoom::PanelBackdropAlpha` scales the frame's backing by 1 - the picture's opacity (no six stacked
+  backing boxes under the opaque picture; the frame alone keeps its backing). F5: `SSOLHudShapeLayer` holds the picture
+  material weakly, never paints it once gone and drops the brush (and its cached handle) in `ResetFrame`; the header
+  comment says so. F6: the avoid box is added after the Canvas-fallback return; `bandMean` has its header; ARCHITECTURE
+  says `RequestPanel` is not called under `sol.HudRenderer 0`. D1 / D3: SDD 4.2 and Q18 wording.
+- F3 smoke: tolerances mean 0.004 and p99 0.03 (observed mean 0.0010-0.0016, p99 0.0039-0.0196 over the three sizes,
+  so about 2.5x and 1.5x margin); the comparison records the capture count in the screenshot callback (its frame) and
+  retries up to 4 shots when a capture came in between, else fails; HudScale 2: a real check that the rect equals
+  `PanelRect` at that scale, the speed-card overlap logged as INFO, not counted; new steps: switch to the Moon (draw-in
+  replayed, progress 0.000 on the switch frame, the Moon's picture on the switch frame, never the Earth's), clear (the
+  picture at the fill fade every draw-out frame, nothing after the close), reselect from closed (first live frame has no
+  picture), re-select during the draw-out (picture kept, progress continues), after the warp (the jump clears the
+  target by design: no panel; reselected: back); open: no backing behind the opaque picture.
+- Tests: `Tests/TargetZoomHudTest.cpp` (DrawInStep, PictureStep, SequenceSelectClear, SequenceSwitch,
+  SequenceReselect, SequenceGap, BackdropAlpha; PanelLive and CaptureCurrent kept, PictureDrawn removed) and
+  `Tests/HudShapeLayerTest.cpp` (Picture; RetainMode extended for the picture rect), written spec-first by a separate
+  test author from the header contract; the D2 / F1 tests ran red against stubs (7 failing), then green. Test-after:
+  the shape layer's picture tests (SetPicture and the F5 weak-pointer change were written before the tests, so they
+  passed on their first run); the paint layer and the HUD wiring are covered by the smoke only.
+- Results: `SOLTest.TargetZoomHud+HudShapeLayer+HudSymbols+HudPanels+TargetZoom` 99 / 99; full suite 2282 / 2282;
+  `-SOLSmokeTargetZoom -SOLZoomHud` 42 / 42 at 1280x720, 1920x1080 and 2560x1440 (draw-in 0.201-0.205 s, draw-out
+  0.207-0.208 s, replayed draw-in 0.207-0.209 s, on screen mean 0.0010-0.0016, p99 0.0039-0.0196, `DrawTargetZoom`
+  0.0032-0.0034 ms mean, 0.0061-0.0101 ms max); the 56e smoke 67 / 67; `-SOLZoomNpc` 43 / 43; `-SOLSmokeHud` 45 / 45;
+  `-SOLSmokeDust` 24 / 24; `-SOLSmokeChase` 26 / 26 (neither has coded baselines; their profile variants, which only
+  dump stats for hand comparison, were not run); `-SOLSmokeHoloMenuProfile` 15 / 15, 5 PASS 2 NOBASE (1280x720,
+  against the pre-56g baselines: gpu_ui P1 0.121 vs 0.107, P2 0.149 vs 0.114, P3 0.152 vs 0.127, cpu_total P1 0.330 vs
+  0.285, P2 0.443 vs 0.402, P3 0.498 vs 0.427 ms; P0 without a target +0.001 GPU / +0.025 CPU and P4 on the map +0.026
+  GPU / +0.030 CPU, so part of the rise is run-to-run drift; all inside the 0.1 ms delta budget, baselines not changed).
+  `-SOLSmokeHoloMenu` 84 / 86 on the final build (twice) and 84 / 86 with the same two failures on a worktree build of
+  HEAD `9d4a2cf` (same settings files): `j-cursor-strength` "cursor strength -1.00 after 0 paints" (the software cursor
+  widget never painted, so its strength was never pushed) and `o-overlay-tab-hover` "hovered tab 0, item 4, 0 (once 1)
+  hover cue requests, 8 hover pieces and 1 dots". The runner tried to keep the game window in front, but Windows never
+  gave it the foreground in any of the runs (logged), so HEAD and 56g were compared equally without focus: the failures
+  are not caused by 56g in that state, but a run with the window really in front (by hand) was not possible from here;
+  cause not established (TECH_DEBT).
+
 ### 56h: readouts
 
 Agent: `sonnet`, medium.
@@ -422,6 +498,12 @@ Agent: `sonnet`, medium.
    VISUAL" and "< 1 PX" tags, on dark bands, built into the HUD's reused text buffer (no per-frame `FString` growth).
 2. Smoke: every readout equals the contract function of the live values (closing and receding targets, a target beyond
    the clamp shows MAX and the minimum FOV text). Full suite; review; commit.
+3. Carried from the 56g review: a frame with a degenerate render distance returns before `PlanZoomPasses` and leaves
+   the last `mState.Plan` (and `View`, `DistanceM` of this frame) in the capture state; 56h's readouts must not read a
+   stale plan on such a frame (the picture is already withheld there by `bCaptureCurrent`).
+4. Open question for the user (from the 56g review, not changed): `sol.TargetZoom 0` at runtime makes the panel
+   not live, so the frame (and the held picture) draw out over 0.2 s, while SDD 56 4.10 says the cvar "hides" the panel.
+   Keep the 0.2 s draw-out, or cut it at once for the A/B profiling cvar?
 
 ### 56i: quality scaling and refresh
 

@@ -26,6 +26,9 @@
 #include "Ship/SOLShipSubsystem.h"
 #include "SOLConstants.h"
 #include "SOLTest.h"
+#include "TargetZoom/SOLTargetZoomCapture.h"
+#include "TargetZoom/SOLTargetZoomMath.h"
+#include "TargetZoom/SOLTargetZoomTargets.h"
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "Traffic/SOLLaneTrafficSubsystem.h"
 #include "UI/SOLHoloFrameBuild.h"
@@ -51,6 +54,9 @@
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Math/RandomStream.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/ScopeExit.h"
 
 // Game-thread cost of the lane tunnel wall labels (stat dumpave in -SOLSmokeNpcTunnelProfile, SDD 49 section 4.8)
 DECLARE_STATS_GROUP(TEXT("SOLHud"), STATGROUP_SOLHud, STATCAT_Advanced);
@@ -306,6 +312,13 @@ void ASOLFlightHud::BeginPlay()
     Jump = world->GetSubsystem<USOLJumpSubsystem>();
     Routes = world->GetSubsystem<USOLRouteSubsystem>();
     Settings = USOLSettingsSubsystem::Get(this);
+#if !UE_BUILD_SHIPPING
+    // The zoom smokes other than the HUD part (and the precision gate) drive the capture themselves: no HUD panel
+    const TCHAR* commandLine = FCommandLine::Get();
+    mIsZoomPanelSuppressed = FParse::Param(commandLine, SOL::CommandLine::SMOKE_TARGET_ZOOM_PRECISION)
+        || (FParse::Param(commandLine, SOL::CommandLine::SMOKE_TARGET_ZOOM)
+            && !FParse::Param(commandLine, SOL::CommandLine::SMOKE_TARGET_ZOOM_HUD));
+#endif
     HudEvents = world->GetSubsystem<USOLHudEventSubsystem>();
     Combat = world->GetSubsystem<USOLCombatSubsystem>();
     Npcs = world->GetSubsystem<USOLNpcSubsystem>();
@@ -924,6 +937,13 @@ int32 ASOLFlightHud::GetLastPaintedBackingCount() const
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns whether the shape layer's last paint drew a picture
+bool ASOLFlightHud::WasPicturePainted() const
+{
+    return mShapeLayer.IsValid() && mShapeLayer->WasPicturePainted();
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Returns the material the menu layer draws with, or null
 UObject* ASOLFlightHud::GetMenuLayerMaterial() const
 {
@@ -1287,6 +1307,7 @@ void ASOLFlightHud::DrawHUD()
     mTopBlockRect = FBox2D(ForceInit);
     mLastMergeSpot = FSOLLaneMergeSpot();
     mLastMergeBox = FBox2D(ForceInit);
+    mLastZoomPanel = FSOLZoomPanelStats();
 
     // Last frame's HUD panel boxes become the set the lane labels avoid (the labels draw before the panels)
     for (int32 index = 0; index < mHudAvoidBoxCount; ++index)
@@ -1447,6 +1468,10 @@ void ASOLFlightHud::DrawHUD()
         }
         return;
     }
+
+    // The target zoom panel left of the radar (SDD 56 Q3: flight view only, so hidden on the map, in menus, during the
+    // warp and with the HUD hidden by the returns above)
+    DrawTargetZoom();
 
     // Pilot aids at the screen center (joystick only when flying the ship, not the debug spectator), drawn before
     // the target bracket and velocity markers so they never paint over them
@@ -2365,6 +2390,140 @@ void ASOLFlightHud::DrawTargetCard(const FSOLHoloMenuLook& look)
     readout += MenuText(ESOLHudLine::TargetRelative, color, panelX, panelY, ESOLHudFont::Small);
     EndReadoutGlow();
     DrawCard(ESOLHudCard::Target, readout, look);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Draws the target zoom panel: capture request, picture or frame alone under the card frame, anim, avoid box
+void ASOLFlightHud::DrawTargetZoom()
+{
+#if !UE_BUILD_SHIPPING
+    // Game-thread time of this call (verification; the smoke reports it)
+    const double startS = FPlatformTime::Seconds();
+    ON_SCOPE_EXIT { mLastZoomPanel.CostMs = (FPlatformTime::Seconds() - startS) * 1000.0; };
+#endif
+    FSOLZoomPanelStats& stats = mLastZoomPanel;
+    stats.bCalled = true;
+    if (!mZoomCapture.IsValid())
+    {
+        const ASOLGameMode* gameMode = GetWorld()->GetAuthGameMode<ASOLGameMode>();
+        mZoomCapture = gameMode != nullptr ? gameMode->GetTargetZoomCapture() : nullptr;
+    }
+    ASOLTargetZoomCapture* capture = mZoomCapture.Get();
+    bool bAllowed = capture != nullptr;
+#if !UE_BUILD_SHIPPING
+    bAllowed = bAllowed && !mIsZoomPanelSuppressed;
+#endif
+
+    // Live while a target is selected and the overlay is on. SDD 56 Q3 is enforced by where this runs: DrawHUD calls it
+    // only after its early returns (map, menus, warp, HUD hidden), so the first two inputs are always true here
+    const FSOLTargetInfo* selectedInfo = Targeting->GetSelectedTarget();
+    const bool bLive = bAllowed && SOLTargetZoom::IsPanelLive(mWasFlightHudDrawn, IsMapOpen(),
+        ASOLTargetZoomCapture::IsEnabled(), selectedInfo != nullptr);
+    FSOLZoomPanelTargetId selected;
+    if (selectedInfo != nullptr)
+    {
+        selected.CandidateIndex = Targeting->GetSelectedIndex();
+        selected.Object = SOLTargetZoomTargets::CandidateObjectRef(selected.CandidateIndex, Targeting->GetBodyCount(),
+            Targeting->GetCandidateTargetable(selected.CandidateIndex));
+    }
+
+    // A gap in the HUD frames (map, menu, warp, HUD hidden) or another target restarts the draw-in (D2); a re-select of
+    // the same target during the draw-out reverses it
+    const bool bContinuous = mZoomPanelFrame != 0 && GFrameCounter <= mZoomPanelFrame + 1;
+    mZoomPanelFrame = GFrameCounter;
+    const bool bRestart = SOLTargetZoom::StepPanelDrawIn(mZoomPanelMemory, bLive, bContinuous, selected);
+    HudCardUpdate(mZoomPanelAnim, bLive, bRestart, bContinuous, mCardNowS, mCardStrength);
+    const FSOLHoloMenuLook look = CardLook(mZoomPanelAnim, bLive);
+    const FBox2D panel = SOLTargetZoom::PanelRect(Canvas->ClipX, Canvas->ClipY, mUiScale);
+    stats.bLive = bLive;
+    stats.Look = look;
+    stats.PanelRect = panel;
+    if (bLive && mBatch != nullptr && mShapeLayer.IsValid())
+    {
+        // The capture runs while asked this frame or the last (it stops on its own when the HUD stops asking); not
+        // under the Canvas fallback, which draws no picture
+        capture->RequestPanel(SOLTargetZoom::PanelSidePx(mUiScale));
+        stats.bRequested = true;
+    }
+
+    // Whether the picture draws (D2): with a capture of the current key while the capture answers, else only the
+    // picture drawn last frame while the render targets still hold its target (the draw-out, a re-select during it)
+    UMaterialInstanceDynamic* material = capture != nullptr ? capture->GetPanelMaterial() : nullptr;
+    FSOLZoomPanelFrame pictureFrame;
+    pictureFrame.bContinuous = bContinuous;
+    pictureFrame.bLive = bLive;
+    pictureFrame.bFrameVisible = look.bVisible && panel.bIsValid && mBatch != nullptr && mShapeLayer.IsValid()
+        && material != nullptr && capture->GetEyeTarget() != nullptr;
+    if (capture != nullptr)
+    {
+        const FSOLZoomCaptureState& state = capture->GetState();
+        pictureFrame.bCaptureShown = state.bShown;
+        pictureFrame.bCaptureCurrent = state.bHasTarget && state.bCaptureCurrent;
+        pictureFrame.Held = state.Held;
+    }
+    pictureFrame.Selected = selected;
+    const bool bPicture = SOLTargetZoom::StepPanelPicture(mZoomPanelMemory, pictureFrame);
+    if (!look.bVisible || !panel.bIsValid || mBatch == nullptr || !mShapeLayer.IsValid())
+    {
+        // Closed, or the Canvas fallback (sol.HudRenderer 0), which has no Slate layer for the picture or the frame
+        // and so no avoid box either
+        return;
+    }
+    const int32 avoidBefore = mHudAvoidBoxCount;
+    AddHudAvoidBox(panel);
+    stats.bAvoidBoxAdded = mHudAvoidBoxCount > avoidBefore;
+
+    // The picture: the capture's panel MID (OutputLinear at its default 1 for Slate) under the frame lines, faded in
+    // and out with the card's fill; its opacity and effects strength pushed only when they change
+    const FBox2f panelRect(FVector2f(panel.Min), FVector2f(panel.Max));
+    if (bPicture)
+    {
+        static const FName opacityParam(SOL::TargetZoomPanelParams::OPACITY);
+        static const FName strengthParam(SOL::TargetZoomPanelParams::EFFECTS_STRENGTH);
+        const float strength = FMath::Max(mShapeStrength, 0.0f);
+        const bool bNewMaterial = mZoomParamsMaterial.Get() != material;
+        if (bNewMaterial || look.FillAlpha != mZoomPushedOpacity)
+        {
+            material->SetScalarParameterValue(opacityParam, look.FillAlpha);
+            mZoomPushedOpacity = look.FillAlpha;
+        }
+        if (bNewMaterial || strength != mZoomPushedStrength)
+        {
+            material->SetScalarParameterValue(strengthParam, strength);
+            mZoomPushedStrength = strength;
+        }
+        mZoomParamsMaterial = material;
+        mShapeLayer->SetPicture(material, panelRect);
+        stats.bPictureDrawn = true;
+        stats.PictureOpacity = look.FillAlpha;
+    }
+
+    // The frame: the frameless card (corner ticks and its faint backing, SDD 42 D15) on the HUD layer, its card rect
+    // exactly the panel; no fill (the picture keeps true colours) and no sweep line (the picture's material has it).
+    // The backing shows only as far as the picture is transparent: none behind an opaque picture, its own alone
+    FSOLHoloMenuLook frameLook = look;
+    frameLook.FillAlpha = 0.0f;
+    frameLook.SweepIntensity = 0.0f;
+    frameLook.BackdropAlpha = SOLTargetZoom::PanelBackdropAlpha(look.BackdropAlpha, stats.PictureOpacity);
+    stats.BackdropAlpha = frameLook.BackdropAlpha;
+    const double cardPadPx = SOL::Hologram::HUD_PANEL_PADDING_PX * SOLHoloMenu::UiScale(mUiScale);
+    const FBox2D content = SOLTargetZoom::PanelCardContent(panel, cardPadPx);
+    if (content.bIsValid)
+    {
+        // (at the very start of the draw-in the ticks have no length yet and only the backing may show)
+        SOLHoloFrameBuild::BuildCard(FBox2f(FVector2f(content.Min), FVector2f(content.Max)), mUiScale, frameLook,
+            mCardStrength, mCardOutput);
+        if (mCardOutput.bHasBacking)
+        {
+            mWasBackingDropped |= !mShapeLayer->AddBacking(mCardOutput.Backing.Rect, mCardOutput.Backing.CornerPx,
+                mCardOutput.Backing.FeatherPx, SOLHoloFrameBuild::BackingOpacity(mCardOutput.Backing.Alpha),
+                SOL::HoloMenu::BACKDROP_TINT);
+        }
+        stats.FrameShapes = SOLHoloFrameBuild::AppendToBatch(mCardOutput, *mBatch);
+        stats.bFrameDrawn = stats.FrameShapes > 0 || mCardOutput.bHasBacking;
+        stats.CardRect = SOLHoloFrameBuild::CardRect(FBox2f(FVector2f(content.Min), FVector2f(content.Max)),
+            mUiScale);
+    }
 }
 
 //////////////////////////////////////////////////////////////////////////

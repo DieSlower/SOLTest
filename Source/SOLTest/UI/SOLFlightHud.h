@@ -13,6 +13,7 @@
 #include "Map/SOLMapHologramOverlay.h"
 #include "Map/SOLMapPickOverlay.h"
 #include "Map/SOLMapRouteOverlay.h"
+#include "TargetZoom/SOLTargetZoomMath.h"
 #include "UI/SOLHoloFrameBuild.h"
 #include "UI/SOLHoloRadial.h"
 #include "UI/SOLHudFormat.h"
@@ -30,6 +31,7 @@
 #include "SOLFlightHud.generated.h"
 
 class ASOLOrbitLineVisuals;
+class ASOLTargetZoomCapture;
 class SSOLHudShapeLayer;
 class UFont;
 class USOLHoloMenuSubsystem;
@@ -317,6 +319,33 @@ public:
     // Returns the target card's anim (verification)
     const FSOLHoloMenuAnim& GetTargetCardAnim() const { return mTargetCardAnim; }
 
+    // What the target zoom panel (SDD 56 4.2, part 56g) drew last frame (verification)
+    struct FSOLZoomPanelStats
+    {
+        bool bCalled = false;                   // DrawTargetZoom ran this frame (flight view, map closed)
+        bool bLive = false;                     // Live: a target selected, the overlay on (IsPanelLive)
+        bool bRequested = false;                // The capture was asked for the panel
+        bool bFrameDrawn = false;               // The frame (corner ticks, backing) was queued
+        bool bPictureDrawn = false;             // The picture was given to the shape layer
+        bool bAvoidBoxAdded = false;            // The panel rect went into the lane labels' avoid boxes
+        FBox2D PanelRect = FBox2D(ForceInit);   // SOLTargetZoom::PanelRect at this frame's canvas and UI scale
+        FBox2f CardRect = FBox2f(ForceInit);    // The frame's card rect (equals the panel rect)
+        FSOLHoloMenuLook Look;                  // The frame's look (draw-in / draw-out)
+        float PictureOpacity = 0.0f;            // The picture's opacity (the look's fill fade)
+        float BackdropAlpha = 0.0f;             // The frame's backing alpha (the look's x (1 - the picture opacity))
+        int32 FrameShapes = 0;                  // Shapes the frame put into the HUD batch
+        double CostMs = 0.0;                    // Game-thread time of DrawTargetZoom this frame
+    };
+
+    // Returns what the target zoom panel drew last frame (verification)
+    const FSOLZoomPanelStats& GetLastZoomPanel() const { return mLastZoomPanel; }
+
+    // Returns the target zoom panel's anim (verification)
+    const FSOLHoloMenuAnim& GetZoomPanelAnim() const { return mZoomPanelAnim; }
+
+    // Returns whether the shape layer's last paint drew a picture (verification: the zoom panel reached Slate)
+    bool WasPicturePainted() const;
+
     // Returns the target name the target card shows (kept while it closes; verification)
     FName GetTargetCardName() const { return mTargetCardName; }
 
@@ -536,6 +565,12 @@ private:
     // with a lock tick); bright while the mouse steers, dim otherwise
     void DrawSteerIcon(const FVector2D& center, ESOLSteerIcon icon, bool bSteering);
 
+    // Draws the target zoom panel (SDD 56 4.2, part 56g; flight view, map closed): asks the capture for the panel while
+    // live, the picture (the capture's panel MID) on the shape layer under its frameless card frame while a capture of
+    // the current target exists, else the frame alone; 0.2 s draw-in on select, draw-out on clear; the panel rect is
+    // an avoid box for the lane labels
+    void DrawTargetZoom();
+
     // Draws the selected target's bracket and readout, or an edge arrow when it is off-screen
     void DrawTarget(const FSOLHudView& view, const FSOLShipState& state);
 
@@ -740,6 +775,17 @@ private:
     double mTargetCardDistanceM = 0.0;
     double mTargetCardRelativeMps = 0.0;
     uint64 mTargetCardFrame = 0;
+    FSOLHoloMenuAnim mZoomPanelAnim;                // Target zoom panel (56g): anim and the frame of its last update
+    uint64 mZoomPanelFrame = 0;                     // (a gap restarts the draw-in)
+    FSOLZoomPanelMemory mZoomPanelMemory;           // Its last live target and last drawn picture (D2 replay and fade)
+    TWeakObjectPtr<ASOLTargetZoomCapture> mZoomCapture;   // The game mode's capture actor (looked up when unset)
+    TWeakObjectPtr<UMaterialInstanceDynamic> mZoomParamsMaterial;  // The panel MID the values below were pushed to
+    float mZoomPushedOpacity = -1.0f;               // Panel MID Opacity and EffectsStrength last pushed (-1 = never)
+    float mZoomPushedStrength = -1.0f;
+    FSOLZoomPanelStats mLastZoomPanel;              // What the panel drew this frame (verification)
+#if !UE_BUILD_SHIPPING
+    bool mIsZoomPanelSuppressed = false;            // The 56c / 56e / 56f smokes drive the capture themselves
+#endif
     FBox2D mLeftBlockRect = FBox2D(ForceInit);      // Speed and G block text this frame (its panel)
     FBox2D mTopBlockRect = FBox2D(ForceInit);       // Autopilot and route text this frame (its panel)
     int32 mLastPanelCount = 0;                      // Hologram panels queued this frame

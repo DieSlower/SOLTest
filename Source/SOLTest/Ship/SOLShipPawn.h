@@ -31,6 +31,7 @@
 #include "Ship/SOLPlayerThrusterSmoke.h"
 #include "Ship/SOLThrusterLookSmoke.h"
 #if !UE_BUILD_SHIPPING
+#include "TargetZoom/SOLTargetZoomHudSmoke.h"
 #include "TargetZoom/SOLTargetZoomNpcSmoke.h"
 #include "TargetZoom/SOLTargetZoomPanelSmoke.h"
 #endif
@@ -1116,6 +1117,7 @@ private:
     TUniquePtr<FSOLTargetZoomPrecisionSmoke> mSmokeZoomPrecision; // Verification-only zoom precision gate (56c)
     TUniquePtr<FSOLTargetZoomPanelSmoke> mSmokeZoomPanel;   // Verification-only zoom capture and panel smoke (56e)
     TUniquePtr<FSOLTargetZoomNpcSmoke> mSmokeZoomNpc;       // Verification-only zoom NPC ship smoke (56f)
+    TUniquePtr<FSOLTargetZoomHudSmoke> mSmokeZoomHud;       // Verification-only zoom HUD panel smoke (56g)
 #endif
     TOptional<bool> mSmokeSavedFocusFlush;                  // Input setting a smoke script turned off, restored at EndPlay
     FSOLShipControl mControl;                               // Control composed from the input state

@@ -6,7 +6,9 @@
 #include "SOLConstants.h"
 #include "UI/SOLHudShapeLayer.h"
 
+#include "Materials/MaterialInstanceConstant.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 
 #include <limits>
 
@@ -29,6 +31,23 @@ namespace
     {
         test.TestEqual(FString::Printf(TEXT("retain %d, batch %llu, frame %llu"), bRetain ? 1 : 0, batchFrame,
             frameCounter), SSOLHudShapeLayer::ShouldPaintBatch(bRetain, batchFrame, frameCounter), bExpected);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a new transient material instance owned by the test (the test marks it as garbage when done)
+    UMaterialInstanceConstant* HudShapeLayerTestNewMaterial()
+    {
+        return NewObject<UMaterialInstanceConstant>(GetTransientPackage());
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Asserts the layer's picture rect is valid and equals want
+    void HudShapeLayerTestCheckPictureRect(FAutomationTestBase& test, const FString& label,
+        const SSOLHudShapeLayer& layer, const FBox2f& want)
+    {
+        const FBox2f& rect = layer.GetPictureRect();
+        test.TestTrue(label + TEXT(": picture rect valid"), rect.bIsValid != 0);
+        test.TestTrue(label + TEXT(": picture rect as set"), rect.Min == want.Min && rect.Max == want.Max);
     }
 }
 
@@ -72,7 +91,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapeLayerRetainTest, "SOLTest.HudShapeL
 //////////////////////////////////////////////////////////////////////////
 // A new layer is per-frame (and volatile); SetRetainBatch switches the mode both ways, the widget volatile exactly when
 // not retained (IsVolatile() == !retain); ResetFrame empties the batch and the backings in either mode and keeps the
-// mode; MarkBatchChanged keeps the batch and the mode
+// mode; MarkBatchChanged keeps the batch and the mode. (Spec-first: written by a separate test author from the header
+// contract and SDD 56 4.2 / D2 before the bodies existed, issue #56 part 56g review fixes) ResetFrame also clears the
+// picture rect in either mode but keeps the picture brush
 bool FSOLHudShapeLayerRetainTest::RunTest(const FString& /*parameters*/)
 {
     const TSharedRef<SSOLHudShapeLayer> layer = SNew(SSOLHudShapeLayer).MaxShapes(HUDSHAPELAYERTEST_MAX_SHAPES);
@@ -81,6 +102,8 @@ bool FSOLHudShapeLayerRetainTest::RunTest(const FString& /*parameters*/)
     TestTrue(TEXT("volatile by default"), layer->IsVolatile());
 
     const FBox2f backing(FVector2f(10.0f, 10.0f), FVector2f(60.0f, 40.0f));
+    UMaterialInstanceConstant* const pictureMaterial = HudShapeLayerTestNewMaterial();
+    const FBox2f pictureRect(FVector2f(100.0f, 200.0f), FVector2f(300.0f, 400.0f));
     for (const bool bRetain : { true, false })
     {
         const FString mode = bRetain ? TEXT("retained") : TEXT("per-frame");
@@ -92,6 +115,8 @@ bool FSOLHudShapeLayerRetainTest::RunTest(const FString& /*parameters*/)
         layer->GetBatch().AddLine(FVector2f(1.0f, 2.0f), FVector2f(30.0f, 4.0f),
             SOL::Hologram::HUD_LINE_HALF_WIDTH_PX, SOL::HudPalette::PRIMARY, 1.0f, 2.0f);
         TestTrue(mode + TEXT(": a backing queued"), layer->AddBacking(backing, 4.0f, 2.0f));
+        layer->SetPicture(pictureMaterial, pictureRect);
+        HudShapeLayerTestCheckPictureRect(*this, mode, *layer, pictureRect);
         TestEqual(mode + TEXT(": one shape"), layer->GetBatch().GetShapeCount(), 1);
         layer->MarkBatchChanged();
         TestEqual(mode + TEXT(": marking keeps the shape"), layer->GetBatch().GetShapeCount(), 1);
@@ -99,6 +124,8 @@ bool FSOLHudShapeLayerRetainTest::RunTest(const FString& /*parameters*/)
         layer->ResetFrame();
         TestEqual(mode + TEXT(": reset empties the batch"), layer->GetBatch().GetShapeCount(), 0);
         TestEqual(mode + TEXT(": reset empties the backings"), layer->GetBackingCount(), 0);
+        TestTrue(mode + TEXT(": reset clears the picture rect"), layer->GetPictureRect().bIsValid == 0);
+        TestTrue(mode + TEXT(": reset keeps the picture brush"), layer->GetPictureBrushResource() == pictureMaterial);
         TestEqual(mode + TEXT(": reset keeps the mode"), layer->IsRetainBatch(), bRetain);
         TestEqual(mode + TEXT(": reset keeps the volatility"), layer->IsVolatile(), !bRetain);
     }
@@ -111,6 +138,7 @@ bool FSOLHudShapeLayerRetainTest::RunTest(const FString& /*parameters*/)
     TestFalse(TEXT("retained twice: not volatile"), layer->IsVolatile());
     layer->SetRetainBatch(false);
     TestTrue(TEXT("per-frame again: volatile"), layer->IsVolatile());
+    pictureMaterial->MarkAsGarbage();
     return true;
 }
 
@@ -279,6 +307,79 @@ bool FSOLHudShapeLayerResetOverridesTest::RunTest(const FString& /*parameters*/)
         TestEqual(mode + TEXT(": the layer's own alpha kept"), layer->GetTextGlowAlpha(), layerAlpha, tolerance);
         TestEqual(mode + TEXT(": the mode kept"), layer->IsRetainBatch(), bRetain);
     }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapeLayerPictureTest, "SOLTest.HudShapeLayer.Picture",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (Spec-first: written by a separate test author from the header contract and SDD 56 4.2 / D2 before the bodies
+// existed, issue #56 part 56g review fixes) SetPicture sets this frame's picture rect (canvas px); a null material or
+// an invalid rect clears it; the brush resource is the material while it is alive and changes only with the material;
+// the layer holds the material weakly: once it is garbage the resource reads null, and after ResetFrame the brush is
+// dropped and a new SetPicture with a live material works. The picture's paint layer (between the backings and the
+// shapes) needs a Slate renderer and is covered by the HUD smoke; this runs headless (nullrhi)
+bool FSOLHudShapeLayerPictureTest::RunTest(const FString& /*parameters*/)
+{
+    const TSharedRef<SSOLHudShapeLayer> layer = SNew(SSOLHudShapeLayer).MaxShapes(HUDSHAPELAYERTEST_MAX_SHAPES);
+    TestTrue(TEXT("new: no picture rect"), layer->GetPictureRect().bIsValid == 0);
+    TestTrue(TEXT("new: no picture brush resource"), layer->GetPictureBrushResource() == nullptr);
+
+    UMaterialInstanceConstant* const materialA = HudShapeLayerTestNewMaterial();
+    UMaterialInstanceConstant* const materialB = HudShapeLayerTestNewMaterial();
+    const FBox2f rectOne(FVector2f(100.0f, 200.0f), FVector2f(300.0f, 400.0f));
+    const FBox2f rectTwo(FVector2f(1500.0f, 800.0f), FVector2f(1700.0f, 1000.0f));
+
+    // Set, then the same material on another rect: the rect follows, the resource stays
+    layer->SetPicture(materialA, rectOne);
+    HudShapeLayerTestCheckPictureRect(*this, TEXT("A on rect one"), *layer, rectOne);
+    TestTrue(TEXT("A on rect one: the resource is A"), layer->GetPictureBrushResource() == materialA);
+    layer->SetPicture(materialA, rectTwo);
+    HudShapeLayerTestCheckPictureRect(*this, TEXT("A on rect two"), *layer, rectTwo);
+    TestTrue(TEXT("same material again: the same resource"), layer->GetPictureBrushResource() == materialA);
+
+    // Another material replaces the resource
+    layer->SetPicture(materialB, rectOne);
+    HudShapeLayerTestCheckPictureRect(*this, TEXT("B on rect one"), *layer, rectOne);
+    TestTrue(TEXT("another material: its resource"), layer->GetPictureBrushResource() == materialB);
+
+    // A null material or an invalid rect clears the picture rect (the brush there is not part of the contract)
+    layer->SetPicture(nullptr, rectOne);
+    TestTrue(TEXT("null material: no picture rect"), layer->GetPictureRect().bIsValid == 0);
+    layer->SetPicture(materialA, rectOne);
+    HudShapeLayerTestCheckPictureRect(*this, TEXT("A after null"), *layer, rectOne);
+    layer->SetPicture(materialA, FBox2f(ForceInit));
+    TestTrue(TEXT("invalid rect: no picture rect"), layer->GetPictureRect().bIsValid == 0);
+
+    // ResetFrame clears the rect, keeps the brush, in either mode
+    for (const bool bRetain : { true, false })
+    {
+        const FString mode = bRetain ? TEXT("retained") : TEXT("per-frame");
+        layer->SetRetainBatch(bRetain);
+        layer->SetPicture(materialB, rectTwo);
+        layer->ResetFrame();
+        TestTrue(mode + TEXT(": reset clears the picture rect"), layer->GetPictureRect().bIsValid == 0);
+        TestTrue(mode + TEXT(": reset keeps the brush"), layer->GetPictureBrushResource() == materialB);
+    }
+    layer->SetRetainBatch(false);
+
+    // Held weakly: the material marked as garbage (no GC run) reads null at once, the reset drops the brush, and a
+    // live material is taken again
+    layer->SetPicture(materialB, rectOne);
+    TestTrue(TEXT("B set: the resource is B"), layer->GetPictureBrushResource() == materialB);
+    materialB->MarkAsGarbage();
+    TestTrue(TEXT("B garbage: no resource"), layer->GetPictureBrushResource() == nullptr);
+    layer->ResetFrame();
+    TestTrue(TEXT("after the reset: still no resource"), layer->GetPictureBrushResource() == nullptr);
+    TestTrue(TEXT("after the reset: no picture rect"), layer->GetPictureRect().bIsValid == 0);
+    layer->SetPicture(materialA, rectTwo);
+    HudShapeLayerTestCheckPictureRect(*this, TEXT("A after B was dropped"), *layer, rectTwo);
+    TestTrue(TEXT("A after B was dropped: the resource is A"), layer->GetPictureBrushResource() == materialA);
+
+    // The test's own materials go to the next GC
+    materialA->MarkAsGarbage();
     return true;
 }
 

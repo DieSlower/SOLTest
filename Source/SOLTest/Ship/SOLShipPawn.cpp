@@ -449,6 +449,13 @@ void ASOLShipPawn::BeginPlay()
         mSmokeZoomNpc = MakeUnique<FSOLTargetZoomNpcSmoke>();
         mSmokeZoomNpc->Start(*this);
     }
+    else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM)
+        && FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM_HUD))
+    {
+        // The target zoom HUD panel part (SDD 56 4.2 and 4.10, part 56g): layout, draw-in, picture, hiding, then quit
+        mSmokeZoomHud = MakeUnique<FSOLTargetZoomHudSmoke>();
+        mSmokeZoomHud->Start(*this);
+    }
     else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM))
     {
         // The target zoom capture and panel smoke (SDD 56 4.5, part 56e): read back and judged, then quit
@@ -539,6 +546,7 @@ void ASOLShipPawn::EndPlay(const EEndPlayReason::Type endPlayReason)
     mSmokeZoomPrecision.Reset();
     mSmokeZoomPanel.Reset();
     mSmokeZoomNpc.Reset();
+    mSmokeZoomHud.Reset();
 #endif
     mSmokeRibbonParity.Reset();
     mSmokeLaneMerge.Reset();
@@ -703,6 +711,10 @@ void ASOLShipPawn::Tick(const float deltaSeconds)
     if (mSmokeZoomNpc.IsValid() && mSmokeZoomNpc->Update(*this, deltaSeconds))
     {
         mSmokeZoomNpc.Reset();
+    }
+    if (mSmokeZoomHud.IsValid() && mSmokeZoomHud->Update(*this, deltaSeconds))
+    {
+        mSmokeZoomHud.Reset();
     }
 #endif
 

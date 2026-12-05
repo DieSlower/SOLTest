@@ -2018,6 +2018,14 @@ namespace SOL
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_NPC_AB = TEXT("SOLZoomNpcAB");
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_NPC_AB_CONTROL = TEXT("SOLZoomNpcABControl"); // With
                                                     // -SOLZoomNpcAB: no target in either mode (the A/A noise floor)
+        // With -SOLSmokeTargetZoom: runs the HUD panel part instead (SDD 56 4.2 and 4.10, part 56g): the panel rect
+        // against SOLTargetZoom::PanelRect, the speed card and radar clear of it (at HudScale 2 the rect is checked,
+        // the overlap only logged), the 0.2 s draw-in / draw-out, the frame alone until a capture of the current target
+        // exists, the picture on screen against the display read-back of the same composite, a target switch, the
+        // picture fading with the frame, a re-select during the draw-out, absent without a target, on the map, in
+        // menus, in the warp and with the HUD hidden. Without it the other -SOLSmokeTargetZoom parts (and the
+        // precision gate) turn the HUD's panel off, since they drive the capture themselves
+        inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_HUD = TEXT("SOLZoomHud");
         inline constexpr const TCHAR* SMOKE_RIBBON_PARITY = TEXT("SOLSmokeRibbonParity");
         // With -SOLSmokeRibbonParity: the R10 flame seam sweep instead of the parity sweep (NPC and player flames at the
         // pixel-floor distances, side / oblique / chase / front views, the burn states and a turn; SDD 51 51e3)

@@ -296,6 +296,13 @@ bool SOLTargetZoomCapture::IsCaptureForced(const FSOLZoomCaptureKey& previous, c
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Whether a capture of the current key exists after this frame
+bool SOLTargetZoomCapture::NextCaptureCurrent(const bool bWasCurrent, const bool bKeyChanged, const bool bCaptured)
+{
+    return bCaptured || (bWasCurrent && !bKeyChanged);
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Ticks in TG_PostUpdateWork; creates the root, the two captures and the dropped-target proxy
 ASOLTargetZoomCapture::ASOLTargetZoomCapture()
 {
@@ -502,8 +509,10 @@ void ASOLTargetZoomCapture::Release()
         npcs->SetZoomTargetNpc(INDEX_NONE);
     }
     const int64 captureCount = mState.CaptureCount;
+    const FSOLZoomPanelTargetId held = mState.Held;
     mState = FSOLZoomCaptureState();
     mState.CaptureCount = captureCount;
+    mState.Held = held;
     mLastKey = FSOLZoomCaptureKey();
 }
 
@@ -766,6 +775,7 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
         mState.Plan = FSOLZoomPassPlan();
         mState.bNearDrawn = false;
         mState.Occluders = FSOLZoomOccluderSet();
+        mState.bCaptureCurrent = false;
         mLastKey = FSOLZoomCaptureKey();
         mLastKey.bShown = true;
         return;
@@ -784,6 +794,10 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
     const double renderDistanceM = lineOfSightCm.Size() / SOL::METERS_TO_CM;
     if (!(renderDistanceM > 0.0) || !FMath::IsFinite(renderDistanceM))
     {
+        // No capture of this target now: the last picture is stale, and the next valid frame captures (forced)
+        mState.bCaptureCurrent = false;
+        mLastKey = FSOLZoomCaptureKey();
+        mLastKey.bShown = true;
         return;
     }
     mState.Plan = PlanZoomPasses(renderDistanceM, mState.View.HalfFovRad, target.RenderRadiusM,
@@ -822,6 +836,7 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
     const double nowS = GetWorld()->GetRealTimeSeconds();
     if (!ShouldCapture(nowS, mLastCaptureS, CaptureRateHz(preset), bForce))
     {
+        mState.bCaptureCurrent = SOLTargetZoomCapture::NextCaptureCurrent(mState.bCaptureCurrent, bForce, false);
         return;
     }
     mLastCaptureS = nowS;
@@ -885,6 +900,9 @@ void ASOLTargetZoomCapture::Tick(const float deltaSeconds)
         mHasNearRequest = true;
     }
     mState.bCapturedThisFrame = true;
+    mState.bCaptureCurrent = SOLTargetZoomCapture::NextCaptureCurrent(mState.bCaptureCurrent, bForce, true);
     ++mState.CaptureCount;
+    mState.Held.Object = target.Object;
+    mState.Held.CandidateIndex = target.CandidateIndex;
     UpdatePanelMaterial();
 }

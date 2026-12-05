@@ -485,6 +485,82 @@ FBox2D SOLTargetZoom::PanelRect(const double canvasWidthPx, const double canvasH
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Whether the HUD panel is live: the flight HUD draws, the map is closed, the overlay is on, a target is selected
+bool SOLTargetZoom::IsPanelLive(const bool bFlightHudDrawn, const bool bMapOpen, const bool bEnabled,
+    const bool bTargetSelected)
+{
+    return bFlightHudDrawn && !bMapOpen && bEnabled && bTargetSelected;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Steps the live target one HUD frame; true when the draw-in restarts (a gap, or another target)
+bool SOLTargetZoom::StepPanelDrawIn(FSOLZoomPanelMemory& memory, const bool bLive, const bool bContinuous,
+    const FSOLZoomPanelTargetId& selected)
+{
+    // A gap in the HUD frames forgets the live target and the picture (the anim restarts from closed anyway)
+    if (!bContinuous)
+    {
+        memory = FSOLZoomPanelMemory();
+    }
+    if (!bLive)
+    {
+        return false;
+    }
+    const bool bRestart = !bContinuous || !memory.LiveTarget.IsSet() || memory.LiveTarget != selected;
+    memory.LiveTarget = selected;
+    return bRestart;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Steps the picture one HUD frame; true when it is drawn
+bool SOLTargetZoom::StepPanelPicture(FSOLZoomPanelMemory& memory, const FSOLZoomPanelFrame& frame)
+{
+    bool bDrawn = false;
+    if (frame.bFrameVisible && frame.bContinuous)
+    {
+        if (frame.bLive && frame.bCaptureShown)
+        {
+            // The capture answers: only a capture of the current key (else the frame alone)
+            bDrawn = frame.bCaptureCurrent;
+        }
+        else
+        {
+            // The draw-out, or a re-select before the capture answers: the picture of last frame, still held
+            const bool bHeldShown = memory.Picture.IsSet() && frame.Held == memory.Picture;
+            bDrawn = bHeldShown && (!frame.bLive || frame.Selected == memory.Picture);
+        }
+    }
+    memory.Picture = bDrawn ? frame.Held : FSOLZoomPanelTargetId();
+    return bDrawn;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The frame's backing opacity under the picture: backing alpha x (1 - picture opacity), clamped
+float SOLTargetZoom::PanelBackdropAlpha(const float backdropAlpha, const float pictureOpacity)
+{
+    const float backdrop = FMath::IsNaN(backdropAlpha) ? 0.0f : FMath::Clamp(backdropAlpha, 0.0f, 1.0f);
+    const float picture = FMath::IsNaN(pictureOpacity) ? 0.0f : FMath::Clamp(pictureOpacity, 0.0f, 1.0f);
+    return backdrop * (1.0f - picture);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The card content whose frameless card is the panel rect: the panel shrunk by the card pad a side; invalid if bad
+FBox2D SOLTargetZoom::PanelCardContent(const FBox2D& panelRect, const double cardPadPx)
+{
+    if (!panelRect.bIsValid || !(cardPadPx >= 0.0))
+    {
+        return FBox2D(ForceInit);
+    }
+    const FVector2D minPx = panelRect.Min + FVector2D(cardPadPx, cardPadPx);
+    const FVector2D maxPx = panelRect.Max - FVector2D(cardPadPx, cardPadPx);
+    if (!(maxPx.X > minPx.X) || !(maxPx.Y > minPx.Y))
+    {
+        return FBox2D(ForceInit);
+    }
+    return FBox2D(minPx, maxPx);
+}
+
+//////////////////////////////////////////////////////////////////////////
 // The capture render target side in px: the panel side times the scale (at most 1), rounded, with a floor; 0 if bad
 int32 SOLTargetZoom::CaptureSidePx(const double panelSidePx, const double scale)
 {

@@ -132,13 +132,20 @@ The radar's own box is 210 wide and about 250 tall at the reference (disc, stalk
 radar's width; Q2 offers the box height instead. The panel registers `AddHudAvoidBox` (lane labels keep clear) and is a
 hologram panel for the HUD's panel backing.
 
-**Overlay look (decided, Q18).** The frame is the HUD's hologram card frame (SDD 42: cut corners, corner marks, glow
-lines in HUD Primary) on the shape layer; the picture under it carries the overlay effect in its composite material:
-horizontal scanlines (1 device px dark line every 3 px, 6 % darker), the hologram sweep band (the SDD 42 idle sweep),
-an 8 % edge darkening over the outer 6 % of the side, no colour tint (the picture keeps true colours). Effects scale
-with the HUD effects slider (`mShapeStrength`): at 0 a plain thin frame and an unmodified picture. On selection the
-frame draws in over `SOL::HoloMenu::OPEN_S` (0.2 s) and the picture fades in; on clearing it draws out (0.2 s). Readouts
-sit on dark bands inside the picture (4.8). The scanlines and sweep are screen-fixed, so they never move the target.
+**Overlay look (decided, Q18; frame and strengths per the user decisions D1-D3 of 2026-12-04).** The frame is the
+HUD's frameless hologram card (SDD 42 D15: the four corner ticks, glow lines in HUD Primary, and the card's faint
+backing), not a cut-corner outline, on the HUD shape layer; the picture under it carries the overlay effect in its
+composite material: horizontal scanlines (1 device px dark line every 3 px, 6 % darker), the hologram sweep band (the
+SDD 42 idle sweep), an 8 % edge darkening over the outer 6 % of the side, no colour tint (the picture keeps true
+colours). Two strengths, as every HUD card: the frame (its tick pad, its draw-in / draw-out and its backing) follows
+the hologram **menu** strength (`mCardStrength`, the Menu effects slider), like every other HUD card; the picture's own
+effects (scanlines, sweep, edge darkening: `EffectsStrength`) follow the **HUD** effects slider (`mShapeStrength`): at
+0 an unmodified picture. On selection the frame draws in over `SOL::HoloMenu::OPEN_S` (0.2 s) and the picture fades in
+with it; selecting another target replays the 0.2 s draw-in; on clearing the picture fades out together with the frame
+over 0.2 s (the render targets keep the last capture, so no capture is needed for the fade). At menu strength 0 the
+cards' anim is instant, so frame and picture then appear and go at once. The frame's backing shows
+only as far as the picture is transparent (none behind the opaque picture). Readouts sit on dark bands inside the
+picture (4.8). The scanlines and sweep are screen-fixed, so they never move the target.
 
 ### 4.3 Zoom math (D3, D3a)
 
@@ -824,6 +831,11 @@ All inside the picture, small HUD font, on dark bands, the panel's colours (name
 | Bottom right | "T 10:58" only while closing | Closing speed `-(v_rel . p_rel) / |p_rel|` from the target's minus the ship's velocity; shown when finite and positive and the time `D / closing` is under `SOL::HUD_DURATION_UNKNOWN_S` (1e12 s, the HUD's shared unknown-time cap, 56b review), time through `SOLHudFormat::AppendDurationS` (to the centre, consistent with the distance; it prints "--" at or above the cap) |
 | Centre (rare) | "NO VISUAL" (4.6) or "< 1 PX" (Q10) | Small, dim |
 
+**For 56h (from the 56g review).** A frame with a degenerate render distance returns before `PlanZoomPasses`, so
+`FSOLZoomCaptureState::Plan` still holds the last frame's plan; the readouts must not show a stale plan on such a frame.
+Open question for the user: `sol.TargetZoom 0` at runtime makes the panel not live, so it draws out over 0.2 s (with
+the held picture), while 4.10 says the cvar "hides" the panel.
+
 ### 4.9 Quality: resolution and refresh (D5, Q15)
 
 Capture side = `max(CAPTURE_MIN_SIDE_PX, floor(panelSide x scale + 0.5))` (`CAPTURE_MIN_SIDE_PX` 32); the composite
@@ -876,6 +888,49 @@ readouts; whether a Canvas tile with the MID lands under the Slate shape layer (
 the picture needs to be a brush in that layer's paint before its glow lines, is checked against the HUD code and
 reported. The target set in frame N takes effect in the NPC update of frame N+1 (one frame of latency at selection, covered by
 the draw-in animation).
+
+**As built (part 56g).** The picture is a brush in the HUD layer: `SSOLHudShapeLayer::SetPicture` (one UI material over
+a rect in canvas px per frame, cleared by `ResetFrame`; the layer holds the material weakly, never paints it once it is
+gone and then drops the brush with its cached handle, since a widget is not a GC referencer) paints an image box on its own Slate layer between the panel
+backings and the shape batch, so the frame's corner ticks and any text draw over it; the panel MID keeps `OutputLinear`
+1. `ASOLFlightHud::DrawTargetZoom` (flight view with the map closed, so Q3 holds through `DrawHUD`'s early returns):
+live while a target is selected and `sol.TargetZoom` is on (`SOLTargetZoom::IsPanelLive`); while live it calls
+`RequestPanel(PanelSidePx)` every frame (not under the Canvas fallback, `sol.HudRenderer 0`, which has no Slate layer:
+no request, no picture, no frame and no avoid box there). The picture rule is `SOLTargetZoom::StepPanelPicture` (D2,
+review fixes): never with the frame closed or on the first frame after a gap in HUD frames; while the capture answers
+for a live panel, only with `bCaptureCurrent` (so a new target or a degenerate distance shows the frame alone); while
+the frame draws out, only if the picture was drawn last frame and the render targets still hold that target; on a live
+frame the capture does not answer yet (a re-select during the draw-out), only if the picture was drawn last frame and
+the render targets hold the selected target. "What the render targets hold" is `FSOLZoomCaptureState::Held`, the
+target id (`FSOLZoomPanelTargetId`: object and candidate, not the split or the size) of the last capture, written at the
+capture site and kept by `Release` like `CaptureCount`: the actor is the only writer of the targets, and a capture of
+any other target would change `Held`, so the fading picture can never be another target's image. Index recycling of a
+targetable within the 0.2 s fade cannot show a wrong image either, since nothing is captured while no target is
+selected. `bCaptureCurrent` is the explicit
+flag the plan asked for (`SOLTargetZoomCapture::NextCaptureCurrent`: a capture sets it, a rate-limited frame of the same
+key keeps it, a key change without a capture clears it; release, no target and the degenerate render distance clear it,
+and the last also resets the key so the next valid frame captures). The frame is the HUD's frameless card (SDD 42 D15)
+built with the target card's anim (`HudCardUpdate`, `CardLook`: 0.2 s draw-in on select; `SOLTargetZoom::StepPanelDrawIn`
+restarts it from closed after a gap in HUD frames or on another target, D2, and a re-select of the same target during
+the draw-out reverses it; 0.2 s draw-out on clear) but with no fill (Q18: no tint) and no sweep line (the
+picture's material draws the sweep), its card rect exactly `PanelRect` (`SOLTargetZoom::PanelCardContent`), on the HUD
+layer (the menu layer would paint over the picture); its corner ticks therefore take the HUD glow. Its backing (the
+card's faint tint) is scaled by `SOLTargetZoom::PanelBackdropAlpha` (the look's backdrop times 1 - the picture's
+opacity, review fix F1): none under the opaque picture, which would otherwise queue the six stacked backing boxes over
+the whole panel every open frame, and the card's own backing while the frame is drawn alone. The frame's tick pad, anim
+and backing follow the hologram menu strength (`mCardStrength`), like every HUD card (D3). The picture's opacity is the
+card's fill fade (`Opacity`), so it fades in and out with the frame; its overlay strength is the HUD effects strength
+(`EffectsStrength`), both pushed only on a change. The HUD never pushes `OutputLinear` (the MID keeps its default 1,
+display for Slate); the 56e panel smoke sets 0 on the shared MID, which is safe only because the HUD panel is
+suppressed under that smoke. The other
+`-SOLSmokeTargetZoom` parts and the precision gate turn the HUD panel off (they request the capture themselves).
+Measured (after the review fixes): `DrawTargetZoom` 0.0032-0.0034 ms mean, 0.006-0.010 ms max game thread (60 open
+frames, 1280x720 to 2560x1440); the
+picture in a UI screenshot matches the display read-back of the same composite to a mean of 0.001-0.0016 and a p99 of
+0.004-0.020 (display units). The dark band (display under 0.1) has the largest error and it falls with the panel side
+(0.0090 at 210 px, 0.0037 at 315 px, 0.0024 at 420 px) while the mid band stays at 0.0008, so it is not an encode
+mismatch (that would show in the mid tones and not shrink with resolution); the cause is not established (the limb
+pixels of the unsplit Earth, where small offsets meet steep gradients, are a candidate).
 
 ### 4.12 Constants (`SOLConstants.h`, namespace `SOL::TargetZoom`) and cvar
 
@@ -1007,11 +1062,23 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
 | Q15 | Per-preset capture table | Low 0.5 at 15 Hz, Medium 0.75 at 20 Hz, High 1.0 at 30 Hz, Epic and Cinematic 1.0 every frame; refresh by time buckets |
 | Q16 | Cost gates at 1920x1080 Epic | **User-approved:** GPU 0.35 ms single / 0.50 ms split, render thread 0.40 ms, game thread 0.05 ms, NPC delta 0.01 ms; records at 720p, 1440p, 840 px |
 | Q17 | Panel orientation | Up = the main camera's up (the picture turns with the screen) |
-| Q18 | Overlay look | Hologram card frame, 6 % scanlines every 3 px, the hologram sweep, 8 % edge darkening, 0.2 s draw-in / draw-out, scaled by the HUD effects slider; no colour tint |
+| Q18 | Overlay look | Hologram card frame (the D15 corner ticks, D1), 6 % scanlines every 3 px, the hologram sweep, 8 % edge darkening, 0.2 s draw-in / draw-out; the picture's effects scaled by the HUD effects slider, the frame (pad, anim, backing) by the hologram menu strength like every HUD card (D3, 2026-12-04); no colour tint |
 | Q19 | (Not open: D2 already allows a debug / profiling cvar.) `sol.TargetZoom`, default 1, is used as allowed | - |
 | Q20 | Near-pass field `NEAR_PASS_FOV_DEG` | 1.0 degree (split at 114.6x, stand-off 114.6 r, 1.97 km for the hull, margin 17x at 840 px) |
 
 ## 13. Change log
+
+- 2026-12-05: part 56g review fixes and user decisions D1-D3 (built and verified, not committed): 4.2 says corner ticks
+  (D1) and splits the strengths (frame on the menu strength, picture effects on the HUD slider, D3; Q18 row too); D2:
+  another target replays the draw-in, the picture fades in and out with the frame, a re-select during the draw-out keeps
+  it (`StepPanelDrawIn`, `StepPanelPicture`, `FSOLZoomCaptureState::Held`; rule in 4.11); the backing scales with
+  1 - the picture's opacity (F1); the shape layer holds the picture material weakly (F5); no avoid box without a panel
+  under the Canvas fallback (F6); `OutputLinear` note; for 56h, the stale plan on a degenerate frame and the open
+  `sol.TargetZoom 0` draw-out question (4.8).
+
+- 2026-12-04: part 56g (HUD panel: layout, frame, picture) built, not committed: the picture as a shape-layer brush,
+  `bCaptureCurrent`, the frameless card frame without fill or sweep at exactly `PanelRect`, the 0.2 s draw-in /
+  draw-out, the avoid box, hidden per Q3 (4.11 "As built (part 56g)"); smoke `-SOLSmokeTargetZoom -SOLZoomHud`.
 
 - 2026-12-04: part 56f cost gate ACCEPTED by the user on the deterministic scoped cost (0.0073 ms inside the NPC timer,
   4.7 measured cost); the whole-timer delta is unresolved within noise (TECH_DEBT).

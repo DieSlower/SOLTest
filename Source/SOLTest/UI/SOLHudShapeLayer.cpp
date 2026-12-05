@@ -18,7 +18,7 @@ namespace
     // A text line's paint geometry size in its own scaled units (text is not clipped to it; any size that holds a
     // HUD line works)
     const FVector2f HUDLAYER_TEXT_LOCAL_SIZE(4096.0f, 256.0f);
-    constexpr int32 HUDLAYER_LAYERS_USED = 4;          // Backings, shapes, text shadows, text
+    constexpr int32 HUDLAYER_LAYERS_USED = 5;          // Backings, picture, shapes, text shadows, text
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -128,6 +128,37 @@ void SSOLHudShapeLayer::ResetFrame()
     mBatch.Reset();
     mTexts.Reset();
     mBackings.Reset();
+    mPictureRect = FBox2f(ForceInit);
+
+    // A picture material that was destroyed takes the brush (and its cached renderer handle) with it
+    if (mPictureBrush.GetResourceObject() != nullptr && !mPictureMaterial.IsValid())
+    {
+        mPictureBrush = FSlateBrush();
+        mPictureMaterial.Reset();
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Sets this frame's picture (a UI material over a rect in canvas pixels); the brush resource only when it changes
+void SSOLHudShapeLayer::SetPicture(UMaterialInterface* material, const FBox2f& rect)
+{
+    if (material == nullptr || !rect.bIsValid)
+    {
+        mPictureRect = FBox2f(ForceInit);
+        return;
+    }
+
+    // Compared through the weak pointer, so a new material at a freed one's address is never taken for it
+    if (mPictureMaterial.Get() != material)
+    {
+        mPictureMaterial = material;
+        mPictureBrush = FSlateBrush();
+        mPictureBrush.DrawAs = ESlateBrushDrawType::Image;
+        mPictureBrush.Tiling = ESlateBrushTileType::NoTile;
+        mPictureBrush.ImageSize = FVector2D(1.0, 1.0);
+        mPictureBrush.SetResourceObject(material);
+    }
+    mPictureRect = rect;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -195,6 +226,7 @@ int32 SSOLHudShapeLayer::OnPaint(const FPaintArgs& /*args*/, const FGeometry& al
     mLastPaintedShapeCount = 0;
     mLastPaintedTextCount = 0;
     mLastPaintedBackingCount = 0;
+    mWasPicturePainted = false;
 
     // Only what the HUD filled this frame or the last (Slate may paint before or after DrawHUD in a frame); a retained
     // picture every paint
@@ -214,14 +246,23 @@ int32 SSOLHudShapeLayer::OnPaint(const FPaintArgs& /*args*/, const FGeometry& al
     }
     mLastPaintedBackingCount = mBackings.Num();
 
+    // (56g) The picture over the backings, under the shapes (the zoom panel's frame lines draw on top of it)
+    if (mPictureRect.bIsValid && mPictureMaterial.IsValid())
+    {
+        FSlateDrawElement::MakeBox(outDrawElements, layerId + 1, allottedGeometry.ToPaintGeometry(
+            mPictureRect.GetSize() * inverseScale, FSlateLayoutTransform(mPictureRect.Min * inverseScale)),
+            &mPictureBrush, ESlateDrawEffect::None, FLinearColor::White);
+        mWasPicturePainted = true;
+    }
+
     // Shapes: canvas pixels -> widget local units -> window space, one custom-vertex element
     TArray<FSlateVertex>& paintVertices = mPaintScratch != nullptr ? *mPaintScratch : mPaintVertices;
-    if (PaintBatch(allottedGeometry, outDrawElements, layerId + 1, mBatch, mBrush, mResourceHandle, paintVertices,
+    if (PaintBatch(allottedGeometry, outDrawElements, layerId + 2, mBatch, mBrush, mResourceHandle, paintVertices,
         inverseScale))
     {
         mLastPaintedShapeCount = mBatch.GetShapeCount();
     }
-    PaintTexts(allottedGeometry, outDrawElements, layerId + 2, inverseScale);
+    PaintTexts(allottedGeometry, outDrawElements, layerId + 3, inverseScale);
     return layerId + HUDLAYER_LAYERS_USED;
 }
 
