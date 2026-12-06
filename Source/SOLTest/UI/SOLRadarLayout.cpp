@@ -5,6 +5,8 @@
 
 #include "UI/SOLRadarLayout.h"
 
+#include "SOLConstants.h"
+
 namespace
 {
     //////////////////////////////////////////////////////////////////////////
@@ -22,6 +24,36 @@ namespace SOLRadar
     double AutoRangeM(const bool bHasSelectedTarget)
     {
         return bHasSelectedTarget ? AUTO_RANGE_TARGETED_M : AUTO_RANGE_M;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the radar's centre, range label position and avoid box on a canvas (the default for bad input)
+    FSOLRadarScreenLayout ScreenLayout(const float canvasWidthPx, const float canvasHeightPx, const float uiScale)
+    {
+        FSOLRadarScreenLayout layout;
+        if (!(canvasWidthPx > 0.0f) || !(canvasHeightPx > 0.0f) || !(uiScale > 0.0f) || !FMath::IsFinite(canvasWidthPx)
+            || !FMath::IsFinite(canvasHeightPx) || !FMath::IsFinite(uiScale))
+        {
+            return layout;
+        }
+
+        // The plane is an ellipse (the tilted disc); below it the longest downward stem plus half a selected blip is
+        // reserved so no blip reaches the range label or the screen edge
+        using namespace SOL::HudGeometry;
+        const float radius = RADAR_RADIUS_PX * uiScale;
+        const float labelHeight = HUD_LINE_SMALL_PX * uiScale;
+        const float squashedRadius = radius * RADAR_TILT;
+        const float stalkReserve = radius * RADAR_STALK_SCALE + 0.5f * RADAR_SELECTED_BLIP_PX * uiScale;
+        const float rightEdge = canvasWidthPx - HUD_MARGIN_PX * uiScale;
+        layout.Center = FVector2D(rightEdge - radius,
+            canvasHeightPx - HUD_MARGIN_PX * uiScale - labelHeight - stalkReserve - squashedRadius);
+        layout.LabelPos = FVector2D(layout.Center.X - radius, layout.Center.Y + squashedRadius + stalkReserve);
+
+        // The scope with its upward stems and the range label
+        layout.AvoidBox = FBox2D(FVector2D(layout.Center.X - radius,
+            layout.Center.Y - squashedRadius - radius * RADAR_STALK_SCALE),
+            FVector2D(rightEdge, layout.LabelPos.Y + labelHeight));
+        return layout;
     }
 
     //////////////////////////////////////////////////////////////////////////

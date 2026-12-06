@@ -35,8 +35,8 @@ single-precision rendering cannot resolve the picture at all (section 4.4).
 
 **Goals**
 
-- A square panel left of the radar, the radar's size, with a hologram overlay frame, shown whenever a valid target is
-  selected (D1, D2).
+- A square panel directly above the radar (left of it until part 56g-2b), the radar's size, with a hologram overlay
+  frame, shown whenever a valid target is selected (D1, D2).
 - A picture of the target from the player's position, honest about occlusion and Sun glare, zoomed so the target's
   bounding sphere fills the panel, clamped to a smallest field of view of 0.00001 degrees (D3, amended).
 - Readouts: name and type, distance, zoom factor (MAX at the clamp), current field of view, time to target while
@@ -64,7 +64,7 @@ single-precision rendering cannot resolve the picture at all (section 4.4).
 
 | # | Decision (the user's intent) | Where |
 |---|---|---|
-| D1 | The overlay panel sits to the **left of the radar** and is the **same size as the radar** (radar radius `RADAR_RADIUS_PX` 105 at the 720 px reference canvas, times the UI scale). It is an overlay, so it gets an overlay effect (frame and subtle scanline or edge treatment) consistent with the existing HUD style | 4.2 |
+| D1 | The overlay panel sits to the **left of the radar** and is the **same size as the radar** (radar radius `RADAR_RADIUS_PX` 105 at the 720 px reference canvas, times the UI scale). It is an overlay, so it gets an overlay effect (frame and subtle scanline or edge treatment) consistent with the existing HUD style. *Place changed by the user on 2026-12-05 (part 56g-2b): directly above the radar, full size, right edges aligned* | 4.2 |
 | D2 | **Always on while a valid target is selected**, gone only when no target is selected. **No toggle key, no settings field**, so no key-binding layout bump and no save or settings schema change (`SAVE_VERSION` stays 13, `KEY_BINDING_LAYOUT_VERSION` stays 10). A developer cvar for debug and profiling is acceptable (proposed `sol.TargetZoom`, default 1), not a player setting | 4.10, 10 |
 | D3 | The picture is a **second scene camera (scene capture) into a render target from the player's point of view** (direction player to target), showing what a camera sees: **occlusion by planets and Sun glare shown honestly**, no special cases, no unoccluded rendering. The target (ship, planet, moon, star, other body) is zoomed so its **bounding sphere fills the panel** (diameter from the target itself; the NPC placeholder hull: bounding diameter 34.467 m, length 30 m). Zoom `Z` means a panel field of view of `2 atan(tan(45 deg) / Z)` against the 90 degree reference chase camera, clamped to `[1, max]`. Beyond the clamp distance the target shrinks in the panel and under 1 px is the true sub-pixel dot or nothing. Whatever is targeted, however far, is attempted. **No speed-of-light delay is simulated** (deliberate simplification: the first request avoided a light delay by limiting range; the user then chose "always show, no delay") | 4.3, 4.4, 4.5 |
 | D3a | **Amended 2026-12-02 (user):** the zoom limit is the **smallest field of view of the zoom camera, 0.00001 degrees** (1.7453e-7 rad), replacing the 6,000,000x cap. Constant `SOL::TargetZoom::MIN_FOV_DEG` = 0.00001 (proposed name). The equivalent zoom `tan(45 deg) / tan(halfFov)` = 11,459,155.9 is derived, not stored. A 34.467 m sphere fills the panel at 197,481 km (30 m hull length alone: 171,887 km). The 6,000,000x figure (103,401 km) is superseded | 4.3 |
@@ -109,32 +109,55 @@ single-precision rendering cannot resolve the picture at all (section 4.4).
 
 ### 4.2 Panel geometry and look (D1, Q2, Q18)
 
-**Size and place (decided square, Q2).** Side `2 x RADAR_RADIUS_PX x s` = 210 px at the 720 px reference. Right edge
-`PANEL_GAP_PX x s` (16) left of the radar's left edge, bottom on the radar's bottom line:
+**Size and place (decided square, Q2; moved directly above the radar in part 56g-2b, user decision "D" of
+2026-12-05; gap 14 and the whole-pixel side in 56g-2b's review fixes).** Side `2 x RADAR_RADIUS_PX x s` = 210 px at
+the 720 px reference, s = ClipY / 720 (SDD 8 Amendment 4), drawn as the whole-pixel side `floor(210 s + 0.5)`
+(`PanelScreenSidePx`, the same rule and function as the full-quality capture side, `CaptureSidePx(side, 1)`), so the
+picture maps 1:1 onto the capture at every height. The panel stands `PANEL_GAP_PX x s` (14; 16 until the user lowered
+it on 2026-12-05 for at least 2 UI px to the info card) above the radar's lane-label avoid box
+(`SOLRadar::ScreenLayout`: the scope, its upward stems and the range label, (W - 226 s, H - 266.5 s)-(W - 16 s,
+H - 16 s)), right edge on the HUD margin (the radar's right edge). All four edges are on whole device pixels (Slate
+snaps each corner of the picture's brush to a pixel separately, so a half-pixel edge would draw the picture a pixel
+smaller than the capture and resample it): the right edge rounds left (the anchor in x: it stays on the radar's right
+edge), the top, from the unrounded side, rounds down the screen (the anchor in y: away from the cards above, so the
+info card's clearance is not touched by the side's rounding), each by under a pixel; the side's rounding goes to the
+left and bottom edges:
 
 ```
-R      = RADAR_RADIUS_PX x s
-right  = (ClipX - HUD_MARGIN_PX x s) - 2R - PANEL_GAP_PX x s
-bottom = ClipY - HUD_MARGIN_PX x s
-panel  = [right - 2R, bottom - 2R] .. [right, bottom]
+R      = RADAR_RADIUS_PX x s                             (2R = PanelSidePx)
+side   = floor(2R + 0.5)                                 (PanelScreenSidePx = CaptureSidePx(2R, 1))
+right  = floor(ClipX - HUD_MARGIN_PX x s + 1e-3)
+top    = ceil(RadarAvoidBox.Min.Y - PANEL_GAP_PX x s - 2R - 1e-3)      (unrounded: ClipY - 490.5 s)
+panel  = (right - side, top) .. (right, top + side)
 ```
 
-*Superseded by 56g-2b (the panel moves above the radar; this table is rewritten there). Already false since 56g-2a:
-the HudScale rows (the setting is gone) and the 3840x2160 row (s is 3.0 there, a 630 px panel; 4320 px high gives 6.0
-and 1260 px).*
+The `1e-3` is `PANEL_SNAP_TOLERANCE_PX` (the radar's float maths). The gap down to the radar's avoid box is therefore
+`PANEL_GAP_PX x s` less under 1.5 px or plus under 0.5 px (less under one pixel where the side is whole, as at the
+four 16:9 sizes below; a float32 sweep of every height 540..4320 gives -1.475..+0.475 px). Since s = H / 720 the
+column is always 720 s tall, so the full-size panel fits at every supported canvas (1280x720 and up; other aspect
+ratios use the same rule, which reads only the height) with no shrink and no fallback. The table is the 16:9 rows and
+1600x900, a height where 210 s has a .5 fraction (H = 12 mod 24); the zoom HUD smoke checks them:
 
-| Canvas (HudScale 1) | s | Side (device px) | Panel min (x, y) |
+| Canvas | s | Side (device px) | Panel (device px) |
 |---|---|---|---|
-| 1280x720 | 1.0 | 210 | (828, 494) |
-| 1920x1080 | 1.5 | 315 | (1242, 741) |
-| 2560x1440 | 2.0 | 420 | (1656, 988) |
-| 3840x2160 | 2.0 (clamped) | 420 | (2936, 1708) |
-| 1280x720, HudScale 2 | 2.0 | 420 | (376, 268) (may reach the speed card, checked by the smoke) |
-| 3840x2160, HudScale 2 | 4.0 | 840 | the largest panel, the cost and precision bound |
+| 1280x720 | 1.0 | 210 | (1054, 230)-(1264, 440) |
+| 1600x900 | 1.25 | 263 (262.5) | (1317, 287)-(1580, 550) |
+| 1920x1080 | 1.5 | 315 | (1581, 345)-(1896, 660) |
+| 2560x1440 | 2.0 | 420 | (2108, 459)-(2528, 879) |
+| 3840x2160 | 3.0 | 630 | (3162, 689)-(3792, 1319) |
 
-The radar's own box is 210 wide and about 250 tall at the reference (disc, stalks, range label), so the square is the
-radar's width; Q2 offers the box height instead. The panel registers `AddHudAvoidBox` (lane labels keep clear) and is a
-hologram panel for the HUD's panel backing.
+**No overlap (56g-2b, measured).** With the target selected and a dropped target's five-line info card open (the
+tallest card: name, type, distance, radius, shield and hull), the smoke measures the panel's clearance to every rect the
+HUD drew and requires at least 2 UI px to the info card and no overlap with the rest. The small font is 15 px tall at
+s = 1, so the card ends at 227 s against the panel's unrounded top at 229.5 s (2.5 s); at 16 s of gap it was 0.5 s
+(1.0 / 1.5 / 1.0 / 2.0 px at the four sizes), so the user lowered the gap to 14. A float32 sweep of every height
+540..4320 gives at least 2.50 UI px (at heights where the top is already whole, e.g. 1440). The measured clearances
+are in 4.11 "As built (part 56g-2b)". The card rects are layout maths (content plus padding), not measured ink: the
+tick strokes, the unscaled 32 px glow pad and the glyphs are not in them, so "2 UI px clear" is between rects, not
+between drawn pixels. Lane labels avoid the panel's `AddHudAvoidBox`, but that was not exercised (no lane label was on
+screen in the smoke). Not in the rule and seen on screen: the selected target's world bracket and distance label (they
+follow the target and can fall on the panel or in the gap above the radar; kept by the user) and the transient radial
+menu. The panel is a hologram panel for the HUD's panel backing.
 
 **Overlay look (decided, Q18; frame and strengths per the user decisions D1-D3 of 2026-12-04).** The frame is the
 HUD's frameless hologram card (SDD 42 D15: the four corner ticks, glow lines in HUD Primary, and the card's faint
@@ -937,11 +960,43 @@ picture in a UI screenshot matches the display read-back of the same composite t
 mismatch (that would show in the mid tones and not shrink with resolution); the cause is not established (the limb
 pixels of the unsplit Earth, where small offsets meet steep gradients, are a candidate).
 
+**As built (part 56g-2b).** `PanelRect` reads the radar's avoid box from `SOLRadar::ScreenLayout` (UI/SOLRadarLayout,
+pure: the radar's centre, range label and avoid box, also used by `ASOLFlightHud::DrawRadar`, so the radar and the
+panel cannot drift apart; `HUD_LINE_SMALL_PX` moved to `SOL::HudGeometry` for it) and puts all four edges on whole
+device pixels with the side `PanelScreenSidePx` (4.2). The HUD records the radar box it drew (`GetLastRadarAvoidBox`); the cards already recorded theirs
+(`GetLastCard(...).Rect`, content plus padding). `SOLTargetZoom::RectClearancePx` (widest gap along x or y, negative
+by the overlap depth) is used by the tests and by the smoke's new last step, which drops a target, opens its five-line
+info card and checks the panel against the speed, target and info cards, the radar box and the reticle (4.2 for the
+numbers). Before the snap the 720p on-screen comparison failed (mean 0.022, p99 0.23: the picture a row off the
+recorded rect); after it, mean 0.0008-0.0012 and p99 0.0039-0.0157 at 720p to 4K. `DrawTargetZoom` 0.0033-0.0040 ms
+mean (no new per-frame work beyond one more layout call; no allocation).
+
+Review fixes (gap 14, whole-pixel side): the smoke's `Layout` step now requires at least 2 UI px to the info card (no
+overlap for the rest) and logs the minimum of the others. Measured clearances (device px / UI px) on the final build:
+
+| Canvas | Info card | Radar avoid box | Target card | Speed card | Reticle |
+|---|---|---|---|---|---|
+| 1280x720 | 3.0 / 3.0 | 13.5 / 13.5 | 155 / 155 | 790 / 790 | 396 / 396 |
+| 1600x900 | 3.25 / 2.6 | 16.875 / 13.5 | 193.25 / 154.6 | 987 / 789.6 | 494.5 / 395.6 |
+| 1920x1080 | 4.5 / 3.0 | 20.25 / 13.5 | 232.5 / 155 | 1185 / 790 | 594 / 396 |
+| 2560x1440 | 5.0 / 2.5 | 28.0 / 14.0 | 309 / 154.5 | 1580 / 790 | 792 / 396 |
+| 3840x2160 | 8.0 / 2.667 | 41.5 / 13.833 | 464 / 154.667 | 2370 / 790 | 1188 / 396 |
+
+On-screen comparison mean 0.0008-0.0012, p99 0.0039-0.0157 at the five sizes; the capture side equals the drawn
+side exactly (263 at 1600x900). Before the whole-pixel side, 1600x900 (side 262.5) also passed the comparison (mean
+0.0010, p99 0.0039): its 15 px inset hides a one-pixel size difference at the edge, so the fix is proved by the rect
+checks (integer edges, capture side = drawn side), not by the picture comparison. Honest limits of the checks: "radar
+box as drawn = ScreenLayout" and "panel rect = PanelRect" compare the same function on the same inputs and only catch
+a canvas / viewport mismatch; the card rects are layout maths, not measured ink (the tick strokes, the unscaled 32 px
+glow pad and the glyphs are invisible to the metric; in the screenshots the two frames' glows touch while the tick
+strokes keep a few dark pixels apart). `DrawTargetZoom` 0.0036-0.0041 ms mean.
+
 ### 4.12 Constants (`SOLConstants.h`, namespace `SOL::TargetZoom`) and cvar
 
 `MIN_FOV_DEG` 1.0e-5 (D3a), `REFERENCE_FOV_DEG` = `SHIP_CAMERA_BASE_FOV_DEG` (90), `NEAR_PASS_FOV_DEG` 1.0 (Q20),
 `NEAR_CLIP_RADII` 1.5, `NEAR_CLIP_MIN_M` 0.1, `STAR_MAX_MAGNIFICATION` 2.0, `MAX_OCCLUDERS` 4 (a hard limit of the
-panel material's inputs), `MAX_TARGET_FRACTION` 1e6 (4.3), `PANEL_GAP_PX` 16, `CAPTURE_MIN_SIDE_PX` 32,
+panel material's inputs), `MAX_TARGET_FRACTION` 1e6 (4.3), `PANEL_GAP_PX` 14 (above the radar's avoid box since 56g-2b, 16 before its review fixes), `PANEL_SNAP_TOLERANCE_PX`
+1e-3 (56g-2b), `CAPTURE_MIN_SIDE_PX` 32,
 `CAPTURE_SCALE_BY_QUALITY[]` {0.5, 0.75, 1, 1, 1}, `CAPTURE_RATE_HZ_BY_QUALITY[]` {15, 20, 30, 0, 0} (one per preset,
 size checked at compile time), overlay look values (scanline period 3 px, depth 0.06, edge darkening 0.08 over 0.06 of the side), the panel
 material path, the cvar name `TARGET_ZOOM_CVAR` = "sol.TargetZoom", `MAX_TARGET_PRIMITIVES` 4 (56d: the resolver's
@@ -1001,7 +1056,8 @@ closed, `-SOLRebuild -SOLOnly=`).
   component draws several bodies, the others appear in the near pass at the wrong scale (implementer checks, reports).
 - **Aliasing** of a small target without temporal AA (FXAA only); stable because the camera tracks the target.
 - **Layout** at HudScale 2 on 1280x720 (420 px panel reaches x 376): overlap with the speed card is checked by the smoke.
-  *Void since 56g-2a: the HudScale setting was removed (SDD 8 Amendment 4) and the smoke's HudScale step with it.*
+  *Void since 56g-2a: the HudScale setting was removed (SDD 8 Amendment 4) and the smoke's HudScale step with it.
+  Since 56g-2b the panel stands above the radar and clears every card at all supported sizes (4.2).*
 - **#40 dependency** (Q1): the player cannot select a ship until #40.
 - **Far NPC target** (4.7 item 2): forcing a Far entity to Mid is unverified (chunk archetypes, chunk-level wake); the
   rail-placed pool component is the fallback. 56f reads first and reports.
@@ -1075,6 +1131,17 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
 
 ## 13. Change log
 
+- 2026-12-05: part 56g-2b (user decision D of 2026-12-05, built and smoked, not committed): the panel moved directly
+  above the radar at full size, one 16 s gap above the radar's avoid box, right edges aligned, top left snapped to whole
+  pixels; the left-of-radar formula and table deleted; `SOLRadar::ScreenLayout`, `RectClearancePx`; zero overlap with
+  every HUD card measured at 720p, 1080p, 1440p and 4K with a five-line info card (4.2, 4.11 "As built (part 56g-2b)").
+  The gap stays 16 s: the info card clears the panel by 0.5 s before the snap, so the user's gap rule did not fire.
+- 2026-12-06: part 56g-2b review fixes (user decision of 2026-12-05, not committed): `PANEL_GAP_PX` 16 -> 14 (at least
+  2.5 UI px to the five-line info card over every height 540..4320, measured 2.5-3.0 UI px at five sizes); the panel's
+  side drawn as the capture's whole-pixel side (`PanelScreenSidePx`) with every edge on a whole pixel, right edge and
+  top as the anchors, the radar gap now the gap less under 1.5 px or plus under 0.5 px; 1600x900 added to the table and
+  the smoke; the smoke requires 2 UI px to the info card; lane-label avoidance of the panel noted as not exercised.
+
 - 2026-12-05: part 56g review fixes and user decisions D1-D3 (built and verified, not committed): 4.2 says corner ticks
   (D1) and splits the strengths (frame on the menu strength, picture effects on the HUD slider, D3; Q18 row too); D2:
   another target replays the draw-in, the picture fades in and out with the frame, a re-select during the draw-out keeps
@@ -1111,7 +1178,7 @@ Q1, Q2 and Q16 were answered explicitly by the user (details in the notes under 
   1000x limb flicker at both capture sizes as an engine float32 limit (waiver capped at one sample, 0.07; TECH_DEBT).
   Finding for 56e: the scene component drops rotation changes under 1e-4 degrees, which gives the run's worst residual
   step (0.0865 px at 840 px, minimum FOV, tangential).
-- 2026-12-02: all open questions resolved, user-approved: Q1 (NPC path built now, smoke-only selection hook), Q2 (panel left of the radar, bottom-aligned, radar's width, 16 px gap, hologram look), Q16 (gates GPU 0.35 / 0.50 ms, render thread 0.40 ms, game thread 0.05 ms, NPC update 0.01 ms, records at 720p / 1440p / 840 px) and Q3-Q15, Q17, Q18, Q20 as recommended. Section 12 retitled, plan and contract aligned.
+- 2026-12-02: all open questions resolved, user-approved: Q1 (NPC path built now, smoke-only selection hook), Q2 (panel left of the radar, bottom-aligned, radar's width, 16 px gap, hologram look; *moved above the radar in 56g-2b*), Q16 (gates GPU 0.35 / 0.50 ms, render thread 0.40 ms, game thread 0.05 ms, NPC update 0.01 ms, records at 720p / 1440p / 840 px) and Q3-Q15, Q17, Q18, Q20 as recommended. Section 12 retitled, plan and contract aligned.
 - 2026-12-02: drafted from the user's D1-D8 (grill-me), D3a / D4a amendment the same day (minimum FOV 0.00001 deg, FOV
   readout), a code survey at HEAD `9ca1de1` and an engine check of `USceneCaptureComponent2D` (FOV clamp, float
   projection). Q1-Q18 and Q20 open. No SDD index list exists in `Docs/SDDs/README.md`, so none was added.

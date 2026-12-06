@@ -8,6 +8,7 @@
 #include "TargetZoom/SOLTargetZoomMath.h"
 #include "UI/SOLHoloFrameBuild.h"
 #include "UI/SOLHoloMenuMath.h"
+#include "UI/SOLRadarLayout.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -238,6 +239,108 @@ bool FSOLTargetZoomHudCardContentTest::RunTest(const FString& /*parameters*/)
     TestTrue(TEXT("NaN pad: invalid"), SOLTargetZoom::PanelCardContent(square,
         std::numeric_limits<double>::quiet_NaN()).bIsValid == 0);
     TestTrue(TEXT("invalid panel: invalid"), SOLTargetZoom::PanelCardContent(FBox2D(ForceInit), 1.0).bIsValid == 0);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// (Part 56g-2b, written before PanelRect moved and before RectClearancePx had a body.) The clearance between two rects:
+// the widest gap along x or y, 0 when touching, negative by the overlap depth, NaN for an invalid rect
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLTargetZoomHudRectClearanceTest, "SOLTest.TargetZoomHud.RectClearance",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FSOLTargetZoomHudRectClearanceTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLTargetZoom::RectClearancePx;
+    const FBox2D a(FVector2D(0.0, 0.0), FVector2D(10.0, 10.0));
+    TestEqual(TEXT("5 px right of it"), RectClearancePx(a, FBox2D(FVector2D(15.0, 2.0), FVector2D(20.0, 8.0))), 5.0);
+    TestEqual(TEXT("5 px left of it (order free)"), RectClearancePx(FBox2D(FVector2D(15.0, 2.0),
+        FVector2D(20.0, 8.0)), a), 5.0);
+    TestEqual(TEXT("3 px below it"), RectClearancePx(a, FBox2D(FVector2D(2.0, 13.0), FVector2D(8.0, 20.0))), 3.0);
+    TestEqual(TEXT("diagonal: the wider gap (4 px in y, 2 px in x)"), RectClearancePx(a, FBox2D(FVector2D(12.0, 14.0),
+        FVector2D(20.0, 20.0))), 4.0);
+    TestEqual(TEXT("touching edges: 0"), RectClearancePx(a, FBox2D(FVector2D(10.0, 0.0), FVector2D(20.0, 10.0))), 0.0);
+    TestEqual(TEXT("overlap 2 px in x (6 px in y): -2"), RectClearancePx(a, FBox2D(FVector2D(8.0, 4.0),
+        FVector2D(20.0, 20.0))), -2.0);
+    TestEqual(TEXT("0.5 px apart"), RectClearancePx(a, FBox2D(FVector2D(0.0, 10.5), FVector2D(10.0, 20.0))), 0.5);
+    TestTrue(TEXT("invalid rect: NaN"), FMath::IsNaN(RectClearancePx(a, FBox2D(ForceInit))));
+    TestTrue(TEXT("invalid rect first: NaN"), FMath::IsNaN(RectClearancePx(FBox2D(ForceInit), a)));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// (Part 56g-2b, written before PanelRect moved.) The panel directly above the radar clears every HUD card at the four
+// supported canvases at s = H / 720, the five-line info card by at least 2 UI px. The cards' rects are content plus
+// HUD_PANEL_PADDING_PX 8 s around text lines at the HUD's line pitches (Medium 20 s, Small HUD_LINE_SMALL_PX 16 s)
+// whose last line is the engine small font's Canvas StrLen height as the zoom HUD smoke measured it (15 px at s = 1).
+// Still re-typed here because the HUD keeps them file-local (UI/SOLFlightHud.cpp) or measures them: that font height,
+// the Medium pitch (HUD_LINE_MEDIUM_PX) and the target card's width (HUD_TARGET_PANEL_WIDTH_PX 250). Only the smoke
+// pins those to the real drawing; the x ranges here are the widest the cards can take
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLTargetZoomHudPanelClearanceTest, "SOLTest.TargetZoomHud.PanelClearance",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FSOLTargetZoomHudPanelClearanceTest::RunTest(const FString& /*parameters*/)
+{
+    constexpr double fontPx = 15.0;           // Small font StrLen height at s = 1 (smoke-measured, no constant)
+    constexpr double mediumPitchPx = 20.0;    // The HUD's file-local HUD_LINE_MEDIUM_PX
+    constexpr double targetWidthPx = 250.0;   // The HUD's file-local HUD_TARGET_PANEL_WIDTH_PX
+    constexpr double smallPitchPx = static_cast<double>(SOL::HudGeometry::HUD_LINE_SMALL_PX);
+    constexpr double minInfoClearanceUiPx = 2.0;   // The user's floor for the info card (part 56g-2b, gap 14)
+    constexpr double padPx = static_cast<double>(SOL::Hologram::HUD_PANEL_PADDING_PX);
+    constexpr double marginPx = static_cast<double>(SOL::HudGeometry::HUD_MARGIN_PX);
+    // Canvas and the five-line info card's clearance in device px: the card ends at 227 s, the unsnapped panel top at
+    // 229.5 s (2.5 s), then rounded down the screen to a whole pixel (229.5 / 344.25 / 459 / 688.5 to 230 / 345 /
+    // 459 / 689)
+    struct FZoomHudCanvasRow
+    {
+        double WidthPx;
+        double HeightPx;
+        double InfoClearancePx;
+    };
+    const FZoomHudCanvasRow rows[] = { { 1280.0, 720.0, 3.0 }, { 1920.0, 1080.0, 4.5 }, { 2560.0, 1440.0, 5.0 },
+        { 3840.0, 2160.0, 8.0 } };
+    for (const FZoomHudCanvasRow& row : rows)
+    {
+        const double w = row.WidthPx;
+        const double h = row.HeightPx;
+        const double s = static_cast<double>(SOLHoloMenu::UiScaleForHeight(static_cast<float>(h)));
+        const FString label = FString::Printf(TEXT("%gx%g"), w, h);
+        const FBox2D panel = SOLTargetZoom::PanelRect(w, h, s);
+        TestTrue(label + TEXT(": panel valid"), panel.bIsValid != 0);
+        TestEqual(label + TEXT(": full size (210 s)"), panel.GetSize().X, 210.0 * s, ZOOM_HUD_PX_TOL);
+
+        // The radar's avoid box: one gap (14 s) below the panel, less up to 1.5 px or plus up to 0.5 px of snap
+        const FBox2D radar = SOLRadar::ScreenLayout(static_cast<float>(w), static_cast<float>(h),
+            static_cast<float>(s)).AvoidBox;
+        const double radarClearancePx = SOLTargetZoom::RectClearancePx(panel, radar);
+        TestTrue(FString::Printf(TEXT("%s: radar box clearance %g px = the gap less under 1.5 px or plus under 0.5"),
+            *label, radarClearancePx), radarClearancePx < SOL::TargetZoom::PANEL_GAP_PX * s + 0.5
+            && radarClearancePx > SOL::TargetZoom::PANEL_GAP_PX * s - 1.5);
+
+        // The target card: x from W - (16 + 250) s, three lines from the top margin (Medium, Small, Small)
+        const FBox2D target(FVector2D(w - (marginPx + targetWidthPx + padPx) * s, (marginPx - padPx) * s),
+            FVector2D(w - marginPx * s, (marginPx + mediumPitchPx + smallPitchPx + fontPx + padPx) * s));
+        TestTrue(label + TEXT(": target card clearance at least 154.5 s (the unrounded top 229.5 s less 75 s)"),
+            SOLTargetZoom::RectClearancePx(panel, target) >= 154.5 * s - ZOOM_HUD_PX_TOL);
+
+        // The info card with five lines (title Medium, four Small): x from W - (16 + 230) s, top (16 + 120) s
+        const double infoTopPx = marginPx + static_cast<double>(SOL::Interact::INFO_CARD_TOP_PX);
+        const FBox2D info(FVector2D(w - (marginPx + static_cast<double>(SOL::Interact::INFO_CARD_WIDTH_PX) + padPx) * s,
+            (infoTopPx - padPx) * s), FVector2D(w - marginPx * s,
+            (infoTopPx + mediumPitchPx + 3.0 * smallPitchPx + fontPx + padPx) * s));
+        const double infoClearancePx = SOLTargetZoom::RectClearancePx(panel, info);
+        TestTrue(FString::Printf(TEXT("%s: five-line info card at least 2 UI px clear (%g UI px)"), *label,
+            infoClearancePx / s), infoClearancePx >= minInfoClearanceUiPx * s - ZOOM_HUD_PX_TOL);
+        TestEqual(label + TEXT(": five-line info card clearance"), infoClearancePx, row.InfoClearancePx,
+            ZOOM_HUD_PX_TOL);
+
+        // The speed card at the bottom left, as drawn at 720p scaled: (8 s, H - 174 s)-(264 s, H - 9 s)
+        const FBox2D speed(FVector2D(8.0 * s, h - 174.0 * s), FVector2D(264.0 * s, h - 9.0 * s));
+        TestTrue(label + TEXT(": speed card far clear"), SOLTargetZoom::RectClearancePx(panel, speed) > 100.0 * s);
+
+        // The reticle (arms out to 18 s from the centre)
+        const double reticlePx = (SOL::HudGeometry::RETICLE_GAP_PX + SOL::HudGeometry::RETICLE_ARM_PX) * s;
+        const FBox2D reticle(FVector2D(0.5 * w - reticlePx, 0.5 * h - reticlePx),
+            FVector2D(0.5 * w + reticlePx, 0.5 * h + reticlePx));
+        TestTrue(label + TEXT(": reticle far clear"), SOLTargetZoom::RectClearancePx(panel, reticle) > 100.0 * s);
+    }
     return true;
 }
 

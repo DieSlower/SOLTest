@@ -1017,6 +1017,10 @@ namespace SOL
         // Margin of the HUD blocks from the canvas edge, px at a 720 px canvas (x the UI scale)
         inline constexpr float HUD_MARGIN_PX = 16.0f;
 
+        // Pitch of a small HUD text line, px at a 720 px canvas (x the UI scale): the radar's range label line is one,
+        // so the radar's place and the target zoom panel above it share it (SOLRadar::ScreenLayout)
+        inline constexpr float HUD_LINE_SMALL_PX = 16.0f;
+
         // Reticle and virtual joystick
         inline constexpr float RETICLE_GAP_PX = 6.0f;
         inline constexpr float RETICLE_ARM_PX = 12.0f;
@@ -2014,12 +2018,15 @@ namespace SOL
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_NPC_AB_CONTROL = TEXT("SOLZoomNpcABControl"); // With
                                                     // -SOLZoomNpcAB: no target in either mode (the A/A noise floor)
         // With -SOLSmokeTargetZoom: runs the HUD panel part instead (SDD 56 4.2 and 4.10, part 56g): the panel rect
-        // against SOLTargetZoom::PanelRect at the automatic UI scale, the speed card and radar clear of it, the 0.2 s
+        // against SOLTargetZoom::PanelRect at the automatic UI scale (one gap above the radar's avoid box), the 0.2 s
         // draw-in / draw-out, the frame alone until a capture of the current target
         // exists, the picture on screen against the display read-back of the same composite, a target switch, the
         // picture fading with the frame, a re-select during the draw-out, absent without a target, on the map, in
-        // menus, in the warp and with the HUD hidden. Without it the other -SOLSmokeTargetZoom parts (and the
-        // precision gate) turn the HUD's panel off, since they drive the capture themselves
+        // menus, in the warp and with the HUD hidden, then (part 56g-2b) with a dropped target's five-line info card
+        // open the panel's clearance to the speed, target and info cards, the radar box and the reticle (none
+        // overlapped, at least 2 UI px to the info card; -SOLZoomPanelDump=<folder> saves that view as a PNG).
+        // Without it the other -SOLSmokeTargetZoom parts (and the precision gate) turn the HUD's panel off, since
+        // they drive the capture themselves
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_HUD = TEXT("SOLZoomHud");
         inline constexpr const TCHAR* SMOKE_RIBBON_PARITY = TEXT("SOLSmokeRibbonParity");
         // With -SOLSmokeRibbonParity: the R10 flame seam sweep instead of the parity sweep (NPC and player flames at the
@@ -3605,7 +3612,11 @@ namespace SOL
                                                                         // limit of the panel material's inputs)
         inline constexpr double MAX_TARGET_FRACTION = 1.0e6;            // Target diameter over the panel side when the
                                                                         // eye is inside or at the target (covers it)
-        inline constexpr double PANEL_GAP_PX = 16.0;                    // Gap between the panel and the radar
+        inline constexpr double PANEL_GAP_PX = 14.0;                    // Gap from the panel down to the radar's
+                                                                        // avoid box (x the UI scale; the snap takes
+                                                                        // up to 1.5 px off or adds 0.5 px)
+        inline constexpr double PANEL_SNAP_TOLERANCE_PX = 1.0e-3;       // A panel corner this close to a whole pixel
+                                                                        // is on it (the radar's float maths)
         inline constexpr int32 CAPTURE_MIN_SIDE_PX = 32;                // Smallest capture side
         // Capture side over the panel side and capture rate (0 = every frame), per QualityPreset (Low, Medium, High,
         // Epic, Cinematic)

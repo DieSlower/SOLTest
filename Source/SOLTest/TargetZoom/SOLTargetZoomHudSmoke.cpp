@@ -7,6 +7,7 @@
 
 #if !UE_BUILD_SHIPPING
 
+#include "Combat/SOLCombatSubsystem.h"
 #include "Game/SOLGameMode.h"
 #include "Interaction/SOLInteractionSubsystem.h"
 #include "Map/SOLJumpSubsystem.h"
@@ -21,6 +22,7 @@
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "UI/SOLFlightHud.h"
 #include "UI/SOLHoloMenuMath.h"
+#include "UI/SOLRadarLayout.h"
 #include "Universe/SOLBodyRegistrySubsystem.h"
 #include "Universe/SOLRenderPlacement.h"
 
@@ -69,8 +71,11 @@ namespace
                                                            // frame of closing and this
     constexpr double ZOOMHUD_MIN_CONTRAST = 0.01;          // The read-back is a picture, not a flat field (std dev)
     constexpr int32 ZOOMHUD_HISTOGRAM_BINS = 256;
+    constexpr int32 ZOOMHUD_INFO_LINES = 5;                // Layout: the tallest info card (a dropped target's)
+    constexpr int32 ZOOMHUD_SHOT_WAIT_FRAMES = 30;         // Layout: frames for the screenshot to be written
 
-    // The SDD 56 4.2 table at the automatic UI scale (height / 720): canvas, panel min and side (device px)
+    // The SDD 56 4.2 table at the automatic UI scale (height / 720): canvas, panel min and side (device px); 1600x900
+    // has the half-pixel side 262.5 drawn as 263
     struct FZoomHudTableRow
     {
         int32 WidthPx;
@@ -79,8 +84,10 @@ namespace
         double MinY;
         double SidePx;
     };
-    const FZoomHudTableRow ZOOMHUD_TABLE[] = { { 1280, 720, 828.0, 494.0, 210.0 }, { 1920, 1080, 1242.0, 741.0, 315.0 },
-        { 2560, 1440, 1656.0, 988.0, 420.0 } };
+    const FZoomHudTableRow ZOOMHUD_TABLE[] = { { 1280, 720, 1054.0, 230.0, 210.0 },
+        { 1920, 1080, 1581.0, 345.0, 315.0 }, { 2560, 1440, 2108.0, 459.0, 420.0 },
+        { 3840, 2160, 3162.0, 689.0, 630.0 }, { 1600, 900, 1317.0, 287.0, 263.0 } };
+    constexpr double ZOOMHUD_MIN_INFO_CLEARANCE_UI_PX = 2.0;   // Layout: the info card's floor (part 56g-2b, gap 14)
 
     //////////////////////////////////////////////////////////////////////////
     // Returns the game viewport's size in pixels (the HUD canvas), zero without one
@@ -125,6 +132,13 @@ namespace
     {
         return a.bIsValid && b.bIsValid && FVector2D::Distance(a.Min, b.Min) <= ZOOMHUD_RECT_TOL_PX
             && FVector2D::Distance(a.Max, b.Max) <= ZOOMHUD_RECT_TOL_PX;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Converts a card stats rect to a canvas box (invalid stays invalid)
+    FBox2D ZoomHudToBox(const FBox2f& rect)
+    {
+        return rect.bIsValid ? FBox2D(FVector2D(rect.Min), FVector2D(rect.Max)) : FBox2D(ForceInit);
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -184,11 +198,12 @@ void FSOLTargetZoomHudSmoke::SetUp(ASOLShipPawn& pawn)
         mMenu = world->GetSubsystem<USOLMenuSubsystem>();
         mInteraction = world->GetSubsystem<USOLInteractionSubsystem>();
         mJump = world->GetSubsystem<USOLJumpSubsystem>();
+        mCombat = world->GetSubsystem<USOLCombatSubsystem>();
     }
     mSettings = USOLSettingsSubsystem::Get(&pawn);
     if (!mHud.IsValid() || !mCapture.IsValid() || !mRegistry.IsValid() || !mTargeting.IsValid() || !mShips.IsValid()
         || !mSettings.IsValid() || !mMenu.IsValid() || !mInteraction.IsValid() || !mJump.IsValid()
-        || mCapture->GetPanelMaterial() == nullptr)
+        || !mCombat.IsValid() || mCapture->GetPanelMaterial() == nullptr)
     {
         Check(false, TEXT("set-up"), TEXT("HUD, capture actor, panel material or a subsystem missing"));
         mIsDone = true;
@@ -423,6 +438,13 @@ bool FSOLTargetZoomHudSmoke::Update(ASOLShipPawn& pawn, const float realDeltaSec
         if (IsStepLongEnough(ZOOMHUD_BACK_FRAMES, ZOOMHUD_BACK_S))
         {
             CheckBack(TEXT("after the warp, reselected"));
+            EnterStep(EStep::Layout, pawn);
+        }
+        break;
+
+    case EStep::Layout:
+        if (RunLayout())
+        {
             EnterStep(EStep::Done, pawn);
         }
         break;
@@ -507,6 +529,21 @@ void FSOLTargetZoomHudSmoke::EnterStep(const EStep step, ASOLShipPawn& pawn)
         moon.Index = mMoon;
         Check(mInteraction->Execute(moon, ESOLAction::JumpTo), TEXT("jump to the Moon started"),
             TEXT("Execute JumpTo"));
+        break;
+    }
+    case EStep::Layout:
+    {
+        // A target dropped away from Earth (never in the panel's picture) and its info card opened: five lines (name,
+        // type, distance, radius, shield and hull), the tallest the card gets
+        const FVector3d shipM = mShips->GetUniversePositionM();
+        const FVector3d away = (shipM - mRegistry->GetRegistry().GetPositionsM()[mEarth]).GetSafeNormal();
+        FSOLObjectRef dropped;
+        dropped.Kind = ESOLObjectKind::DroppedTarget;
+        dropped.Index = mCombat->DropTarget(shipM, away);
+        const bool bInfo = dropped.Index != INDEX_NONE && mInteraction->Execute(dropped, ESOLAction::Info);
+        Check(bInfo, TEXT("layout: a target dropped, its info card opened"), FString::Printf(TEXT("slot %d"),
+            dropped.Index));
+        mIsLayoutJudged = false;
         break;
     }
     default:
@@ -598,34 +635,34 @@ bool FSOLTargetZoomHudSmoke::RunSelect()
     Check(stats.bAvoidBoxAdded, TEXT("the panel is a lane-label avoid box"), FString::Printf(TEXT("added %d"),
         stats.bAvoidBoxAdded));
     const FSOLZoomCaptureState& state = mCapture->GetState();
-    Check(state.bHasTarget && state.bCaptureCurrent && state.CaptureSidePx == FMath::RoundToInt(stats.PanelRect
-        .GetSize().X), TEXT("capture: the target resolved, a current capture at the panel side (High)"),
-        FString::Printf(TEXT("target %d current %d side %d"), state.bHasTarget, state.bCaptureCurrent,
-        state.CaptureSidePx));
+    const FVector2D panelSize = stats.PanelRect.GetSize();
+    const bool bWholeEdges = stats.PanelRect.Min == FVector2D(FMath::RoundToDouble(stats.PanelRect.Min.X),
+        FMath::RoundToDouble(stats.PanelRect.Min.Y)) && stats.PanelRect.Max == FVector2D(FMath::RoundToDouble(
+        stats.PanelRect.Max.X), FMath::RoundToDouble(stats.PanelRect.Max.Y));
+    Check(state.bHasTarget && state.bCaptureCurrent && bWholeEdges && panelSize.X == panelSize.Y
+        && static_cast<double>(state.CaptureSidePx) == panelSize.X, TEXT("capture: the target resolved, a current "
+        "capture exactly the panel's on-screen side (High), the panel's edges on whole pixels"), FString::Printf(
+        TEXT("target %d current %d capture side %d, panel %s"), state.bHasTarget, state.bCaptureCurrent,
+        state.CaptureSidePx, *ZoomHudRectText(stats.PanelRect)));
 
-    // Clear of the speed card and the radar at the automatic UI scale
-    const FBox2f speed = mHud->GetLastCard(ESOLHudCard::Speed).Rect;
-    const FBox2D speedRect(FVector2D(speed.Min), FVector2D(speed.Max));
-    Check(speed.bIsValid && !speedRect.Intersect(stats.PanelRect), FString::Printf(TEXT("no overlap with the speed "
-        "card at %dx%d"), size.X, size.Y), FString::Printf(TEXT("panel %s, speed card %s"),
-        *ZoomHudRectText(stats.PanelRect), *ZoomHudRectText(speedRect)));
-    const double radarLeftPx = size.X - (SOL::HudGeometry::HUD_MARGIN_PX + 2.0 * SOL::HudGeometry::RADAR_RADIUS_PX)
-        * uiScale;
-    Check(stats.PanelRect.Max.X <= radarLeftPx - SOL::TargetZoom::PANEL_GAP_PX * uiScale + ZOOMHUD_RECT_TOL_PX,
-        TEXT("the panel is one gap left of the radar"), FString::Printf(TEXT("panel right %.2f, radar left %.2f"),
-        stats.PanelRect.Max.X, radarLeftPx));
+    // Directly above the radar: the radar's avoid box as drawn is the shared layout's (the radar did not move; this
+    // compares the same function on the same inputs, so it only catches a canvas / viewport mismatch), the panel one
+    // gap above it (less up to 1.5 px or plus up to 0.5 px: the top's snap and the side's rounding) with the same right
+    // edge less under a pixel (the other cards are judged in the layout step)
+    const FBox2D& radar = mHud->GetLastRadarAvoidBox();
+    const FBox2D radarLayout = SOLRadar::ScreenLayout(static_cast<float>(size.X), static_cast<float>(size.Y),
+        static_cast<float>(uiScale)).AvoidBox;
+    Check(ZoomHudRectEquals(radar, radarLayout), TEXT("the radar's avoid box as drawn is SOLRadar::ScreenLayout's"),
+        FString::Printf(TEXT("drawn %s, layout %s"), *ZoomHudRectText(radar), *ZoomHudRectText(radarLayout)));
+    const double gapPx = radar.Min.Y - stats.PanelRect.Max.Y;
+    const double rightPx = radar.Max.X - stats.PanelRect.Max.X;
+    Check(radar.bIsValid && gapPx < SOL::TargetZoom::PANEL_GAP_PX * uiScale + 0.5
+        && gapPx > SOL::TargetZoom::PANEL_GAP_PX * uiScale - 1.5 && rightPx >= -ZOOMHUD_RECT_TOL_PX && rightPx < 1.0,
+        TEXT("the panel is one gap above the radar's avoid box, right edges aligned (within the snap)"),
+        FString::Printf(TEXT("panel %s, radar box %s, gap %.2f px (%.3f UI px), right edge %.2f px in"),
+        *ZoomHudRectText(stats.PanelRect), *ZoomHudRectText(radar), gapPx, gapPx / uiScale, rightPx));
     UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud COST DrawTargetZoom mean %.4f ms, max %.4f ms over %d open frames"),
         mCostSumMs / mCostFrames, mCostMaxMs, mCostFrames);
-
-    // With -SOLZoomPanelDump=<folder>: the whole window with the open panel (effects on) as a PNG (delete after use)
-    FString dumpFolder;
-    if (FParse::Value(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM_DUMP, dumpFolder)
-        && !dumpFolder.IsEmpty())
-    {
-        const FString path = FPaths::Combine(dumpFolder, FString::Printf(TEXT("zoom_hud_%dx%d.png"), size.X, size.Y));
-        FScreenshotRequest::RequestScreenshot(path, true, false);
-        UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud: screenshot requested %s"), *path);
-    }
     return true;
 }
 
@@ -941,6 +978,87 @@ bool FSOLTargetZoomHudSmoke::RunRedrawIn()
         mWasWrongPicture));
     CheckBack(TEXT("re-selected during the draw-out"));
     return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// One frame of the layout step: the clearances once the info card and the panel are open, then the screenshot
+bool FSOLTargetZoomHudSmoke::RunLayout()
+{
+    if (mIsLayoutJudged)
+    {
+        // A few frames for the requested screenshot to be written before the smoke quits
+        return mStepFrame >= mLayoutJudgedFrame + ZOOMHUD_SHOT_WAIT_FRAMES;
+    }
+    if (!IsStepLongEnough(ZOOMHUD_BACK_FRAMES, ZOOMHUD_BACK_S))
+    {
+        return false;
+    }
+    mIsLayoutJudged = true;
+    mLayoutJudgedFrame = mStepFrame;
+
+    // Every rect as the HUD drew it last frame: the cards (content plus padding), the radar's avoid box, the panel
+    const ASOLFlightHud::FSOLZoomPanelStats& stats = mHud->GetLastZoomPanel();
+    const ASOLFlightHud::FSOLHudCardStats& info = mHud->GetLastCard(ESOLHudCard::Info);
+    const ASOLFlightHud::FSOLHudCardStats& target = mHud->GetLastCard(ESOLHudCard::Target);
+    const ASOLFlightHud::FSOLHudCardStats& speed = mHud->GetLastCard(ESOLHudCard::Speed);
+    const int32 lines = mHud->GetLastInfoCardLineCount();
+    Check(stats.bLive && stats.bFrameDrawn && stats.bPictureDrawn && stats.Look.Progress >= 1.0f && info.bDrawn
+        && info.Look.Progress >= 1.0f && target.bDrawn && speed.bDrawn && lines == ZOOMHUD_INFO_LINES,
+        TEXT("layout: the open panel with its picture, the target card, the speed card and a five-line info card"),
+        FString::Printf(TEXT("panel live %d frame %d picture %d progress %.2f; info %d (%.2f, %d lines); target %d; "
+        "speed %d"), stats.bLive, stats.bFrameDrawn, stats.bPictureDrawn, stats.Look.Progress, info.bDrawn,
+        info.Look.Progress, lines, target.bDrawn, speed.bDrawn));
+
+    // Clearance to each: the widest gap along x or y, negative by the overlap depth (0 = touching, no overlap)
+    const FIntPoint size = ZoomHudViewportSize();
+    const double uiScale = SOLHoloMenu::UiScaleForHeight(static_cast<float>(size.Y));
+    const double reticleHalfPx = (SOL::HudGeometry::RETICLE_GAP_PX + SOL::HudGeometry::RETICLE_ARM_PX) * uiScale;
+    const FVector2D centre(0.5 * size.X, 0.5 * size.Y);
+    struct FZoomHudLayoutRect
+    {
+        const TCHAR* Name;
+        FBox2D Rect;
+        bool bIsInfo;
+    };
+    const FZoomHudLayoutRect others[] = { { TEXT("speed card"), ZoomHudToBox(speed.Rect), false },
+        { TEXT("radar avoid box"), mHud->GetLastRadarAvoidBox(), false },
+        { TEXT("target card"), ZoomHudToBox(target.Rect), false }, { TEXT("info card"), ZoomHudToBox(info.Rect), true },
+        { TEXT("reticle"), FBox2D(centre - FVector2D(reticleHalfPx), centre + FVector2D(reticleHalfPx)), false } };
+    // The card rects are layout maths (content plus padding), not measured ink: the tick strokes, the unscaled glow pad
+    // and the glyphs are not in them. The info card must stay at least 2 UI px clear, the others not overlapped
+    const FBox2D& panel = stats.PanelRect;
+    double minOtherPx = TNumericLimits<double>::Max();
+    for (const FZoomHudLayoutRect& other : others)
+    {
+        const double clearancePx = SOLTargetZoom::RectClearancePx(panel, other.Rect);
+        const bool bIsInfo = other.bIsInfo;
+        const double floorPx = bIsInfo ? ZOOMHUD_MIN_INFO_CLEARANCE_UI_PX * uiScale - ZOOMHUD_RECT_TOL_PX : 0.0;
+        Check(panel.bIsValid && other.Rect.bIsValid && clearancePx >= floorPx, FString::Printf(TEXT("layout at %dx%d: "
+            "the panel clears the %s%s"), size.X, size.Y, other.Name,
+            bIsInfo ? TEXT(" by at least 2 UI px") : TEXT("")),
+            FString::Printf(TEXT("clearance %.2f px = %.3f UI px; panel %s, %s %s"), clearancePx, clearancePx / uiScale,
+            *ZoomHudRectText(panel), other.Name, *ZoomHudRectText(other.Rect)));
+        UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud CLEARANCE %dx%d %s %.3f px %.3f s"), size.X, size.Y, other.Name,
+            clearancePx, clearancePx / uiScale);
+        if (!bIsInfo)
+        {
+            minOtherPx = FMath::Min(minOtherPx, clearancePx);
+        }
+    }
+    UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud CLEARANCE %dx%d minimum of the other rects %.3f px %.3f s"), size.X,
+        size.Y, minOtherPx, minOtherPx / uiScale);
+
+    // With -SOLZoomPanelDump=<folder>: the whole window (effects on) with the target selected, the open panel and the
+    // five-line info card, as a PNG (delete after use)
+    FString dumpFolder;
+    if (FParse::Value(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM_DUMP, dumpFolder)
+        && !dumpFolder.IsEmpty())
+    {
+        const FString path = FPaths::Combine(dumpFolder, FString::Printf(TEXT("zoom_hud_%dx%d.png"), size.X, size.Y));
+        FScreenshotRequest::RequestScreenshot(path, true, false);
+        UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud: screenshot requested %s"), *path);
+    }
+    return false;
 }
 
 //////////////////////////////////////////////////////////////////////////

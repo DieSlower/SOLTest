@@ -1405,4 +1405,62 @@ bool FSOLRadarIsCrowdedTest::RunTest(const FString& Parameters)
     return true;
 }
 
+// --- ScreenLayout (SDD 56 4.2: the zoom panel stands on the radar's avoid box) ---
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLRadarScreenLayoutTest, "SOLTest.RadarLayout.ScreenLayout",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The radar at the bottom right, in UI-scale px (s): centre (W - 121 s, H - 151 s) (margin 16, radius 105; label 16,
+// stalk reserve 0.6 x 105 + 7 / 2, squashed radius 52.5), label at (W - 226 s, H - 32 s), avoid box (W - 226 s,
+// H - 266.5 s)-(W - 16 s, H - 16 s); bad sizes or scales give an invalid box
+bool FSOLRadarScreenLayoutTest::RunTest(const FString& /*parameters*/)
+{
+    constexpr double tolerancePx = 1.0e-3;
+    struct FRadarScreenRow
+    {
+        float WidthPx;
+        float HeightPx;
+        float Scale;
+    };
+    const FRadarScreenRow rows[] = { { 1280.0f, 720.0f, 1.0f }, { 1920.0f, 1080.0f, 1.5f }, { 2560.0f, 1440.0f, 2.0f },
+        { 3840.0f, 2160.0f, 3.0f }, { 1440.0f, 1080.0f, 1.5f } };
+    for (const FRadarScreenRow& row : rows)
+    {
+        const FSOLRadarScreenLayout layout = SOLRadar::ScreenLayout(row.WidthPx, row.HeightPx, row.Scale);
+        const double w = row.WidthPx;
+        const double h = row.HeightPx;
+        const double s = row.Scale;
+        const FString label = FString::Printf(TEXT("%gx%g at %g"), w, h, s);
+        TestTrue(label + TEXT(": avoid box valid"), layout.AvoidBox.bIsValid != 0);
+        TestEqual(label + TEXT(": centre x"), layout.Center.X, w - 121.0 * s, tolerancePx);
+        TestEqual(label + TEXT(": centre y"), layout.Center.Y, h - 151.0 * s, tolerancePx);
+        TestEqual(label + TEXT(": label x"), layout.LabelPos.X, w - 226.0 * s, tolerancePx);
+        TestEqual(label + TEXT(": label y"), layout.LabelPos.Y, h - 32.0 * s, tolerancePx);
+        TestEqual(label + TEXT(": box min x"), layout.AvoidBox.Min.X, w - 226.0 * s, tolerancePx);
+        TestEqual(label + TEXT(": box min y"), layout.AvoidBox.Min.Y, h - 266.5 * s, tolerancePx);
+        TestEqual(label + TEXT(": box max x"), layout.AvoidBox.Max.X, w - 16.0 * s, tolerancePx);
+        TestEqual(label + TEXT(": box max y"), layout.AvoidBox.Max.Y, h - 16.0 * s, tolerancePx);
+    }
+
+    // The 720p row in plain numbers (what the zoom HUD smoke measured on screen before 56g-2b)
+    const FSOLRadarScreenLayout at720 = SOLRadar::ScreenLayout(1280.0f, 720.0f, 1.0f);
+    TestEqual(TEXT("720p: box min y 453.5"), at720.AvoidBox.Min.Y, 453.5, tolerancePx);
+    TestEqual(TEXT("720p: box min x 1054"), at720.AvoidBox.Min.X, 1054.0, tolerancePx);
+
+    // Bad canvas sizes or scales
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float bad[] = { 0.0f, -1.0f, nan, std::numeric_limits<float>::infinity() };
+    for (const float value : bad)
+    {
+        TestTrue(FString::Printf(TEXT("width %g: invalid"), value),
+            SOLRadar::ScreenLayout(value, 720.0f, 1.0f).AvoidBox.bIsValid == 0);
+        TestTrue(FString::Printf(TEXT("height %g: invalid"), value),
+            SOLRadar::ScreenLayout(1280.0f, value, 1.0f).AvoidBox.bIsValid == 0);
+        TestTrue(FString::Printf(TEXT("scale %g: invalid"), value),
+            SOLRadar::ScreenLayout(1280.0f, 720.0f, value).AvoidBox.bIsValid == 0);
+    }
+    return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

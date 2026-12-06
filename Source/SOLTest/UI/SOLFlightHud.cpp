@@ -72,7 +72,7 @@ namespace
     constexpr float HUD_LINE_LARGE_PX = 36.0f;
     constexpr float HUD_SPEED_TEXT_SCALE = 1.8f;             // The main speed readout, on top of the UI scale
     constexpr float HUD_LINE_MEDIUM_PX = 20.0f;
-    constexpr float HUD_LINE_SMALL_PX = 16.0f;
+    using SOL::HudGeometry::HUD_LINE_SMALL_PX;               // Shared with the radar's place (SOLRadar::ScreenLayout)
     constexpr float HUD_TARGET_PANEL_WIDTH_PX = 250.0f;
 
     // The symbols' own geometry (reticle, joystick, bracket, markers, radar, bars, streaks) is SOL::HudGeometry, built
@@ -1309,6 +1309,7 @@ void ASOLFlightHud::DrawHUD()
     mLastMergeSpot = FSOLLaneMergeSpot();
     mLastMergeBox = FBox2D(ForceInit);
     mLastZoomPanel = FSOLZoomPanelStats();
+    mLastRadarAvoidBox = FBox2D(ForceInit);
 
     // Last frame's HUD panel boxes become the set the lane labels avoid (the labels draw before the panels)
     for (int32 index = 0; index < mHudAvoidBoxCount; ++index)
@@ -1468,7 +1469,7 @@ void ASOLFlightHud::DrawHUD()
         return;
     }
 
-    // The target zoom panel left of the radar (SDD 56 Q3: flight view only, so hidden on the map, in menus, during the
+    // The target zoom panel above the radar (SDD 56 Q3: flight view only, so hidden on the map, in menus, during the
     // warp and with the HUD hidden by the returns above)
     DrawTargetZoom();
 
@@ -3527,22 +3528,18 @@ void ASOLFlightHud::DrawRadar(const FSOLHudView* view, const FSOLShipState& stat
     const double rangeM = mIsRadarManual ? mManualRadarRangeM : SOLRadar::AutoRangeM(HasSelectedTarget());
     mLastRadarRangeM = rangeM;
 
-    // Scope layout: the plane is an ellipse (the tilted disc); below it the longest downward stem (plus half a
-    // selected blip) is reserved so no blip reaches the range label or the screen edge
+    // Scope layout (shared with the target zoom panel, which stands on the avoid box): the plane is an ellipse (the
+    // tilted disc), below it the longest downward stem (plus half a selected blip), then the range label
+    const FSOLRadarScreenLayout layout = SOLRadar::ScreenLayout(Canvas->ClipX, Canvas->ClipY, mUiScale);
     const float radius = SOL::HudGeometry::RADAR_RADIUS_PX * mUiScale;
-    const float labelHeight = HUD_LINE_SMALL_PX * mUiScale;
     const float squashedRadius = radius * SOL::HudGeometry::RADAR_TILT;
-    const float stalkReserve = radius * SOL::HudGeometry::RADAR_STALK_SCALE
-        + 0.5f * SOLHudSymbols::RadarBlipPx(true, mUiScale);
-    const float rightEdge = Canvas->ClipX - HUD_MARGIN_PX * mUiScale;
-    const FVector2D center(rightEdge - radius,
-        Canvas->ClipY - HUD_MARGIN_PX * mUiScale - labelHeight - stalkReserve - squashedRadius);
-    const FVector2D labelPos(center.X - radius, center.Y + squashedRadius + stalkReserve);
+    const FVector2D center = layout.Center;
+    const FVector2D labelPos = layout.LabelPos;
+    const float rightEdge = static_cast<float>(layout.AvoidBox.Max.X);
 
     // The scope with its upward stems and the range label, kept clear of the lane labels
-    AddHudAvoidBox(FBox2D(FVector2D(center.X - radius,
-        center.Y - squashedRadius - radius * SOL::HudGeometry::RADAR_STALK_SCALE),
-        FVector2D(rightEdge, labelPos.Y + labelHeight)));
+    mLastRadarAvoidBox = layout.AvoidBox;
+    AddHudAvoidBox(mLastRadarAvoidBox);
     if (mBatch == nullptr)
     {
         DrawRect(HUD_RADAR_BACK_COLOR, center.X - radius, center.Y - squashedRadius, 2.0f * radius,

@@ -9,8 +9,10 @@
 #include "Menu/SOLSettingsRules.h"
 #include "SOLConstants.h"
 #include "UI/SOLHudFormat.h"
+#include "UI/SOLRadarLayout.h"
 
 #include <iterator>
+#include <limits>
 
 // Names here carry a ZOOM_MATH / ZoomMath prefix so unity builds do not collide with other anonymous namespaces
 namespace
@@ -468,20 +470,54 @@ double SOLTargetZoom::PanelSidePx(const double uiScale)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// The panel rectangle in canvas px: one gap left of the radar, bottom on the HUD margin; invalid for bad input
+// The panel's on-screen side in whole px: the full-quality capture side of the panel side; 0 for a bad scale
+double SOLTargetZoom::PanelScreenSidePx(const double uiScale)
+{
+    const double sidePx = PanelSidePx(uiScale);
+    return sidePx > 0.0 ? static_cast<double>(CaptureSidePx(sidePx, 1.0)) : 0.0;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The panel rectangle in canvas px: one gap above the radar's avoid box, right edge on the HUD margin (the radar's
+// right edge), every edge on a whole pixel; invalid for bad input
 FBox2D SOLTargetZoom::PanelRect(const double canvasWidthPx, const double canvasHeightPx, const double uiScale)
 {
     if (!ZoomMathIsPositive(canvasWidthPx) || !ZoomMathIsPositive(canvasHeightPx) || !ZoomMathIsPositive(uiScale))
     {
         return FBox2D(ForceInit);
     }
+    const FBox2D radar = SOLRadar::ScreenLayout(static_cast<float>(canvasWidthPx), static_cast<float>(canvasHeightPx),
+        static_cast<float>(uiScale)).AvoidBox;
+    if (!radar.bIsValid)
+    {
+        return FBox2D(ForceInit);
+    }
     const double sidePx = PanelSidePx(uiScale);
-    const double marginPx = static_cast<double>(SOL::HudGeometry::HUD_MARGIN_PX) * uiScale;
-    const double gapPx = SOL::TargetZoom::PANEL_GAP_PX * uiScale;
-    const double radarLeftPx = canvasWidthPx - marginPx - sidePx;
-    const double maxX = radarLeftPx - gapPx;
-    const double maxY = canvasHeightPx - marginPx;
-    return FBox2D(FVector2D(maxX - sidePx, maxY - sidePx), FVector2D(maxX, maxY));
+    const double screenSidePx = PanelScreenSidePx(uiScale);
+    const double maxX = canvasWidthPx - static_cast<double>(SOL::HudGeometry::HUD_MARGIN_PX) * uiScale;
+    const double maxY = radar.Min.Y - SOL::TargetZoom::PANEL_GAP_PX * uiScale;
+
+    // Every edge on whole device pixels with the capture's side (Slate snaps each corner of the picture's brush to a
+    // pixel; the capture maps 1:1 onto the panel): the right edge rounds left (it stays on the radar's right edge, less
+    // under a pixel), the top, from the unrounded side, rounds down the screen (away from the cards above by under a
+    // pixel); the side's rounding goes to the left and bottom edges
+    const double snapPx = SOL::TargetZoom::PANEL_SNAP_TOLERANCE_PX;
+    const double rightPx = FMath::FloorToDouble(maxX + snapPx);
+    const double topPx = FMath::CeilToDouble(maxY - sidePx - snapPx);
+    return FBox2D(FVector2D(rightPx - screenSidePx, topPx), FVector2D(rightPx, topPx + screenSidePx));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The clearance between two rects in px: the widest gap along x or y (negative by the overlap depth), NaN if invalid
+double SOLTargetZoom::RectClearancePx(const FBox2D& a, const FBox2D& b)
+{
+    if (!a.bIsValid || !b.bIsValid)
+    {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double gapX = FMath::Max(b.Min.X - a.Max.X, a.Min.X - b.Max.X);
+    const double gapY = FMath::Max(b.Min.Y - a.Max.Y, a.Min.Y - b.Max.Y);
+    return FMath::Max(gapX, gapY);
 }
 
 //////////////////////////////////////////////////////////////////////////

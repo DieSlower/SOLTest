@@ -41,6 +41,16 @@ struct FSOLRadarStyle
     bool bLarge = false;        // The selected target: a larger blip, a highlight ring and its name
 };
 
+// Where the hologram radar sits on the HUD canvas (bottom right, canvas px): the scope centre, the range label's top
+// left and the lane-label avoid box (the scope with its upward stems and the label). Shared by the HUD's radar draw and
+// the target zoom panel's layout, which stands on that box (SDD 56 4.2)
+struct FSOLRadarScreenLayout
+{
+    FVector2D Center = FVector2D::ZeroVector;       // The scope's centre (canvas px)
+    FVector2D LabelPos = FVector2D::ZeroVector;     // The range label's top left (canvas px)
+    FBox2D AvoidBox = FBox2D(ForceInit);            // The scope, its upward stems and the label; invalid for bad input
+};
+
 namespace SOLRadar
 {
     constexpr double MaxRangeM = 149597870700.0;            // 1 AU: the manual zoom ceiling (not a power of ten)
@@ -66,6 +76,11 @@ namespace SOLRadar
 
     // Returns the AUTO range: AUTO_RANGE_TARGETED_M if a target is selected, else AUTO_RANGE_M
     SOLTEST_API double AutoRangeM(bool bHasSelectedTarget);
+
+    // Returns the radar's place on a canvas at a UI scale: right edge on the HUD margin, the range label's bottom on
+    // the bottom margin, below the scope the longest downward stem plus half a selected blip; everything in px
+    // proportional to the UI scale. A non-positive or non-finite size or scale gives the default (an invalid avoid box)
+    SOLTEST_API FSOLRadarScreenLayout ScreenLayout(float canvasWidthPx, float canvasHeightPx, float uiScale);
 
     // Steps a manual range to the next power of ten (SDD 36 D6): a range within ZOOM_SNAP_RELATIVE_TOLERANCE of a
     // power steps one decade, any other range snaps to the nearest power below (in) or above (out); clamped to

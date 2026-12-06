@@ -18,6 +18,7 @@ class ASOLFlightHud;
 class ASOLShipPawn;
 class ASOLTargetZoomCapture;
 class USOLBodyRegistrySubsystem;
+class USOLCombatSubsystem;
 class USOLInteractionSubsystem;
 class USOLJumpSubsystem;
 class USOLMenuSubsystem;
@@ -28,17 +29,21 @@ class USOLTargetingSubsystem;
 /**
  * Verification-only smoke of the target zoom's HUD panel (-SOLSmokeTargetZoom -SOLZoomHud, SDD 56 4.2 and 4.10, part
  * 56g). Runs the real HUD and capture actor at the window's resolution: no panel without a target; on selecting Earth
- * the panel rect equals SOLTargetZoom::PanelRect (and the SDD table at 1280x720, 1920x1080 and 2560x1440), the frame's
- * card rect equals it, the frame draws alone until a capture of the target exists, then the picture (opacity = the
- * frame's fill fade), the 0.2 s draw-in, no backing behind the opaque picture; the panel is clear of the speed card
- * and the radar at the automatic UI scale (height / 720, SDD 8 Amendment 4); the picture on screen (a UI screenshot)
- * against the display read-back of the same composite (a copy of the panel MID with OutputLinear 0, no capture in
- * between); a switch to the Moon replays the draw-in and shows the Moon's picture on the switch frame, never the
- * Earth's; on clearing, the picture fades out with the frame over 0.2 s, and nothing stale shows after; a re-select
- * during the draw-out keeps the picture (no pop); absent on the map, in the pause menu, with the HUD hidden and in
- * the jump warp, and back after each (after the warp, which clears the target, once reselected). One CHECK line per
- * check, a SUMMARY line, then quit. Settings are changed only as pending values and reverted, never applied. A
- * -ResX / -ResY larger than the desktop is set past it (the window size limit lifted, as the profile smokes do).
+ * the panel rect equals SOLTargetZoom::PanelRect (and the SDD table at 1280x720, 1920x1080, 2560x1440, 3840x2160 and
+ * 1600x900), on whole pixels with the capture's side, the frame's card rect equals it, the frame draws alone until a
+ * capture of the target exists, then the picture (opacity = the frame's fill fade), the 0.2 s draw-in, no backing
+ * behind the opaque picture; the panel stands one gap above the radar's avoid box (as drawn, equal to
+ * SOLRadar::ScreenLayout) at the automatic UI scale (height / 720, SDD 8 Amendment 4); the picture on screen (a UI
+ * screenshot) against the display read-back of the same composite (a copy of the panel MID with OutputLinear 0, no
+ * capture in between); a switch to the Moon replays the draw-in and shows the Moon's picture on the switch frame,
+ * never the Earth's; on clearing, the picture fades out with the frame over 0.2 s, and nothing stale shows after; a
+ * re-select during the draw-out keeps the picture (no pop); absent on the map, in the pause menu, with the HUD hidden
+ * and in the jump warp, and back after each (after the warp, which clears the target, once reselected); last (part
+ * 56g-2b), with a dropped target's five-line info card open, the panel's clearance to the speed, target and info
+ * cards, the radar box and the reticle from the rects the HUD drew (none overlapped, the info card at least 2 UI px
+ * clear, each logged). One CHECK line per check, a SUMMARY line, then quit. Settings are changed only as pending
+ * values and reverted, never applied. A -ResX / -ResY larger than the desktop is set past it (the window size limit
+ * lifted, as the profile smokes do).
  */
 class SOLTEST_API FSOLTargetZoomHudSmoke
 {
@@ -62,7 +67,7 @@ private:
     enum class EStep : uint8
     {
         Settle, NoTarget, Select, Compare, Switch, Clear, Reselect, RedrawIn, MapOpen, MapClosed, MenuOpen,
-        MenuClosed, HudHidden, HudShown, Warp, WarpEnd, WarpReselect, Done
+        MenuClosed, HudHidden, HudShown, Warp, WarpEnd, WarpReselect, Layout, Done
     };
 
     // Caches the HUD, the capture actor and the subsystems, teleports sunward of Earth and pins the capture preset
@@ -94,6 +99,11 @@ private:
     // reverses and the picture never drops out; true when done
     bool RunRedrawIn();
 
+    // One frame of the layout step: with a dropped target's five-line info card open, the panel clears every HUD card,
+    // the radar box and the reticle (clearances from the rects the HUD drew), then the optional screenshot; true when
+    // done
+    bool RunLayout();
+
     // Whether the capture's render targets hold a body's capture
     bool IsHeldBody(int32 bodyIndex) const;
 
@@ -122,6 +132,7 @@ private:
     TWeakObjectPtr<USOLMenuSubsystem> mMenu;
     TWeakObjectPtr<USOLInteractionSubsystem> mInteraction;
     TWeakObjectPtr<USOLJumpSubsystem> mJump;
+    TWeakObjectPtr<USOLCombatSubsystem> mCombat;
     TStrongObjectPtr<UTextureRenderTarget2D> mReadTarget;       // The composite drawn by the smoke (FP16)
     TStrongObjectPtr<UMaterialInstanceDynamic> mReadMaterial;   // A copy of the panel MID, OutputLinear 0
 
@@ -150,6 +161,8 @@ private:
     float mProgressBefore = -1.0f;          // Redraw: the frame's progress on the last draw-out frame before
     bool mIsRedrawSelected = false;         // Redraw: the target was re-selected
     bool mWasRedrawDropout = false;         // Redraw: a visible frame without the picture after the re-select
+    bool mIsLayoutJudged = false;           // Layout: the clearances were checked (the screenshot may follow)
+    int32 mLayoutJudgedFrame = 0;           // Layout: step frame of that check
     int32 mCompareTries = 0;                // Compare: screenshots retried because a capture came in between
     bool mIsShotRequested = false;          // Compare: a UI screenshot was requested
     bool mHasShot = false;                  // Compare: the screenshot arrived

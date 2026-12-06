@@ -42,7 +42,7 @@ fractions, 1e-6 absolute on pixel values, exact on strings, integers and flags, 
 | `SOL::TargetZoom::MAX_OCCLUDERS` | 4 (hard limit) | SDD 56 4.5.4 |
 | `SOL::TargetZoom::MAX_TARGET_FRACTION` | 1.0e6 | SDD 56 4.3, 56b review |
 | `SOL::HUD_DURATION_UNKNOWN_S` | 1.0e12 (moved from `SOLHudFormat.cpp`, shared) | SDD 56 4.8, 56b review |
-| `SOL::TargetZoom::PANEL_GAP_PX` | 16.0 | SDD 56 4.2, Q2 |
+| `SOL::TargetZoom::PANEL_GAP_PX` | 14.0 (16 until part 56g-2b) | SDD 56 4.2, Q2 |
 | `SOL::HudGeometry::HUD_MARGIN_PX` | 16.0 (moved from `SOLFlightHud.cpp`) | SDD 56 4.12 |
 | `SOL::TargetZoom::CAPTURE_MIN_SIDE_PX` | 32 | SDD 56 4.9 |
 | `SOL::TargetZoom::CAPTURE_SCALE_BY_QUALITY[]` | {0.5, 0.75, 1.0, 1.0, 1.0} (5 entries, checked at compile time) | Q15 |
@@ -124,6 +124,7 @@ namespace SOLTargetZoom
     void AppendTargetTitle(FString& outText, FStringView name, FStringView typeName);
     void AppendTimeToTarget(FString& outText, const FSOLZoomClosing& closing);
     double PanelSidePx(double uiScale);
+    double PanelScreenSidePx(double uiScale);
     FBox2D PanelRect(double canvasWidthPx, double canvasHeightPx, double uiScale);
     int32 CaptureSidePx(double panelSidePx, double scale);
     double CaptureScale(int32 qualityPreset);
@@ -290,14 +291,22 @@ EdgeDistancePx + RadiusPx` (`gamma` the body centre's angle off the line of sigh
 - 56b review: at most 10 decimals, so far under `MIN_FOV_DEG` the text stays short: 1e-12 "0.0000000036 arcsec"; 1e-300
   at most 32 characters, ending in " arcsec".
 
-**Z9. `PanelLayout`** (`PanelSidePx`, `PanelRect`; Q2)
+**Z9. `PanelLayout`** (`PanelSidePx`, `PanelScreenSidePx`, `PanelRect`; Q2)
 - `PanelSidePx`: 1.0 gives 210; 1.5 315; 2.0 420; 4.0 840; 0.75 157.5; 0, negative, NaN give 0. Equals
   `2 x SOL::HudGeometry::RADAR_RADIUS_PX x s`.
-- `PanelRect` (Min, Max), 1e-6 absolute: (1920, 1080, 1.5) (1242, 741)-(1557, 1056); (1280, 720, 1.0) (828, 494)-(1038,
-  704); (2560, 1440, 2.0) (1656, 988)-(2076, 1408); (3840, 2160, 2.0) (2936, 1708)-(3356, 2128); (1920, 1080, 0.75)
-  (1581, 910.5)-(1738.5, 1068); (1280, 720, 2.0) (376, 268)-(796, 688).
-- Every valid rect is square with side `PanelSidePx(s)`, its right edge `PANEL_GAP_PX x s` left of the radar's left
-  edge (`W - HUD_MARGIN_PX x s - 2 RADAR_RADIUS_PX x s`) and its bottom at `H - HUD_MARGIN_PX x s`.
+- `PanelScreenSidePx` (part 56g-2b): the panel's on-screen side, `CaptureSidePx(PanelSidePx(s), 1)` =
+  `floor(PanelSidePx(s) + 0.5)`, so the full-quality capture maps 1:1 onto the panel; 0 for a bad scale.
+- `PanelRect` (Min, Max), 1e-6 absolute (rewritten in part 56g-2b, the panel directly above the radar, gap 14, at s =
+  `UiScaleForHeight(H)` = H / 720): (1280, 720) (1054, 230)-(1264, 440); (1920, 1080) (1581, 345)-(1896, 660); (2560,
+  1440) (2108, 459)-(2528, 879); (3840, 2160) (3162, 689)-(3792, 1319); (1440, 1080) (1101, 345)-(1416, 660); (960,
+  540) (790, 173)-(948, 331); (1600, 900) (1317, 287)-(1580, 550); (1680, 1050) (1350, 335)-(1656, 641).
+- Every valid rect is square with side `PanelScreenSidePx(s)` and all four edges on whole pixels. Its right edge is
+  `floor(W - HUD_MARGIN_PX x s + 1e-3)` (on the radar's right edge, less under a pixel); its top is
+  `ceil(RadarTop - PANEL_GAP_PX x s - PanelSidePx(s) - 1e-3)` with `RadarTop` the top of the radar's avoid box
+  (`SOLRadar::ScreenLayout`, `H - 266.5 s`): x rounds left, y rounds down the screen (away from the cards above). The
+  side's rounding goes to the left and bottom edges, so the gap down to the radar's avoid box is `PANEL_GAP_PX x s`
+  less under 1.5 px or plus under 0.5 px (exactly less under one pixel where the side is whole, as at the four 16:9
+  sizes).
 - Invalid (an invalid `FBox2D`, `bIsValid` false): width or height 0, negative, NaN; scale 0, negative, NaN.
 
 **Z10. `CaptureSize`** (`CaptureSidePx`, `CaptureScale`, `CaptureRateHz`; Q15)

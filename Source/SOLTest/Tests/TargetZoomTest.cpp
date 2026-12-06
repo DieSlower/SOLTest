@@ -7,7 +7,9 @@
 #include "Menu/SOLSettingsRules.h"
 #include "SOLConstants.h"
 #include "TargetZoom/SOLTargetZoomMath.h"
+#include "UI/SOLHoloMenuMath.h"
 #include "UI/SOLHudFormat.h"
+#include "UI/SOLRadarLayout.h"
 
 #include "Misc/AutomationTest.h"
 
@@ -1147,8 +1149,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLTargetZoomPanelLayoutTest, "SOLTest.TargetZ
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// Z9: the panel is a square the radar's size, left of the radar by the panel gap and on the HUD's bottom margin, at
-// every UI scale; bad canvas sizes or scales give an invalid box
+// Z9: the panel is a square the radar's size rounded to the capture's whole-pixel side, directly above the radar's
+// avoid box by the panel gap with its right edge on the HUD margin, every edge on a whole pixel, at every supported
+// canvas; bad canvas sizes or scales give an invalid box
 bool FSOLTargetZoomPanelLayoutTest::RunTest(const FString& /*parameters*/)
 {
     using namespace SOLTargetZoom;
@@ -1174,31 +1177,39 @@ bool FSOLTargetZoomPanelLayoutTest::RunTest(const FString& /*parameters*/)
     for (const double scale : badScales)
     {
         TZoomExpectExact(*this, FString::Printf(TEXT("side at scale %g: 0"), scale), PanelSidePx(scale), 0.0);
+        TZoomExpectExact(*this, FString::Printf(TEXT("screen side at scale %g: 0"), scale), PanelScreenSidePx(scale),
+            0.0);
     }
 
-    // Panel rectangles
+    // Panel rectangles at the automatic UI scale (height / 720, SDD 8 Amendment 4, as the HUD computes it): the radar's
+    // avoid box top at H - 266.5 s less the 14 s gap (SDD 56 4.2, part 56g-2b), so unsnapped (W - 226 s, H - 490.5 s)-
+    // (W - 16 s, H - 280.5 s); every edge on a whole device pixel with the side floor(210 s + 0.5) (the full-quality
+    // capture side): the right edge rounds left, the top (from the unrounded side) rounds down the screen. Rows at 540,
+    // 900 and 1050 have a side with a .5 / .25 fraction (157.5 -> 158, 262.5 -> 263, 306.25 -> 306)
     struct FSOLTZoomRectRow
     {
         double WidthPx;
         double HeightPx;
-        double Scale;
         double MinX;
         double MinY;
         double MaxX;
         double MaxY;
     };
     const FSOLTZoomRectRow rects[] = {
-        {1920.0, 1080.0, 1.5, 1242.0, 741.0, 1557.0, 1056.0},
-        {1280.0, 720.0, 1.0, 828.0, 494.0, 1038.0, 704.0},
-        {2560.0, 1440.0, 2.0, 1656.0, 988.0, 2076.0, 1408.0},
-        {3840.0, 2160.0, 2.0, 2936.0, 1708.0, 3356.0, 2128.0},
-        {1920.0, 1080.0, 0.75, 1581.0, 910.5, 1738.5, 1068.0},
-        {1280.0, 720.0, 2.0, 376.0, 268.0, 796.0, 688.0},
+        {1280.0, 720.0, 1054.0, 230.0, 1264.0, 440.0},
+        {1920.0, 1080.0, 1581.0, 345.0, 1896.0, 660.0},
+        {2560.0, 1440.0, 2108.0, 459.0, 2528.0, 879.0},
+        {3840.0, 2160.0, 3162.0, 689.0, 3792.0, 1319.0},
+        {1440.0, 1080.0, 1101.0, 345.0, 1416.0, 660.0},
+        {960.0, 540.0, 790.0, 173.0, 948.0, 331.0},
+        {1600.0, 900.0, 1317.0, 287.0, 1580.0, 550.0},
+        {1680.0, 1050.0, 1350.0, 335.0, 1656.0, 641.0},
     };
     for (const FSOLTZoomRectRow& row : rects)
     {
-        const FBox2D box = PanelRect(row.WidthPx, row.HeightPx, row.Scale);
-        const FString label = FString::Printf(TEXT("rect %gx%g at %g %s"), row.WidthPx, row.HeightPx, row.Scale,
+        const double scale = static_cast<double>(SOLHoloMenu::UiScaleForHeight(static_cast<float>(row.HeightPx)));
+        const FBox2D box = PanelRect(row.WidthPx, row.HeightPx, scale);
+        const FString label = FString::Printf(TEXT("rect %gx%g at %g %s"), row.WidthPx, row.HeightPx, scale,
             *TZoomBoxText(box));
         TestTrue(label + TEXT(": valid"), box.bIsValid != 0);
         TZoomExpectAbs(*this, label + TEXT(": min x"), box.Min.X, row.MinX, TZOOM_PX_TOL);
@@ -1206,15 +1217,36 @@ bool FSOLTargetZoomPanelLayoutTest::RunTest(const FString& /*parameters*/)
         TZoomExpectAbs(*this, label + TEXT(": max x"), box.Max.X, row.MaxX, TZOOM_PX_TOL);
         TZoomExpectAbs(*this, label + TEXT(": max y"), box.Max.Y, row.MaxY, TZOOM_PX_TOL);
 
-        // Square, gap to the radar's left edge, bottom on the margin
-        const double side = PanelSidePx(row.Scale);
-        const double radarLeft = row.WidthPx - marginPx * row.Scale - 2.0 * radarRadiusPx * row.Scale;
-        TZoomExpectAbs(*this, label + TEXT(": width is the side"), box.Max.X - box.Min.X, side, TZOOM_PX_TOL);
-        TZoomExpectAbs(*this, label + TEXT(": height is the side"), box.Max.Y - box.Min.Y, side, TZOOM_PX_TOL);
-        TZoomExpectAbs(*this, label + TEXT(": right edge one gap left of the radar"), box.Max.X,
-            radarLeft - gapPx * row.Scale, TZOOM_PX_TOL);
-        TZoomExpectAbs(*this, label + TEXT(": bottom on the margin"), box.Max.Y, row.HeightPx - marginPx * row.Scale,
-            TZOOM_PX_TOL);
+        // Square with the capture's whole-pixel side, every edge on a whole pixel, the right edge on the margin (the
+        // radar's right edge) less under a pixel, the bottom the gap above the radar's avoid box less up to 1.5 px or
+        // plus up to 0.5 px (the top's snap plus the side's rounding), on screen
+        const double side = PanelSidePx(scale);
+        const double screenSide = PanelScreenSidePx(scale);
+        const FBox2D radar = SOLRadar::ScreenLayout(static_cast<float>(row.WidthPx), static_cast<float>(row.HeightPx),
+            static_cast<float>(scale)).AvoidBox;
+        TZoomExpectExact(*this, label + TEXT(": the screen side is the full-quality capture side"), screenSide,
+            static_cast<double>(CaptureSidePx(side, 1.0)));
+        TestTrue(label + TEXT(": the screen side is the side rounded half up"), screenSide == FMath::FloorToDouble(
+            side + 0.5));
+        TZoomExpectExact(*this, label + TEXT(": width is the screen side"), box.Max.X - box.Min.X, screenSide);
+        TZoomExpectExact(*this, label + TEXT(": height is the screen side"), box.Max.Y - box.Min.Y, screenSide);
+        TestTrue(label + TEXT(": every edge on a whole pixel"), box.Min.X == FMath::RoundToDouble(box.Min.X)
+            && box.Min.Y == FMath::RoundToDouble(box.Min.Y) && box.Max.X == FMath::RoundToDouble(box.Max.X)
+            && box.Max.Y == FMath::RoundToDouble(box.Max.Y));
+        const double rightSnapPx = row.WidthPx - marginPx * scale - box.Max.X;
+        TestTrue(FString::Printf(TEXT("%s: right edge on the margin less %g px of snap (< 1)"), *label, rightSnapPx),
+            rightSnapPx >= 0.0 && rightSnapPx < 1.0);
+        TestTrue(label + TEXT(": right edge within a pixel of the radar's"), box.Max.X <= radar.Max.X
+            && box.Max.X > radar.Max.X - 1.0);
+        const double belowGapPx = radar.Min.Y - box.Max.Y;
+        TestTrue(FString::Printf(TEXT("%s: gap above the radar box %g px, the gap less under 1.5 px or plus under 0.5"),
+            *label, belowGapPx), belowGapPx < gapPx * scale + 0.5 && belowGapPx > gapPx * scale - 1.5);
+        TestTrue(label + TEXT(": the top is the unrounded top rounded down the screen (under a pixel)"),
+            box.Min.Y >= radar.Min.Y - gapPx * scale - side - TZOOM_PX_TOL
+            && box.Min.Y < radar.Min.Y - gapPx * scale - side + 1.0);
+        TestTrue(label + TEXT(": on screen"), box.Min.X >= 0.0 && box.Min.Y >= 0.0);
+        TestTrue(label + TEXT(": the side is the radar's diameter"), FMath::IsNearlyEqual(side,
+            2.0 * radarRadiusPx * scale, TZOOM_PX_TOL));
     }
 
     // Invalid canvas size or scale
@@ -1516,7 +1548,7 @@ bool FSOLTargetZoomConstantsTest::RunTest(const FString& /*parameters*/)
     TZoomExpectExact(*this, TEXT("STAR_MAX_MAGNIFICATION"),
         static_cast<double>(SOL::TargetZoom::STAR_MAX_MAGNIFICATION), 2.0);
     TestEqual(TEXT("MAX_OCCLUDERS"), static_cast<int32>(SOL::TargetZoom::MAX_OCCLUDERS), 4);
-    TZoomExpectExact(*this, TEXT("PANEL_GAP_PX"), static_cast<double>(SOL::TargetZoom::PANEL_GAP_PX), 16.0);
+    TZoomExpectExact(*this, TEXT("PANEL_GAP_PX"), static_cast<double>(SOL::TargetZoom::PANEL_GAP_PX), 14.0);
     TZoomExpectExact(*this, TEXT("HUD_MARGIN_PX"), static_cast<double>(SOL::HudGeometry::HUD_MARGIN_PX), 16.0);
     TestEqual(TEXT("CAPTURE_MIN_SIDE_PX"), static_cast<int32>(SOL::TargetZoom::CAPTURE_MIN_SIDE_PX), 32);
     TestEqual(TEXT("TARGET_ZOOM_CVAR"), FString(SOL::TargetZoom::TARGET_ZOOM_CVAR), FString(TEXT("sol.TargetZoom")));

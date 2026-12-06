@@ -144,8 +144,20 @@ namespace SOLTargetZoom
     // The panel side in px at a UI scale
     SOLTEST_API double PanelSidePx(double uiScale);
 
-    // The panel rectangle in canvas px, left of the radar at the bottom right
+    // The panel's on-screen side in whole px at a UI scale: the full-quality capture side, CaptureSidePx(PanelSidePx,
+    // 1), so the picture maps 1:1 onto the capture; 0 for a bad scale
+    SOLTEST_API double PanelScreenSidePx(double uiScale);
+
+    // The panel rectangle in canvas px, all four edges on whole device pixels, PanelScreenSidePx square: directly above
+    // the radar's avoid box (SOLRadar::ScreenLayout) by PANEL_GAP_PX x the UI scale with its right edge on the HUD
+    // margin; the right edge rounds left onto a whole pixel (anchor x), the top from the unrounded side rounds down the
+    // screen (anchor y, away from the cards above), so the gap to the radar is PANEL_GAP_PX x s less up to 1.5 px or
+    // plus up to 0.5 px (SDD 56 4.2)
     SOLTEST_API FBox2D PanelRect(double canvasWidthPx, double canvasHeightPx, double uiScale);
+
+    // The clearance between two rects in px: the widest gap between them along x or y, 0 when they touch, negative by
+    // the overlap depth when they overlap; NaN when either is invalid
+    SOLTEST_API double RectClearancePx(const FBox2D& a, const FBox2D& b);
 
     // Whether the HUD panel is live (its frame opens or stays open): the flight HUD draws, the map is closed, the
     // overlay is on and a target is selected (SDD 56 4.10, Q3). The HUD calls it only after its flight-view early

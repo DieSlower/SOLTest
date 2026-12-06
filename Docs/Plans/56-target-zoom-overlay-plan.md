@@ -6,7 +6,7 @@
 [`SDDs/56-target-zoom-overlay.md`](../SDDs/56-target-zoom-overlay.md). Test-first contract:
 [`56-target-zoom-overlay-contract.md`](56-target-zoom-overlay-contract.md).
 Status: **drafted 2026-12-02** from the user's D1-D8 (D3a / D4a amended the same day: minimum FOV 0.00001 degrees, FOV
-readout). **All open questions are resolved (SDD 56 section 12, 2026-12-02, user-approved)**: Q1 = NPC path built now with a smoke-only selection hook, Q2 = panel left of the radar bottom-aligned, Q16 = the cost gates, Q5 = part 56j in scope, the rest as recommended. **Part 56c is a go / no-go gate: on a fail, STOP and report
+readout). **All open questions are resolved (SDD 56 section 12, 2026-12-02, user-approved)**: Q1 = NPC path built now with a smoke-only selection hook, Q2 = panel left of the radar bottom-aligned (moved directly above the radar, gap 14, in part 56g-2b), Q16 = the cost gates, Q5 = part 56j in scope, the rest as recommended. **Part 56c is a go / no-go gate: on a fail, STOP and report
 to the user; nothing after it is built.**
 **Persistence: none planned.** `SAVE_VERSION` 13 and `KEY_BINDING_LAYOUT_VERSION` 10 stay (D2: no key, no setting). A
 part that finds it needs a saved value stops and reports; a schema change needs the user's approval.
@@ -441,8 +441,8 @@ Agent: `sonnet`, medium (one class, existing kit).
 - Resolved by the user (D1-D3, 2026-12-04, applied in the review fixes below): the frame keeps the D15 corner ticks
   (SDD 4.2 no longer says "cut corners"); a target change replays the 0.2 s draw-in and on clear the picture fades out
   with the frame over 0.2 s; the frame (pad, anim, backing) follows the hologram menu strength, the picture's effects
-  the HUD effects slider. Still open (another agent prepares a visual): HudScale 2 overlaps the speed card at all three
-  sizes, not only at 720 px; the layout math and the panel rect are unchanged.
+  the HUD effects slider. (Closed: the HudScale 2 overlap with the speed card went with the setting in 56g-2a, and
+  56g-2b moved the panel above the radar.)
 - Not exercised: the split picture (near pass, occluder discs) through the Slate brush on screen (TECH_DEBT);
   `sol.HudRenderer 0` (Canvas fallback: no panel at all, TECH_DEBT); the degenerate render-distance path (unit-tested
   rule only); `sol.TargetZoom 0` at runtime (56k; open question under 56h).
@@ -582,6 +582,84 @@ Amendment 4.
     assertions failed), then restored byte-exact (MD5 checked).
   - Results: HudScale + HudSymbols + HoloMenu + SettingsModel + SettingsRules + TargetZoom 214 / 214; full suite
     2288 / 2288; `-SOLSmokeHoloMenu` 87 / 87; settings files MD5-checked and restored after every run.
+
+### 56g-2b: panel directly above the radar (2026-12-05, built, smoked and documented, not committed)
+
+User decisions (grill-me, 2026-12-05): placement D, the panel directly above the radar at full size (210 s, s = H /
+720), right edge on the HUD margin, PANEL_GAP_PX 16 s above the radar's avoid box; zero overlap with the speed card,
+the radar box, the target card, the info card (up to five lines), lane labels (avoid box kept) and the reticle, proved
+by the smoke at 720p, 1080p, 1440p and 4K; the old left-of-radar formula deleted. Gap rule: only if the five-line info
+card overlaps, lower the gap by the fewest whole UI px for at least 2 UI px of clearance (at most 8 s, else ask).
+
+- Code: `SOLRadar::ScreenLayout` / `FSOLRadarScreenLayout` (UI/SOLRadarLayout, pure: centre, label, avoid box), used by
+  `ASOLFlightHud::DrawRadar` (unchanged geometry; the box is recorded as `GetLastRadarAvoidBox` for the smoke);
+  `SOL::HudGeometry::HUD_LINE_SMALL_PX` moved from the HUD's file-local constants; `SOLTargetZoom::PanelRect` stands on
+  the avoid box and snaps its top left to whole device pixels (x rounds left, y rounds down the screen, away from the
+  cards above; the review fixes below put all four edges on whole pixels, `PANEL_SNAP_TOLERANCE_PX` 1e-3 for the radar's float maths); `SOLTargetZoom::RectClearancePx`. Smoke: a `Layout` step after the warp reselect drops a target
+  away from Earth, opens its five-line info card and checks the panel's clearance to every rect the HUD drew (CHECK and
+  CLEARANCE lines); `-SOLZoomPanelDump` now saves that view; the speed-card and radar-left checks replaced by "radar box
+  as drawn = ScreenLayout" and "one gap above, right edges aligned (under a pixel of snap)"; SDD table rows at four sizes.
+- Measured: the small font's StrLen height is 15 px at s = 1, so the five-line info card ends at 227 s; at 16 s gap the
+  panel top is 227.5 s: +0.5 s clearance, no overlap, so the gap rule did not fire and PANEL_GAP_PX stayed 16 (the
+  user then chose 14 s: see the review fixes below). Snap: unsnapped, the 720p on-screen compare failed (mean 0.022, p99
+  0.23: Slate snaps the picture's brush to whole pixels, half a pixel off the recorded rect); snapped, it passes.
+- Rects at gap 16 (device px, superseded by the review fixes): 1280x720 (1054, 228)-(1264, 438); 1920x1080 (1581, 342)-(1896, 657); 2560x1440 (2108, 455)-(2528,
+  875); 3840x2160 (3162, 683)-(3792, 1313). Clearances from the smoke (px / UI px): info card 1.0 / 1.0, 1.5 / 1.0, 1.0 /
+  0.5, 2.0 / 0.667; radar box 15.5 / 15.5, 23.25 / 15.5, 32 / 16, 47.5 / 15.833; target card 153 / 153, 229.5 / 153,
+  305 / 152.5, 458 / 152.667; speed card 790 UI px; reticle 396 UI px at every size.
+- Tests: `SOLTest.RadarLayout.ScreenLayout`, `SOLTest.TargetZoomHud.RectClearance`, `SOLTest.TargetZoomHud.
+  PanelClearance` and the rewritten `SOLTest.TargetZoom.PanelLayout` rows, written by this agent (not a separate author)
+  before the bodies (stubs), run red on values (4 failing), then green; the snapped rows were changed first and run red
+  (2 failing) before the snap. Test-after: the smoke's Layout step (measured once on the old layout first). Results:
+  TargetZoom + RadarLayout + HudSymbols + HudPanels 132 / 132; `-SOLSmokeTargetZoom -SOLZoomHud` 48 / 48 at all four
+  sizes (on screen mean 0.0008-0.0012, p99 0.0039-0.0157; `DrawTargetZoom` 0.0033-0.0040 ms mean).
+- Seen in the screenshots (reported, not fixed): the info card's bottom ticks sit 1-2 px above the panel's top ticks,
+  so the two frames read as touching; the selected target's world bracket and distance label can fall on the panel or in
+  the gap above the radar when the target is on screen there (world-anchored, not in the zero-overlap list).
+- Docs: SDD 56 (4.2 rule, table and measured clearances, D1 note, 4.11 as built, risks, change log), ARCHITECTURE (the
+  panel's place and the smoke), this block. TECH_DEBT had no entry on the old overlap (nothing removed, nothing added).
+  GAME_MECHANICS and the in-game help do not describe the panel position (grep), so no change.
+- Verification on the final build (settings files MD5-checked and restored after every run): full suite 2291 / 2291
+  (one passed with a warning); the 56e smoke 67 / 67; `-SOLZoomNpc` 43 / 43; `-SOLSmokeHud` 45 / 45; `-SOLSmokeHoloMenu`
+  87 / 87; `-SOLSmokeHoloMenuProfile` 1920x1080 15 / 15 checks (7 NOBASE: the baseline is 1280x720): gpu_ui P0 0.117,
+  P1 0.189, P2 0.246, P3 0.253, P4 0.167, P5 0.109, P6 0.117 ms; cpu_total P0 0.275, P1 0.344, P2 0.468, P3 0.488, P4
+  0.922, P5 0.268, P6 0.272 ms (P0 / P5 / P6 match the 56g-2a 1080 drift check, 0.116 / 0.109 / 0.119).
+- Review (adversarial, main session) and user decision (2026-12-05): gap 14; keep the pixel snap; the selected target's
+  bracket and label stay world-anchored. A hint menu replacing the long key-hint line and moving the info card up is a
+  separate later feature (out of scope here).
+
+#### 56g-2b review fixes (2026-12-06, built and verified, not committed)
+
+- R1 gap 14: `PANEL_GAP_PX` 14 and every pin (constants test, `PanelLayout` rows, `PanelClearance` info clearances 3.0 /
+  4.5 / 5.0 / 8.0 px, the smoke's table, contract Z9 and the constants row, SDD 4.2 and 4.12), recomputed by a float32
+  sweep of every height 540..4320 (scratch script, deleted): the info card clears the panel by at least 2.50 UI px
+  (2.5 UI px exactly where the unrounded top is already whole, e.g. 1440; the "2.59" figure quoted before did not
+  reproduce).
+- R2 whole-pixel side: `SOLTargetZoom::PanelScreenSidePx` = `CaptureSidePx(PanelSidePx(s), 1)` (one function for the
+  capture and the panel); `PanelRect` puts all four edges on whole pixels: right edge `floor(W - 16 s + 1e-3)` (the
+  anchor in x, on the radar's right edge less under a pixel), top `ceil(RadarTop - 14 s - 210 s - 1e-3)` (the anchor in
+  y, from the unrounded side, so the info card's clearance is not touched); the side's rounding goes to the left and
+  bottom edges, so the radar gap is 14 s less under 1.5 px or plus under 0.5 px (sweep: -1.475..+0.475; unchanged at
+  the four 16:9 sizes, whose sides are whole). Rows added at 1600x900 (1317, 287)-(1580, 550), 1680x1050 (1350,
+  335)-(1656, 641); 960x540 is (790, 173)-(948, 331). The smoke checks integer edges and capture side == drawn side and
+  has a 1600x900 table row. Baseline before the fix at 1600x900: 47 / 47, on-screen compare mean 0.0010 p99 0.0039
+  (the compare's 15 px inset cannot see a one-pixel size difference, so the rect checks carry the fix).
+- R3: the smoke's `Layout` step requires at least 2 UI px to the info card, at least 0 to the rest, and logs the
+  minimum of the others; `PanelClearance` uses `HUD_LINE_SMALL_PX` and asserts the 2 UI px floor; still re-typed there:
+  the small font's height 15 (smoke-measured), the Medium pitch 20 and the target card width 250 (file-local in the HUD).
+- R5: `mLastRadarAvoidBox` reset at the top of `DrawHUD`; lines over 120 columns wrapped; trailing comments on
+  `FSOLRadarScreenLayout`; wording. Honest limits written into SDD 4.11: the "radar box = ScreenLayout" and "panel rect
+  = PanelRect" checks compare the same function on the same inputs (they only catch a canvas mismatch); card rects are
+  layout maths, not ink.
+- Verification on the final build (settings files MD5-checked and restored after every run; test-after, the tests
+  were changed with the code): TargetZoom + TargetZoomHud + RadarLayout + HudSymbols + HudPanels 132 / 132; full suite
+  2291 / 2291; `-SOLSmokeTargetZoom -SOLZoomHud` 48 / 48 at 1280x720, 1600x900, 1920x1080,
+  2560x1440 and 3840x2160 (clearances in SDD 4.11; on-screen mean 0.0008-0.0012, p99 0.0039-0.0157; `DrawTargetZoom`
+  0.0036-0.0041 ms mean); the 56e smoke 67 / 67; `-SOLZoomNpc` 43 / 43; `-SOLSmokeHud` 45 / 45; `-SOLSmokeHoloMenu`
+  87 / 87; with a target and the panel on: `-SOLSmokeJump` 14 / 14, `-SOLSmokeMapAlign` 26 / 26, `-SOLSmokeChase`
+  26 / 26, `-SOLSmokeInteract` 18 / 18, `-SOLSmokeLaneRoute` 24 / 24 (its Chase Down cases included). The runner reads
+  each smoke's own final line (N == M > 0) and counts only `CHECK ... FAIL:` markers.
+- Remaining: the commit (main session).
 
 ### 56h: readouts
 

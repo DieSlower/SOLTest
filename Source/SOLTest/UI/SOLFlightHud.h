@@ -123,6 +123,10 @@ public:
     // Returns the radar range used in the last frame, meters (verification)
     double GetLastRadarRangeM() const { return mLastRadarRangeM; }
 
+    // Returns the radar's lane-label avoid box drawn last frame, canvas px (invalid when the radar did not draw that
+    // frame; verification)
+    const FBox2D& GetLastRadarAvoidBox() const { return mLastRadarAvoidBox; }
+
     // Steps the radar range to the next power of ten in ('-') or out ('='); switches to MANUAL only when it changes
     void StepRadarZoom(bool bZoomIn);
 
@@ -740,6 +744,7 @@ private:
     int32 mLastRadarBelowCount = 0;
     TArray<FSOLWarpStreak> mWarpStreaks;            // Jump warp streak table, built once
     double mLastRadarRangeM = SOLRadar::AUTO_RANGE_M;  // Radar range of the last frame (AUTO before the first draw)
+    FBox2D mLastRadarAvoidBox = FBox2D(ForceInit);  // The radar's avoid box of the last frame (verification)
     double mManualRadarRangeM = 0.0;                // Radar range in MANUAL, set only by a zoom press (SDD 36)
     FString mFlightHintsOrbitsOn;                   // Key hint line with the orbit lines on (rebuilt on rebinds)
     FString mFlightHintsOrbitsOff;                  // ...and off
