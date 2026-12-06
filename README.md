@@ -322,11 +322,11 @@ Measured from the Claude Code session logs by `Tools/Metrics/update_metrics.py`;
 
 | Metric | So far |
 |---|---|
-| Work time (wall-clock) | 212.2 h |
+| Work time (wall-clock) | 212.6 h |
 | Time spent answering questions | 15.6 h |
-| Tokens | 11,353.4M |
-| Notional API price | $4,430 |
-| Subagents dispatched | 818 |
+| Tokens | 11,357.2M |
+| Notional API price | $4,431 |
+| Subagents dispatched | 819 |
 <!-- METRICS:END -->
 
 ## Documentation map

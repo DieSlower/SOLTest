@@ -3,11 +3,10 @@
 # Plan 61: HUD key menu (keycap icon and key card)
 
 **Issue:** [#61](https://github.com/DieSlower/SOLTest/issues/61) (To do in [`STATUS.md`](STATUS.md)). SDD:
-[`SDDs/61-hud-key-menu.md`](../SDDs/61-hud-key-menu.md); the test contract is SDD 61 section 5 (K1-K11).
-Status: **drafted 2026-12-06** from the user's grill-me decisions D1-D13. **Open questions (a)-(g) (SDD 61 section 12)
-are not answered**: each goes to the user before the part that needs it ((g) before 61a, because K4 encodes its
-answer; (d), (e), (f) before 61c; (b), (c) before 61c's look check; (a) before 61f). Nothing is built past an open
-question.
+[`SDDs/61-hud-key-menu.md`](../SDDs/61-hud-key-menu.md); the test contract is SDD 61 section 5 (K1-K12).
+Status: **drafted 2026-12-06** from the user's grill-me decisions D1-D13. **The open questions (a)-(g) were all
+answered by the user on 2026-12-06 and are recorded as D14-D20 (SDD 61 section 3.1)**; none is open. The only item
+awaiting the user is the confirmation of `MIN_LABEL_PX` (D20) in the first 61a report.
 **Persistence: none.** `SAVE_VERSION` 13 and `KEY_BINDING_LAYOUT_VERSION` 10 stay (D4, D7). A part that finds it
 needs a saved value stops and reports; a schema change needs the user's approval.
 **Timing against #56:** #56 is in progress (56h-56n to do). Parts 61c (the info card constant D8 and its pins) and
@@ -19,7 +18,7 @@ player guide in the same commit (`SOLTest.PlayerGuide.UpToDate` hashes every glo
 in the same commit that removes the hint line. All of that is part 61c.
 
 **Every brief repeats:** the pixel rule (every size and threshold in UI px x s = viewport height / 720, never a
-distance or a count; fixed capacities are hard limits, reported when they bind); the decisions D1-D13 and the choices
+distance or a count; fixed capacities are hard limits, reported when they bind); the decisions D1-D20 and the choices
 C1-C9 of SDD 61 (a decision the user has not made is stopped and reported, never taken); temporary screenshots,
 dumps and scratch files deleted by exact path after use (only README gallery shots and regenerated guide images stay);
 **stage only the part's own files** (the tree already holds unrelated changes: `.mcp.json`, `CLAUDE.md`,
@@ -49,13 +48,19 @@ commit. Every dispatch states its `model` and `effort`.
 
 ### 61a: tests first (separate author), stubs and pure logic
 
-Needs open question (g) answered (K4 encodes "the column widens").
+Decision D20 (wide key text: shrink, clip, card size fixed) is answered; K4 and K12 encode it.
 
 1. **Test author** (`opus`, high, **spec only: SDD 61 sections 4.3-4.5, 4.10 and 5, no implementation shown**):
-   `Source/SOLTest/Tests/KeyMenuTest.cpp`, cases K1-K11 (`SOLTest.KeyMenu.<Case>`), constants by name,
-   `IMPLEMENT_SIMPLE_AUTOMATION_TEST` with `EditorContext | ProductFilter` as the other test files.
-2. **Stubs** (`sonnet`, medium): `UI/SOLKeyMenu.{h,cpp}` with every contract signature and stub bodies (empty rects,
-   `None`, 0); the `SOL::KeyMenu` constants and `SOL::HoloMenu::MENU_LAYER_MAX_TEXTS` in `SOLConstants.h` (not yet
+   `Source/SOLTest/Tests/KeyMenuTest.cpp`, cases K1-K12 (`SOLTest.KeyMenu.<Case>`), constants by name,
+   `IMPLEMENT_SIMPLE_AUTOMATION_TEST` with `EditorContext | ProductFilter` as the other test files. **K12
+   `WideLabelShrinks` and the shrink rule (D20):** a label wider than its cell shrinks to fit, never below
+   `MIN_LABEL_PX`, clipped to the cell beyond that, card and cell rects unchanged. The author fixes `MIN_LABEL_PX` from
+   the SDD sections (default recommendation 10 px at 1080p = about 6.7 UI px, proportional to the viewport height) and
+   **states it in the first 61a report as a recommendation for the user to confirm**. K4's 21 / 157 figures are mockup
+   numbers that may have counted the dropped "click ? to close" line (D16): the author re-measures them from the
+   spec and flags a mismatch rather than inventing values.
+2. **Stubs** (`sonnet`, medium): `UI/SOLKeyMenu.{h,cpp}` with every contract signature (including the label shrink function of D20) and stub bodies (empty rects,
+   `None`, 0, factor 1); the `SOL::KeyMenu` constants and `SOL::HoloMenu::MENU_LAYER_MAX_TEXTS` in `SOLConstants.h` (not yet
    used); `SOLMenuText::KEY_MENU_ENTRIES` (the SDD 61 4.4 table; a static_assert ties its length to `ENTRY_COUNT`).
    `INFO_CARD_TOP_PX` is not touched (61c).
 3. `Tools\RunTests.bat -Build -Filter SOLTest.KeyMenu`: every case fails for the right reason (a wrong value), none
@@ -88,7 +93,7 @@ Agent: `opus`, high.
 
 ### 61c: HUD drawing live, info card up, glossary and guide (one commit)
 
-Needs (d), (e), (f) answered, (b) and (c) before the look check. Not while a #56 part is mid-flight.
+All questions are answered (D15-D19). Not while a #56 part is mid-flight.
 
 Code (`opus`, high):
 
@@ -100,9 +105,19 @@ Code (`opus`, high):
 3. Icon: `ESOLHudSymbol::KeyMenuIcon`, `SOLHudSymbols::AppendKeyMenuIcon` (shared builder), drawn after the date card
    at `IconRect(date card rect, s)` on the HUD layer in idle / hover / open look; its avoid box;
    `SetKeyMenuRects` after drawing (the feature goes live here).
-4. Card: `ESOLHudCard::KeyMenu` and its `FSOLHoloMenuAnim` through `HudCardUpdate` (cue per (f)); content through
+   **Stays drawn (D15):** while the icon cannot be clicked (steering with a hidden cursor, free look) it is still
+   drawn in its idle look, state unchanged. **Map hide rule (D18):** icon, card and rect hand-over are skipped while
+   the jump map is open (plus the HUD's own hide rules: menus, warp, "Show flight HUD" off); `mIsKeyMenuOpen` is not
+   touched, so the card is back as left; no map-specific key list.
+4. Card: `ESOLHudCard::KeyMenu` and its `FSOLHoloMenuAnim` through `HudCardUpdate`; content through
    `BeginCardContent` (title, separator, caps, keys dim, labels, the live orbit row) laid out by `ComputeLayout`;
-   `DrawCard`. A non-shipping verification setter opens and closes it for smokes.
+   `DrawCard`. No "click ? to close" note (D16). A wide rebound key text shrinks its label (D20, never below
+   `MIN_LABEL_PX`, clipped beyond). **Sound (D19):** reuse the info card's open cue: when the key card's
+   `HudCardUpdate` reports an open (a `ToggleKeyMenu` that opens it), call
+   `HoloMenu->PlayCue(ESOLHoloCue::Open, mCardNowS)`, the same call `DrawInfoCard` makes at `SOLFlightHud.cpp`
+   ~3379-3383 (the radial uses it at ~3226). No cue on close, hover or the return from the map; no new assets. The cue
+   gate's `GetCueRequestCount` / `GetCueAcceptedCount` on the holo menu subsystem count it for the tests and the smoke.
+   A non-shipping verification setter opens and closes it for smokes.
 5. Review every loop over `ESOLHudCard::Count` (card stats, smokes that expect each card drawn) for the fifth value.
 6. Info card up (D8): `INFO_CARD_TOP_PX` 75 and its comment; `TargetZoomHudTest` `PanelClearance` info rows at gap
    14 (48 / 72 / 95 / 143 px; the 2 UI px floor's reason rewritten) and a pin of the 8 s relation to the TARGET card;
@@ -156,7 +171,15 @@ Agent: `opus`, high.
 1. `UI/SOLKeyMenuSmoke.{h,cpp}`, `SOL::CommandLine::SMOKE_KEY_MENU` (`-SOLSmokeKeyMenu`), started by the pawn: every
    step of SDD 61 section 9 at 1280x720, 1920x1080, 2560x1440, 3840x2160 (window size limit lifted), with the scripted
    cursor (`SetFlightCursorScripted(true)`) and real Fire presses; screenshots closed and open at 1920x1080 and
-   3840x2160 kept for the user (the others deleted); menu-layer peak counts and the overlap figures logged.
+   3840x2160 kept for the user (the others deleted); menu-layer peak counts and the overlap figures logged. Added by
+   D14-D20: **overlap report (D17)** of the open card against the top-centre autopilot / chase / route block and the
+   one-time "controls changed" notice at the four sizes, especially 1280x720, reported in px (no dodge, TECH_DEBT if
+   it shows in practice); **cue check (D19)** with `GetCueRequestCount(ESOLHoloCue::Open)` before and after each
+   step (+1 on open, +0 on close, hover and map return); **map hide rule (D18)**: no icon or card with the map open, a
+   press at its place does nothing, the card returns as left after the map closes; **stays-drawn (D15)**: while
+   steering with a hidden cursor the icon is still drawn in its idle look and the open state is unchanged; card size
+   re-measured against the real font (D16, within 1 UI px); a rebound wide key text shrinks its label inside the fixed
+   card (D20).
 2. `Docs/ARCHITECTURE.md` flag table (~482) and `Docs/GAME_MECHANICS.md` smoke list.
 3. Full suite; review (fresh `opus`, xhigh); fixes (a fix to production code re-runs the 61c smokes); commit
    (`Issue #61: Part 61e - key menu smoke`).
@@ -168,8 +191,9 @@ Agent: `opus`, high.
    shape budgets, rect lifetime, click predicate, `EndPlay` / `Deinitialize` cleanup), briefed with the relevant
    TECH_DEBT items.
 2. Fixes (`opus`, high), re-check against SDD 61, full suite, `-SOLSmokeKeyMenu` and the 61c re-run smokes.
-3. Close (`sonnet`, low-medium): README gallery 2-3 shots (`Docs/Images/61-*`: closed and open at 1920x1080, one at
-   3840x2160), the screenshots of open question (a) as answered, the in-game text truth check, `STATUS.md` #61 to Done,
+3. Close (`sonnet`, low-medium): README gallery 2-3 shots (`Docs/Images/61-*`: closed icon, open card, info card moved
+   up, at 1920x1080 and one at 3840x2160). Per D14 the 17 old screenshots that show the hint line are **left as dated
+   history, not re-shot**; only the regenerated `33-help` pages change. The in-game text truth check, `STATUS.md` #61 to Done,
    SDD 61 and this plan closed, metrics; commit and push (`Issue #61: Part 61f - review fixes, gallery and close`).
 
 ## Risks (from SDD 61 section 8)
@@ -180,10 +204,15 @@ Agent: `opus`, high.
 - Stale rects when the HUD is hidden or not drawn: cleared at every `DrawHUD` start, set only when drawn.
 - The HUD does not see the cursor: hover and press live in the interaction subsystem; the HUD reads flags.
 - Vacuous smoke checks: the route-overlay and menu smoke checks rewritten to fail when wrong.
-- Overlap of the open card with the top-centre block and the controls notice at 1280x720 (open question (d)).
+- Overlap of the open card with the top-centre block and the controls notice at 1280x720 (D17: accepted, measured and reported by the smoke, TECH_DEBT if it shows).
 - Commit coupling of enum values, glossary rows and the guide (61c), and the #56 timing above.
 
 ## Notes
+
+- 2026-12-06 (later): the user answered all open questions (a)-(g). Recorded as D14-D20 in SDD 61 and placed in the
+  parts: 61a (K12 and the shrink rule, `MIN_LABEL_PX` recommendation 10 px at 1080p = about 6.7 UI px for the user to
+  confirm in the first 61a report), 61c (open cue reuse, map hide rule, stays-drawn icon, no note), 61e (overlap
+  report, cue counter, map hide check, stays-drawn check), 61f (the 17 old screenshots stay as dated history).
 
 - 2026-12-06: drafted with SDD 61 from the user's D1-D13 and the approved mockups (placement P1, icon design (f),
   3 x 8 card). The mockups were scratch files of the grill-me session; their essentials for the chosen design (sizes,
@@ -196,14 +225,9 @@ Agent: `opus`, high.
 - **Done:** grill-me finished (D1-D13), GitHub issue #61 created, SDD 61 and this plan written and committed. Parts
   56g, 56g-2a and 56g-2b of #56 are committed (HEAD at the pause: the commit that adds these docs; 56g-2b is
   `58ee5b6`). No #61 code exists yet.
-- **Next step, in this order:**
-  1. Put the open questions of SDD 61 to the user through the question tool, one at a time, each with its
-     recommended answer: (g) a rebound key name too wide for its column MUST be answered before 61a (a unit test
-     encodes it); (d) the open card against a wide top-centre autopilot or route block and the one-time
-     'controls changed' notice at 1280x720; (e) icon and card with the map open, in a jump warp, under the pause
-     menu and with the HUD hidden; (f) sounds; (a)-(c) re-shooting the 17 README screenshots, dim or hide, the
-     'click ? to close' note. Write the answers into SDD 61 section 9 (open questions) and the decision table.
-  2. Then run 61a: tests first by a separate spec-only author (opus high), see this plan.
+- **Next step:**
+  1. Done on 2026-12-06: answers recorded as D14-D20; next: run 61a tests-first (spec-only author) then continue per
+     the plan.
 - **Standing rules from this session:** tickets are created by Claude without asking (project rule added
   2026-12-06); every user question goes through the question tool; subagents never commit, the main session reviews
   (fresh opus xhigh), commits and pushes; pixel-LOD rule; no AI attribution in commits; settings MD5s
