@@ -24,7 +24,7 @@ class USOLMenuSubsystem;
  * go to Saved/Screenshots as MenuSmoke_*.png, except in the "flow" scenario. It quits at the end.
  *
  * Settings (8d), all through the Settings page's own functions (the paths its controls call), on the smoke's own save
- * slot: in the main menu it changes volumes, mouse, HUD scale and the quality preset over two Applies (nothing is
+ * slot: in the main menu it changes volumes, mouse, menu effects and the quality preset over two Applies (nothing is
  * written yet), leaves the page (exactly one slot write), visits it again without changes (no write, file untouched),
  * re-reads the slot from disk as a restart would (values restored), previews a volume and reverts it, and probes the
  * effects class's mixed volume on the audio thread. In the pause menu it first checks the rebind capture through real

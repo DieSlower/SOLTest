@@ -73,7 +73,6 @@ namespace SOLMenuText
     inline constexpr const TCHAR* SETTINGS_MUSIC_VOLUME = TEXT("Music volume");
     inline constexpr const TCHAR* SETTINGS_MOUSE_SENSITIVITY = TEXT("Mouse sensitivity");
     inline constexpr const TCHAR* SETTINGS_INVERT_Y = TEXT("Invert mouse Y");
-    inline constexpr const TCHAR* SETTINGS_HUD_SCALE = TEXT("HUD scale");
     inline constexpr const TCHAR* SETTINGS_HUD_EFFECTS = TEXT("HUD and menu effects");
     inline constexpr const TCHAR* SETTINGS_HUD_GLOW = TEXT("HUD glow");
     // The HUD glow sample's text line under the HUD glow row (SDD 37 D16): a HUD-style readout

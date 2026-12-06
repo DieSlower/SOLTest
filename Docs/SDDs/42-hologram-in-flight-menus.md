@@ -242,7 +242,9 @@ header that the subsystem owns and forwards to; a test makes them directly, or a
   local Slate units and scaled to pixels by the geometry scale; `TitleStepWidthPx` is the title text's local width
   alone, and the frame adds `FRAME_TITLE_STEP_PAD_PX * u` (a UMG menu does not know `u`). The frame's UI scale is
   `clamp(material view height / HUD_REFERENCE_HEIGHT_PX, 1, HUD_MAX_UI_SCALE)` **without** the HUD's Settings HUD
-  scale multiplier, so a UMG frame scales like its UMG content (42c review; for the user's hand check). While Open and
+  scale multiplier, so a UMG frame scales like its UMG content (42c review; for the user's hand check). *Amended
+  2026-12-05 (SDD 8 Amendment 4): the HUD scale setting is gone and the clamp too; the frame's UI scale is the HUD's,
+  `SOLHoloMenu::UiScaleForHeight(material view height)` = height / 720 exactly, no cap or floor.* While Open and
   unchanged it keeps its build and, at an unchanged window placement, rewrites only the sweep quad's four vertices.
   Both widgets are volatile (`USOLHoloFrameWidget` sets `bIsVolatile`, or `SynchronizeProperties` would undo the Slate
   widget's own `ForceVolatile`). `sol.HudRenderer 0` is not followed by the frames (a UMG menu has no Canvas fallback).

@@ -27,7 +27,6 @@ void USOLSettingsSave::SetValues(const SOLSettingsModel::FSettingsValues& values
     MusicVolume = values.MusicVolume;
     MouseSensitivity = values.MouseSensitivity;
     bInvertY = values.bInvertY;
-    HudScale = values.HudScale;
     bHudVisible = values.bHudVisible;
     bDefaultFlightAssist = values.bDefaultFlightAssist;
     bVsync = values.bVsync;
@@ -74,7 +73,6 @@ SOLSettingsModel::FSettingsValues USOLSettingsSave::GetValues() const
     values.MusicVolume = MusicVolume;
     values.MouseSensitivity = MouseSensitivity;
     values.bInvertY = bInvertY;
-    values.HudScale = HudScale;
     values.bHudVisible = bHudVisible;
     values.bDefaultFlightAssist = bDefaultFlightAssist;
     values.bVsync = bVsync;

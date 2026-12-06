@@ -546,6 +546,14 @@ float SOLHoloMenu::UiScale(const float uiScale)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// The HUD UI scale for a viewport height: exactly height / 720 px, no cap and no floor; NaN, infinite or <= 0 reads 1
+float SOLHoloMenu::UiScaleForHeight(const float viewportHeightPx)
+{
+    return FMath::IsFinite(viewportHeightPx) && viewportHeightPx > 0.0f
+        ? viewportHeightPx / SOL::Hologram::HUD_REFERENCE_HEIGHT_PX : 1.0f;
+}
+
+//////////////////////////////////////////////////////////////////////////
 // The outline's effective scale k, 0 for an invalid rect
 float SOLHoloMenu::FrameScale(const FBox2f& rect, const float uiScale)
 {

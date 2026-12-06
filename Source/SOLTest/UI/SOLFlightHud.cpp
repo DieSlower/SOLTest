@@ -32,6 +32,7 @@
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "Traffic/SOLLaneTrafficSubsystem.h"
 #include "UI/SOLHoloFrameBuild.h"
+#include "UI/SOLHoloMenuMath.h"
 #include "UI/SOLHoloMenuSubsystem.h"
 #include "UI/SOLHudFormat.h"
 #include "UI/SOLHudShapeLayer.h"
@@ -66,7 +67,7 @@ DECLARE_CYCLE_STAT(TEXT("SOL_HudLaneReadout"), STAT_SOL_HudLaneReadout, STATGROU
 
 namespace
 {
-    // Layout at a 720-pixel-high canvas (scaled up with the canvas height, see SOL::Hologram::HUD_REFERENCE_HEIGHT_PX)
+    // Layout at a 720-pixel-high canvas (scaled with the canvas height, see SOLHoloMenu::UiScaleForHeight)
     using SOL::HudGeometry::HUD_MARGIN_PX;                   // Shared with the target zoom panel layout
     constexpr float HUD_LINE_LARGE_PX = 36.0f;
     constexpr float HUD_SPEED_TEXT_SCALE = 1.8f;             // The main speed readout, on top of the UI scale
@@ -1347,9 +1348,7 @@ void ASOLFlightHud::DrawHUD()
         return;
     }
     const SOLSettingsModel::FSettingsValues* settings = Settings != nullptr ? &Settings->GetLiveValues() : nullptr;
-    mUiScale = FMath::Clamp(Canvas->ClipY / SOL::Hologram::HUD_REFERENCE_HEIGHT_PX, 1.0f,
-        SOL::Hologram::HUD_MAX_UI_SCALE)
-        * (settings != nullptr ? settings->HudScale : 1.0f);
+    mUiScale = SOLHoloMenu::UiScaleForHeight(Canvas->ClipY);
     const USOLMenuSubsystem* menu = GetWorld()->GetSubsystem<USOLMenuSubsystem>();
     const bool bIsMenuShowing = menu != nullptr && menu->IsMenuShowing();
     const bool bIsWarping = Jump != nullptr && Jump->IsWarping();

@@ -62,8 +62,6 @@ namespace
             SOL::Settings::VOLUME_STEP, true },
         { SOLMenuText::SETTINGS_MOUSE_SENSITIVITY, SOL::Settings::MOUSE_SENSITIVITY_MIN,
             SOL::Settings::MOUSE_SENSITIVITY_MAX, SOL::Settings::MOUSE_SENSITIVITY_STEP, false },
-        { SOLMenuText::SETTINGS_HUD_SCALE, SOL::Settings::HUD_SCALE_MIN, SOL::Settings::HUD_SCALE_MAX,
-            SOL::Settings::HUD_SCALE_STEP, false },
         { SOLMenuText::SETTINGS_HUD_EFFECTS, SOL::Settings::HUD_EFFECTS_MIN, SOL::Settings::HUD_EFFECTS_MAX,
             SOL::Settings::HUD_EFFECTS_STEP, false },
         { SOLMenuText::SETTINGS_HUD_GLOW, SOL::Settings::HUD_GLOW_MIN, SOL::Settings::HUD_GLOW_MAX,
@@ -206,13 +204,11 @@ namespace
             return values.HoloMenuEffects;
         case ESOLSettingsSlider::ChaseSafetyMargin:
             return values.ChaseSafetyMargin;
-        case ESOLSettingsSlider::HudScale:
-            return values.HudScale;
         case ESOLSettingsSlider::Count:
             break;
         }
         // Not reachable for a valid slider (Count is no slider); keeps the compiler's missing-case warning live
-        return values.HudScale;
+        return 0.0f;
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -415,8 +411,6 @@ void USOLSettingsPageWidget::NativeOnInitialized()
         &USOLSettingsPageWidget::HandleInvertYChanged);
 
     // Gameplay
-    addSlider(ESOLSettingsSlider::HudScale)->OnValueChanged.AddDynamic(this,
-        &USOLSettingsPageWidget::HandleHudScaleChanged);
     addSlider(ESOLSettingsSlider::HudEffects)->OnValueChanged.AddDynamic(this,
         &USOLSettingsPageWidget::HandleHudEffectsChanged);
     addSlider(ESOLSettingsSlider::HudGlow)->OnValueChanged.AddDynamic(this,
@@ -966,9 +960,6 @@ void USOLSettingsPageWidget::ApplySliderValue(const ESOLSettingsSlider slider, c
     case ESOLSettingsSlider::ChaseSafetyMargin:
         values.ChaseSafetyMargin = snapped;
         break;
-    case ESOLSettingsSlider::HudScale:
-        values.HudScale = snapped;
-        break;
     case ESOLSettingsSlider::Count:
         break;
     }
@@ -1332,13 +1323,6 @@ void USOLSettingsPageWidget::HandleMusicVolumeChanged(const float value)
 void USOLSettingsPageWidget::HandleMouseSensitivityChanged(const float value)
 {
     ApplySliderValue(ESOLSettingsSlider::MouseSensitivity, value);
-}
-
-//////////////////////////////////////////////////////////////////////////
-// HUD scale slider moved
-void USOLSettingsPageWidget::HandleHudScaleChanged(const float value)
-{
-    ApplySliderValue(ESOLSettingsSlider::HudScale, value);
 }
 
 //////////////////////////////////////////////////////////////////////////

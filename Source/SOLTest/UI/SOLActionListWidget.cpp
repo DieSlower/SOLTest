@@ -34,8 +34,9 @@ namespace
     const FLinearColor ACTION_LIST_TEXT(0.75f, 0.9f, 1.0f, 1.0f);
     const FLinearColor ACTION_LIST_DIM_TEXT(0.35f, 0.47f, 0.58f, 1.0f);
 
-    // Room the hologram frame needs inside the panel (local units; the frame's pixel sizes are about 1.5 local units at
-    // 720-1440 px high views, as in the Overlay Menu): around the content; on the left, so a row's hover brackets clear
+    // Room the hologram frame needs inside the panel (local units; the frame's pixel sizes are 1.5 local units on
+    // landscape views 480-8640 px high, as in the Overlay Menu): around the content; on the left, so a row's hover
+    // brackets clear
     // the top-left accent (6 px in); below the title, so the rows start under the frame's title underline (34 px); on
     // the right, clear of the bottom-right step-in; and above the hint, room for the hint divider
     constexpr float ACTION_LIST_PADDING = 18.0f;

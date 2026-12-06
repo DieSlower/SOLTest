@@ -946,11 +946,11 @@ namespace SOL
         inline constexpr float HUD_PANEL_QUAD_PAD_PX = 2.0f;        // A borderless panel draws nothing outside itself:
                                                                     // its quad only covers the row jitter
 
-        // HUD layout is at a 720 px high canvas: the UI scale is the canvas height over HUD_REFERENCE_HEIGHT_PX,
-        // clamped to [1, HUD_MAX_UI_SCALE] (the HUD then multiplies it by the Settings HUD scale; the hologram menu
-        // frames use the clamped value alone, SDD 42 section 4.6)
+        // HUD layout is at a 720 px high canvas: the UI scale is exactly the canvas height over
+        // HUD_REFERENCE_HEIGHT_PX, with no cap and no floor (SOLHoloMenu::UiScaleForHeight, SDD 8 Amendment 4); the
+        // flight HUD and the hologram menu frames (SDD 42 section 4.6) use the same value (the frame and card geometry
+        // clamps it to [HoloMenu::UI_SCALE_MIN, UI_SCALE_MAX] for its own loops)
         inline constexpr float HUD_REFERENCE_HEIGHT_PX = 720.0f;
-        inline constexpr float HUD_MAX_UI_SCALE = 2.0f;
 
         // Glow text (SDD 21 Amendment 2): the engine fonts drawn by Slate over the shapes; the fill is the colour
         // moved HUD_TEXT_CORE_WHITEN toward white (a hot core), the outline HUD_TEXT_GLOW_OUTLINE font units wide in
@@ -1730,8 +1730,6 @@ namespace SOL
         inline constexpr float GLOSSARY_SYMBOL_UI_SCALE = 1.5f;
         static_assert(GLOSSARY_SYMBOL_UI_SCALE == 1080.0f / Hologram::HUD_REFERENCE_HEIGHT_PX,
             "GLOSSARY_SYMBOL_UI_SCALE is the HUD's UI scale for a 1080 px canvas");
-        static_assert(GLOSSARY_SYMBOL_UI_SCALE >= 1.0f && GLOSSARY_SYMBOL_UI_SCALE <= Hologram::HUD_MAX_UI_SCALE,
-            "GLOSSARY_SYMBOL_UI_SCALE lies in the HUD's UI scale range");
         inline constexpr float GLOSSARY_SYMBOL_RECESS_PADDING = 4.0f;
         // A symbol view's laid-out side (units): the box less the recess padding on both sides. The shared HUD shape
         // material's view size, and the size a view not laid out yet is built at (so a newly shown tab paints at once)
@@ -1870,15 +1868,12 @@ namespace SOL
         inline constexpr float AUDIO_FADE_S = 0.0f;       // Volume changes are immediate (preview while dragging)
         inline constexpr float VOLUME_STEP = 0.05f;       // Slider steps
         inline constexpr float MOUSE_SENSITIVITY_STEP = 0.05f;
-        inline constexpr float HUD_SCALE_STEP = 0.05f;
 
         // Slider ranges; they match the clamping in SOLSettingsModel::Sanitized (keep both in sync)
         inline constexpr float VOLUME_MIN = 0.0f;
         inline constexpr float VOLUME_MAX = 1.0f;
         inline constexpr float MOUSE_SENSITIVITY_MIN = 0.1f;
         inline constexpr float MOUSE_SENSITIVITY_MAX = 5.0f;
-        inline constexpr float HUD_SCALE_MIN = 0.5f;
-        inline constexpr float HUD_SCALE_MAX = 2.0f;
         inline constexpr float HUD_EFFECTS_MIN = 0.0f;      // HUD hologram effects strength (jitter; SDD 21)
         inline constexpr float HUD_EFFECTS_MAX = 2.0f;
         inline constexpr float HUD_EFFECTS_DEFAULT = 1.0f;
@@ -2019,8 +2014,8 @@ namespace SOL
         inline constexpr const TCHAR* SMOKE_TARGET_ZOOM_NPC_AB_CONTROL = TEXT("SOLZoomNpcABControl"); // With
                                                     // -SOLZoomNpcAB: no target in either mode (the A/A noise floor)
         // With -SOLSmokeTargetZoom: runs the HUD panel part instead (SDD 56 4.2 and 4.10, part 56g): the panel rect
-        // against SOLTargetZoom::PanelRect, the speed card and radar clear of it (at HudScale 2 the rect is checked,
-        // the overlap only logged), the 0.2 s draw-in / draw-out, the frame alone until a capture of the current target
+        // against SOLTargetZoom::PanelRect at the automatic UI scale, the speed card and radar clear of it, the 0.2 s
+        // draw-in / draw-out, the frame alone until a capture of the current target
         // exists, the picture on screen against the display read-back of the same composite, a target switch, the
         // picture fading with the frame, a re-select during the draw-out, absent without a target, on the map, in
         // menus, in the warp and with the HUD hidden. Without it the other -SOLSmokeTargetZoom parts (and the

@@ -43,7 +43,9 @@ struct FSOLOverlayProfileSave
  * USOLSettingsSubsystem at most once per settings visit and only when something was applied. Version is the schema
  * version (SOL::Settings::SAVE_VERSION when written); SOLSettingsRules::ClassifySaveVersion decides on load whether
  * a file is used, migrated or ignored. Resolution and window mode are not here: the engine's UGameUserSettings owns
- * them (it applies them when the window is created).
+ * them (it applies them when the window is created). The removed HUD scale (SDD 8 Amendment 4, no schema change) may
+ * still sit in an older file as a HudScale tag: the tagged-property loader skips a name the class no longer has, and
+ * the next write drops it.
  */
 UCLASS()
 class SOLTEST_API USOLSettingsSave : public USaveGame
@@ -82,9 +84,6 @@ public:
 
     UPROPERTY()
     bool bInvertY = false;
-
-    UPROPERTY()
-    float HudScale = 1.0f;
 
     UPROPERTY()
     bool bHudVisible = true;

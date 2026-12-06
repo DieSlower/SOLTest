@@ -201,7 +201,8 @@ bool FSOLTargetZoomHudCaptureCurrentTest::RunTest(const FString& /*parameters*/)
 
 //////////////////////////////////////////////////////////////////////////
 // The card content whose frameless card (SOLHoloFrameBuild::CardRect, grown by HUD_PANEL_PADDING_PX x the UI scale) is
-// exactly the panel rect, at the three supported canvases and HudScale 2 at 720 px; too small or invalid gives invalid
+// exactly the panel rect, at the three supported canvases, at 4K (scale 3) and below 720 px (960x540, scale 0.75: the
+// automatic scale has no floor, SDD 8 Amendment 4); too small or invalid gives invalid
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLTargetZoomHudCardContentTest, "SOLTest.TargetZoomHud.CardContent",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FSOLTargetZoomHudCardContentTest::RunTest(const FString& /*parameters*/)
@@ -213,7 +214,7 @@ bool FSOLTargetZoomHudCardContentTest::RunTest(const FString& /*parameters*/)
         double Scale;
     };
     const FZoomHudRow rows[] = { { 1280.0, 720.0, 1.0 }, { 1920.0, 1080.0, 1.5 }, { 2560.0, 1440.0, 2.0 },
-        { 1280.0, 720.0, 2.0 } };
+        { 3840.0, 2160.0, 3.0 }, { 960.0, 540.0, 0.75 } };
     for (const FZoomHudRow& row : rows)
     {
         const FBox2D panel = SOLTargetZoom::PanelRect(row.WidthPx, row.HeightPx, row.Scale);

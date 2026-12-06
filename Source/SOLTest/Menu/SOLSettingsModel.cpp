@@ -37,7 +37,6 @@ SOLSettingsModel::FSettingsValues SOLSettingsModel::Sanitized(const FSettingsVal
     result.MusicVolume = ClampOrDefault(values.MusicVolume, VOLUME_MIN, VOLUME_MAX, defaults.MusicVolume);
     result.MouseSensitivity = ClampOrDefault(values.MouseSensitivity, MOUSE_SENSITIVITY_MIN, MOUSE_SENSITIVITY_MAX,
         defaults.MouseSensitivity);
-    result.HudScale = ClampOrDefault(values.HudScale, HUD_SCALE_MIN, HUD_SCALE_MAX, defaults.HudScale);
     result.HudEffectsStrength = ClampOrDefault(values.HudEffectsStrength, HUD_EFFECTS_MIN, HUD_EFFECTS_MAX,
         defaults.HudEffectsStrength);
     result.HoloMenuEffects = ClampOrDefault(values.HoloMenuEffects, HOLO_MENU_EFFECTS_MIN, HOLO_MENU_EFFECTS_MAX,
@@ -57,7 +56,7 @@ bool SOLSettingsModel::AreEqual(const FSettingsValues& a, const FSettingsValues&
     const FSettingsValues x = Sanitized(a);
     const FSettingsValues y = Sanitized(b);
     return Near(x.MasterVolume, y.MasterVolume) && Near(x.SfxVolume, y.SfxVolume) && Near(x.MusicVolume, y.MusicVolume)
-        && Near(x.MouseSensitivity, y.MouseSensitivity) && x.bInvertY == y.bInvertY && Near(x.HudScale, y.HudScale)
+        && Near(x.MouseSensitivity, y.MouseSensitivity) && x.bInvertY == y.bInvertY
         && x.bHudVisible == y.bHudVisible && x.bDefaultFlightAssist == y.bDefaultFlightAssist && x.bVsync == y.bVsync
         && x.QualityPreset == y.QualityPreset && x.bSpaceDust == y.bSpaceDust
         && Near(x.HudEffectsStrength, y.HudEffectsStrength) && Near(x.HoloMenuEffects, y.HoloMenuEffects)

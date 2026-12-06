@@ -37,7 +37,6 @@ enum class ESOLSettingsSlider : uint8
     SfxVolume,
     MusicVolume,
     MouseSensitivity,
-    HudScale,
     HudEffects,         // HUD hologram effects strength (SDD 21)
     HudGlow,            // HUD glow, 0-200% (SDD 37 D2); under the HUD effects slider (D5)
     HoloMenuEffects,    // Hologram menu effects strength (SDD 42 section 8); under the HUD glow slider
@@ -69,7 +68,7 @@ enum class ESOLSettingsStepper : uint8
 /**
  * Settings page (SDD 8, 8d), shared by the main menu and the pause menu: a UMG widget tree built in C++ with graphics
  * (resolution, window mode and quality steppers, vsync), audio (master, effects and music volume sliders), mouse
- * (sensitivity slider, invert Y), gameplay (HUD scale, HUD hologram effects and hologram menu effects sliders, HUD
+ * (sensitivity slider, invert Y), gameplay (HUD hologram effects, HUD glow and hologram menu effects sliders, HUD
  * visible, flight assist at launch, the Chase Down safety margin slider) and key bindings (one row per SOLKeyBindings
  * action with its pending key as key caps (33b, D20) and a Rebind button, and Reset keys to defaults), above a footer
  * with the dirty indicator, a status line, Revert and Apply. The solid look (SDD 46 section 6.3): the six
@@ -343,10 +342,6 @@ private:
     // Mouse sensitivity slider moved
     UFUNCTION()
     void HandleMouseSensitivityChanged(float value);
-
-    // HUD scale slider moved
-    UFUNCTION()
-    void HandleHudScaleChanged(float value);
 
     // HUD hologram effects slider moved (SDD 21)
     UFUNCTION()

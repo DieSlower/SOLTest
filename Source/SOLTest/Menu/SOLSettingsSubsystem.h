@@ -28,7 +28,7 @@ DECLARE_MULTICAST_DELEGATE(FSOLOnKeyBindingsChanged);
  * window mode, and applies them:
  *
  * - Live (pending) values preview at once: audio volumes (a runtime USoundMix overriding the SC_SOLMaster, SC_SOLSfx
- *   and SC_SOLMusic sound classes), mouse sensitivity and invert Y (read by ASOLShipPawn per look event), HUD scale and
+ *   and SC_SOLMusic sound classes), mouse sensitivity and invert Y (read by ASOLShipPawn per look event), HUD
  *   visibility (read by ASOLFlightHud per frame).
  * - On Apply: vsync and the quality preset (and resolution and window mode, outside the editor) go to
  *   UGameUserSettings and are applied; the key bindings become the applied ones and OnKeyBindingsChanged fires; the

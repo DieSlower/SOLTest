@@ -67,18 +67,19 @@ namespace
     static_assert(UE_ARRAY_COUNT(HUDSYMBOLSTEST_ICONS) == static_cast<int32>(SOLOverlayIcons::EIconCategory::Count),
         "one icon symbol per category");
 
-    // UI scales the built symbols are checked at
-    constexpr float HUDSYMBOLSTEST_SCALES[] = { 0.5f, 1.0f, 1.75f, 2.0f };
+    // UI scales the built symbols are checked at (the automatic HUD scale is height / 720 with no cap or floor, SDD 8
+    // Amendment 4: 0.75 at 540 px, 3 at 2160 px, 6 at 4320 px)
+    constexpr float HUDSYMBOLSTEST_SCALES[] = { 0.5f, 0.75f, 1.0f, 1.75f, 2.0f, 3.0f, 6.0f };
 
     // UI scales Bounds must be linear over (scale 1 is the unit): at or above 1 no glossary floor (D42) can move a
     // symbol's outline, below it a raised feature may
-    constexpr float HUDSYMBOLSTEST_LINEAR_SCALES[] = { 1.0f, 1.5f, 1.75f, 2.0f };
+    constexpr float HUDSYMBOLSTEST_LINEAR_SCALES[] = { 1.0f, 1.5f, 1.75f, 2.0f, 3.0f, 6.0f };
 
     // UI scales the bounds must contain every primitive at, including a tiny one where the floor (D42) applies
-    constexpr float HUDSYMBOLSTEST_CONTAIN_SCALES[] = { 0.05f, 0.5f, 1.0f, 1.75f, 2.0f };
+    constexpr float HUDSYMBOLSTEST_CONTAIN_SCALES[] = { 0.05f, 0.5f, 0.75f, 1.0f, 1.75f, 2.0f, 3.0f, 6.0f };
 
     // UI scales the HUD builders are checked at (contract 9: non-integer centres, these scales)
-    constexpr float HUDSYMBOLSTEST_BUILDER_SCALES[] = { 0.5f, 1.0f, 1.5f, 2.0f };
+    constexpr float HUDSYMBOLSTEST_BUILDER_SCALES[] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 6.0f };
 
     //////////////////////////////////////////////////////////////////////////
     // Returns a symbol's id for test messages

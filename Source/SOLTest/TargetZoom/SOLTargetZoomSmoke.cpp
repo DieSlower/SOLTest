@@ -239,6 +239,8 @@ void FSOLTargetZoomPrecisionSmoke::BuildCases()
         { TEXT("MAX"), r / FMath::Sin(minHalf) * PRECISION_MAX_MARGIN },
         { TEXT("400000km"), 4.0e8 },
     };
+    // 315 px is the 1080p panel; 840 px is a stress bound only: at the automatic UI scale (height / 720, SDD 8
+    // Amendment 4) the 4K panel is 630 px, while an 8K panel (1260 px) is past what this gate covers
     for (const int32 side : { 315, 840 })
     {
         mCases.Add({ ESOLPrecisionSet::Static, TEXT("10000x"), zoomDistance(10000.0), side });

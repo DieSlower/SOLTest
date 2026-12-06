@@ -1251,7 +1251,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLLaneMergeFallbackSpotTest, "SOLTest.LaneMer
 //////////////////////////////////////////////////////////////////////////
 // The fallback line's spot (D18): the first of its spots (right of the speed card under the large speed readout, on
 // that readout's row, above the card) on the viewport, clear of every drawn label grown by the gap and of every HUD
-// panel (the radar at a large HUD scale); else the last spot (above the card)
+// panel (the radar at a large UI scale); else the last spot (above the card)
 bool FSOLLaneMergeFallbackSpotTest::RunTest(const FString& /*parameters*/)
 {
     using SOLLaneTunnelLabel::ChooseMergeFallbackSpot;
@@ -1284,7 +1284,7 @@ bool FSOLLaneMergeFallbackSpotTest::RunTest(const FString& /*parameters*/)
     TestEqual(TEXT("a panel touching the first spot: the second"), ChooseMergeFallbackSpot(spots, noBoxes,
         TConstArrayView<FBox2D>(&touching, 1), viewport, GAP_PX), 1);
 
-    // Off the viewport's right edge (a narrow viewport, a large HUD scale): above the card
+    // Off the viewport's right edge (a narrow viewport, a large UI scale): above the card
     TestEqual(TEXT("both right spots off the right edge: above the card"), ChooseMergeFallbackSpot(spots, noBoxes,
         noBoxes, FVector2D(650.0, 720.0), GAP_PX), 2);
 

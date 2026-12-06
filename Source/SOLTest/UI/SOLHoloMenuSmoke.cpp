@@ -26,6 +26,7 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Engine/World.h"
@@ -1805,6 +1806,19 @@ void FSOLHoloMenuSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
                 "item %d, %d hover pieces and %d dot, mark %s the column divider"), HOLOSMOKE_OVERLAY_HOVER_ROW,
                 hovers, highlighted, hoveredItem, CountPart(ESOLHoloPart::Hover, overlayFrame),
                 CountPart(ESOLHoloPart::HoverDot, overlayFrame), bIsRowSide ? TEXT("right of") : TEXT("NOT right of")));
+
+        // The frame's UI scale is the HUD's, both the viewport height over 720 px (SDD 8 Amendment 4)
+        FVector2D viewportSize = FVector2D::ZeroVector;
+        if (GEngine != nullptr && GEngine->GameViewport != nullptr)
+        {
+            GEngine->GameViewport->GetViewportSize(viewportSize);
+        }
+        const float expectedScale = SOLHoloMenu::UiScaleForHeight(static_cast<float>(viewportSize.Y));
+        const float frameScale = spec != nullptr ? spec->UiScale : -1.0f;
+        const float hudScale = mHud.IsValid() ? mHud->GetUiScale() : -1.0f;
+        Check(TEXT("o-overlay-frame-ui-scale"), viewportSize.Y > 0.0 && frameScale == expectedScale
+            && hudScale == expectedScale, FString::Printf(TEXT("frame %.4f, HUD %.4f, height / 720 = %.4f (height "
+            "%.0f)"), frameScale, hudScale, expectedScale, viewportSize.Y));
         break;
     }
     case EHoloStep::OverlayTab:

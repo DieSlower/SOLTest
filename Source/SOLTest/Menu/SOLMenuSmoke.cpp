@@ -26,6 +26,7 @@
 #include "Universe/SOLBodyRegistrySubsystem.h"
 
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameUserSettings.h"
@@ -35,6 +36,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/Paths.h"
 #include "UI/SOLFlightHud.h"
+#include "UI/SOLHoloMenuMath.h"
 #include "UnrealClient.h"
 
 namespace
@@ -50,10 +52,10 @@ namespace
     constexpr float MENUSMOKE_SFX_VOLUME = 0.8f;
     constexpr float MENUSMOKE_MUSIC_VOLUME = 0.4f;
     constexpr float MENUSMOKE_MOUSE_SENSITIVITY = 1.5f;
-    constexpr float MENUSMOKE_HUD_SCALE = 1.25f;
     constexpr float MENUSMOKE_HOLO_MENU_EFFECTS = 0.4f;
     constexpr float MENUSMOKE_PREVIEW_VOLUME = 0.2f;              // Previewed, then reverted
     constexpr float MENUSMOKE_VOLUME_TOLERANCE = 0.01f;
+    constexpr float MENUSMOKE_UI_SCALE_TOLERANCE = 1.0e-4f;       // HUD UI scale against the viewport height rule
     constexpr int32 MENUSMOKE_WRITES_AFTER_REBIND = 2;            // Main-menu visit, then the pause rebind visit
     constexpr int32 MENUSMOKE_WRITES_AFTER_RESTORE = 3;           // ...then the restore at the end
     const TCHAR* const MENUSMOKE_FIRE_ROW = TEXT("@Fire");        // Controls row of the fire binding
@@ -707,12 +709,11 @@ void FSOLMenuSmoke::EnterSettingsPhase(const EPhase phase, USOLMenuSubsystem& me
     case EPhase::SettingsChange:
         if (mainPage != nullptr)
         {
-            // Two Applies in one visit: the volumes, mouse, HUD scale and quality first, then the music volume
+            // Two Applies in one visit: the volumes, mouse, menu effects and quality first, then the music volume
             mainPage->SetSliderValue(ESOLSettingsSlider::MasterVolume, MENUSMOKE_MASTER_VOLUME);
             mainPage->SetSliderValue(ESOLSettingsSlider::SfxVolume, MENUSMOKE_SFX_VOLUME);
             mainPage->SetSliderValue(ESOLSettingsSlider::MouseSensitivity, MENUSMOKE_MOUSE_SENSITIVITY);
             mainPage->SetToggle(ESOLSettingsToggle::InvertY, true);
-            mainPage->SetSliderValue(ESOLSettingsSlider::HudScale, MENUSMOKE_HUD_SCALE);
             mainPage->SetSliderValue(ESOLSettingsSlider::HoloMenuEffects, MENUSMOKE_HOLO_MENU_EFFECTS);
             mainPage->Step(ESOLSettingsStepper::Quality, -1);
             mainPage->Apply();
@@ -725,7 +726,6 @@ void FSOLMenuSmoke::EnterSettingsPhase(const EPhase phase, USOLMenuSubsystem& me
         mExpectedValues.MusicVolume = MENUSMOKE_MUSIC_VOLUME;
         mExpectedValues.MouseSensitivity = MENUSMOKE_MOUSE_SENSITIVITY;
         mExpectedValues.bInvertY = true;
-        mExpectedValues.HudScale = MENUSMOKE_HUD_SCALE;
         mExpectedValues.HoloMenuEffects = MENUSMOKE_HOLO_MENU_EFFECTS;
         mExpectedValues.QualityPreset = SOLSettingsRules::StepIndex(mOriginalValues.QualityPreset,
             SOLSettingsRules::QUALITY_PRESET_COUNT, -1);
@@ -873,7 +873,7 @@ void FSOLMenuSmoke::ExitSettingsPhase(const EPhase phase, USOLMenuSubsystem& men
         const bool bRead = settings->ReadSlotForVerification(reloaded, keys);
         Check(TEXT("re-reading the slot restores the values"), bRead && SOLSettingsModel::AreEqual(reloaded,
             mExpectedValues) && keys == SOLKeyBindings::DefaultKeys(), FString::Printf(TEXT("read %d master %.2f "
-            "invert %d hud %.2f"), bRead, reloaded.MasterVolume, reloaded.bInvertY, reloaded.HudScale));
+            "invert %d menu effects %.2f"), bRead, reloaded.MasterVolume, reloaded.bInvertY, reloaded.HoloMenuEffects));
         break;
     }
     case EPhase::SettingsRevert:
@@ -892,10 +892,18 @@ void FSOLMenuSmoke::ExitSettingsPhase(const EPhase phase, USOLMenuSubsystem& men
     }
     case EPhase::Thrust:
     {
+        // The HUD scale is automatic (SDD 8 Amendment 4): exactly the viewport height over 720 px
         const ASOLFlightHud* hud = mController.IsValid() ? Cast<ASOLFlightHud>(mController->GetHUD()) : nullptr;
-        Check(TEXT("HUD scale applied"), hud != nullptr && hud->GetUiScale() >= MENUSMOKE_HUD_SCALE
-            - MENUSMOKE_VOLUME_TOLERANCE, FString::Printf(TEXT("ui scale %.3f"), hud != nullptr ? hud->GetUiScale()
-            : 0.0f));
+        FVector2D viewportSize = FVector2D::ZeroVector;
+        if (GEngine != nullptr && GEngine->GameViewport != nullptr)
+        {
+            GEngine->GameViewport->GetViewportSize(viewportSize);
+        }
+        const float expectedScale = SOLHoloMenu::UiScaleForHeight(static_cast<float>(viewportSize.Y));
+        Check(TEXT("HUD scale automatic"), hud != nullptr && viewportSize.Y > 0.0 && FMath::IsNearlyEqual(
+            hud->GetUiScale(), expectedScale, MENUSMOKE_UI_SCALE_TOLERANCE), FString::Printf(TEXT("ui scale %.4f "
+            "expected %.4f (viewport height %.0f)"), hud != nullptr ? hud->GetUiScale() : 0.0f, expectedScale,
+            viewportSize.Y));
         break;
     }
     case EPhase::TabControls:

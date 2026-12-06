@@ -20,6 +20,7 @@
 #include "TargetZoom/SOLTargetZoomMath.h"
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "UI/SOLFlightHud.h"
+#include "UI/SOLHoloMenuMath.h"
 #include "Universe/SOLBodyRegistrySubsystem.h"
 #include "Universe/SOLRenderPlacement.h"
 
@@ -34,10 +35,12 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
+#include "Widgets/SWindow.h"
 
 namespace
 {
     constexpr int32 ZOOMHUD_SETTLE_FRAMES = 60;            // Frames before the first step (world and visuals settle)
+    constexpr float ZOOMHUD_MAX_WINDOW_PX = 16384.0f;      // The lifted window size limit of a -ResX / -ResY view
     constexpr int32 ZOOMHUD_GATE_FRAMES = 12;              // Frames of the no-target step
     constexpr int32 ZOOMHUD_STATE_FRAMES = 30;             // Frames in a hidden state before judging it
     constexpr int32 ZOOMHUD_BACK_FRAMES = 60;              // Frames after a hidden state before judging the return
@@ -67,7 +70,7 @@ namespace
     constexpr double ZOOMHUD_MIN_CONTRAST = 0.01;          // The read-back is a picture, not a flat field (std dev)
     constexpr int32 ZOOMHUD_HISTOGRAM_BINS = 256;
 
-    // The SDD 56 4.2 table at HudScale 1: canvas, panel min and side (device px)
+    // The SDD 56 4.2 table at the automatic UI scale (height / 720): canvas, panel min and side (device px)
     struct FZoomHudTableRow
     {
         int32 WidthPx;
@@ -85,6 +88,35 @@ namespace
     {
         return GEngine != nullptr && GEngine->GameViewport != nullptr && GEngine->GameViewport->Viewport != nullptr
             ? GEngine->GameViewport->Viewport->GetSizeXY() : FIntPoint::ZeroValue;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Sets the -ResX / -ResY view past the desktop size with r.SetRes (the window size limit lifted, as the profile
+    // smokes do); true once done, when not asked for or already at that size, false while the window does not exist
+    bool ZoomHudApplyCommandLineView(UWorld* world)
+    {
+        int32 width = 0;
+        int32 height = 0;
+        if (!FParse::Value(FCommandLine::Get(), TEXT("ResX="), width) || !FParse::Value(FCommandLine::Get(),
+            TEXT("ResY="), height) || width <= 0 || height <= 0)
+        {
+            return true;
+        }
+        const TSharedPtr<SWindow> window = GEngine != nullptr && GEngine->GameViewport != nullptr
+            ? GEngine->GameViewport->GetWindow() : nullptr;
+        if (!window.IsValid())
+        {
+            return false;
+        }
+        if (ZoomHudViewportSize() == FIntPoint(width, height))
+        {
+            return true;
+        }
+        window->SetSizeLimits(FWindowSizeLimits().SetMaxWidth(ZOOMHUD_MAX_WINDOW_PX)
+            .SetMaxHeight(ZOOMHUD_MAX_WINDOW_PX));
+        GEngine->Exec(world, *FString::Printf(TEXT("r.SetRes %dx%dw"), width, height));
+        UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud: view set to %dx%d (window size limit lifted)"), width, height);
+        return true;
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -198,8 +230,8 @@ void FSOLTargetZoomHudSmoke::SetUp(ASOLShipPawn& pawn)
     mReadTarget.Reset(target);
     mReadMaterial.Reset(UMaterialInstanceDynamic::Create(mCapture->GetPanelMaterial()->Parent, nullptr));
     const FIntPoint size = ZoomHudViewportSize();
-    UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud: viewport %dx%d, HudScale %.2f"), size.X, size.Y,
-        mSettings->GetLiveValues().HudScale);
+    UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud: viewport %dx%d, UI scale %.3f"), size.X, size.Y,
+        SOLHoloMenu::UiScaleForHeight(static_cast<float>(size.Y)));
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -211,6 +243,11 @@ bool FSOLTargetZoomHudSmoke::Update(ASOLShipPawn& pawn, const float realDeltaSec
         return true;
     }
     mTotalTimeS += realDeltaSeconds;
+    if (!mIsViewApplied)
+    {
+        // Retried each frame until the window exists; the settle frames before the set-up cover the resize
+        mIsViewApplied = ZoomHudApplyCommandLineView(pawn.GetWorld());
+    }
     if (!mIsSetUp && mStepFrame >= ZOOMHUD_SETTLE_FRAMES / 2)
     {
         SetUp(pawn);
@@ -267,30 +304,6 @@ bool FSOLTargetZoomHudSmoke::Update(ASOLShipPawn& pawn, const float realDeltaSec
     case EStep::Compare:
         if (RunCompare())
         {
-            EnterStep(EStep::HudScale, pawn);
-        }
-        break;
-
-    case EStep::HudScale:
-        if (IsStepLongEnough(ZOOMHUD_STATE_FRAMES, ZOOMHUD_STATE_S))
-        {
-            // HudScale 2 at the window's height: the drawn rect is PanelRect at that scale (judged); its overlap with
-            // the speed card is logged only (open for the user, not a check)
-            const FBox2f speed = mHud->GetLastCard(ESOLHudCard::Speed).Rect;
-            const FBox2D speedRect(FVector2D(speed.Min), FVector2D(speed.Max));
-            const bool bOverlap = speed.bIsValid && stats.PanelRect.bIsValid && speedRect.Intersect(stats.PanelRect);
-            const FIntPoint size = ZoomHudViewportSize();
-            const double uiScale = FMath::Clamp(size.Y / SOL::Hologram::HUD_REFERENCE_HEIGHT_PX, 1.0f,
-                SOL::Hologram::HUD_MAX_UI_SCALE) * mSettings->GetLiveValues().HudScale;
-            const FBox2D expected = SOLTargetZoom::PanelRect(size.X, size.Y, uiScale);
-            Check(ZoomHudRectEquals(stats.PanelRect, expected), FString::Printf(TEXT("HudScale 2 at %dx%d: panel rect "
-                "equals PanelRect"), size.X, size.Y), FString::Printf(TEXT("drawn %s, PanelRect %s (UI scale %.3f)"),
-                *ZoomHudRectText(stats.PanelRect), *ZoomHudRectText(expected), uiScale));
-            UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud INFO HudScale 2 at %dx%d: panel %s, speed card %s, overlap %s "
-                "(not a check)"), size.X, size.Y, *ZoomHudRectText(stats.PanelRect), *ZoomHudRectText(speedRect),
-                bOverlap ? TEXT("YES") : TEXT("no"));
-            mSettings->RevertPending();
-            mHasPendingSettings = false;
             EnterStep(EStep::Switch, pawn);
         }
         break;
@@ -459,14 +472,6 @@ void FSOLTargetZoomHudSmoke::EnterStep(const EStep step, ASOLShipPawn& pawn)
         mIsRedrawSelected = false;
         mOpenS = -1.0;
         break;
-    case EStep::HudScale:
-    {
-        SOLSettingsModel::FSettingsValues values = mSettings->GetLiveValues();
-        values.HudScale = 2.0f;
-        mSettings->SetPendingValues(values);
-        mHasPendingSettings = true;
-        break;
-    }
     case EStep::Clear:
         mTargeting->ClearTarget();
         mCloseS = -1.0;
@@ -562,15 +567,14 @@ bool FSOLTargetZoomHudSmoke::RunSelect()
 
     // The layout: PanelRect at this canvas and UI scale, the SDD table, the card rect, the frame, the avoid box
     const FIntPoint size = ZoomHudViewportSize();
-    const double uiScale = FMath::Clamp(size.Y / SOL::Hologram::HUD_REFERENCE_HEIGHT_PX, 1.0f,
-        SOL::Hologram::HUD_MAX_UI_SCALE) * mSettings->GetLiveValues().HudScale;
+    const double uiScale = SOLHoloMenu::UiScaleForHeight(static_cast<float>(size.Y));
     const FBox2D expected = SOLTargetZoom::PanelRect(size.X, size.Y, uiScale);
     Check(ZoomHudRectEquals(stats.PanelRect, expected), FString::Printf(TEXT("panel rect at %dx%d equals PanelRect"),
         size.X, size.Y), FString::Printf(TEXT("drawn %s, PanelRect %s (UI scale %.3f)"),
         *ZoomHudRectText(stats.PanelRect), *ZoomHudRectText(expected), uiScale));
     for (const FZoomHudTableRow& row : ZOOMHUD_TABLE)
     {
-        if (row.WidthPx == size.X && row.HeightPx == size.Y && mSettings->GetLiveValues().HudScale == 1.0f)
+        if (row.WidthPx == size.X && row.HeightPx == size.Y)
         {
             const FBox2D table(FVector2D(row.MinX, row.MinY), FVector2D(row.MinX + row.SidePx, row.MinY + row.SidePx));
             Check(ZoomHudRectEquals(stats.PanelRect, table), FString::Printf(TEXT("panel rect at %dx%d matches the "
@@ -599,7 +603,7 @@ bool FSOLTargetZoomHudSmoke::RunSelect()
         FString::Printf(TEXT("target %d current %d side %d"), state.bHasTarget, state.bCaptureCurrent,
         state.CaptureSidePx));
 
-    // Clear of the speed card and the radar at HudScale 1
+    // Clear of the speed card and the radar at the automatic UI scale
     const FBox2f speed = mHud->GetLastCard(ESOLHudCard::Speed).Rect;
     const FBox2D speedRect(FVector2D(speed.Min), FVector2D(speed.Max));
     Check(speed.bIsValid && !speedRect.Intersect(stats.PanelRect), FString::Printf(TEXT("no overlap with the speed "

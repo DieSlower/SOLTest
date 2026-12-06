@@ -1715,7 +1715,9 @@ bool FSOLHoloMenuKitCapacityTest::RunTest(const FString& /*parameters*/)
         HoloKitRect(5.0f, 5.0f, 45.0f, 75.0f), HoloKitRectR(), HoloKitRect(0.0f, 0.0f, 1920.0f, 1080.0f),
         HoloKitRect(0.0f, 0.0f, 4000.0f, 2000.0f) };
     const float fractions[] = { -1.0f, 0.0f, HOLOKITTEST_NAN, 0.01f, 0.37f, 0.5f, 0.99f, 1.0f, 2.0f };
-    const float uiScales[] = { 0.5f, 1.0f, 2.0f, HOLOKITTEST_NAN };
+    // Including the automatic HUD scale's range (height / 720: 0.75 at 540 px, 3 at 2160, 6 at 4320) and one past the
+    // geometry's clamp (UI_SCALE_MAX 16; the reference clamps the same way)
+    const float uiScales[] = { 0.5f, 0.75f, 1.0f, 2.0f, 3.0f, 6.0f, 100.0f, HOLOKITTEST_NAN };
     const float strengths[] = { 0.0f, 1.0f, 2.0f };
     FSOLHoloKitTestSweepLog frameLog;
     FSOLHoloKitTestSweepLog cardLog;
@@ -2513,6 +2515,10 @@ bool FSOLHoloMenuKitLinePadTest::RunTest(const FString& /*parameters*/)
     TestFalse(TEXT("zero width"), SOLHoloMenu::IsValidRect(HoloKitRect(0.0f, 0.0f, 0.0f, 5.0f)));
     TestFalse(TEXT("NaN corner"), SOLHoloMenu::IsValidRect(HoloKitRect(HOLOKITTEST_NAN, 0.0f, 10.0f, 5.0f)));
     TestEqual(TEXT("uiScale 1.5 kept"), SOLHoloMenu::UiScale(1.5f), 1.5f);
+    // The automatic HUD scale (height / 720, SDD 8 Amendment 4) at 540, 2160 and 4320 px passes through unclamped
+    TestEqual(TEXT("uiScale 0.75 kept"), SOLHoloMenu::UiScale(0.75f), 0.75f);
+    TestEqual(TEXT("uiScale 3 kept"), SOLHoloMenu::UiScale(3.0f), 3.0f);
+    TestEqual(TEXT("uiScale 6 kept"), SOLHoloMenu::UiScale(6.0f), 6.0f);
     TestEqual(TEXT("uiScale NaN reads 1"), SOLHoloMenu::UiScale(HOLOKITTEST_NAN), 1.0f);
     TestEqual(TEXT("uiScale 0 reads 1"), SOLHoloMenu::UiScale(0.0f), 1.0f);
     TestEqual(TEXT("uiScale clamps to UI_SCALE_MAX"), SOLHoloMenu::UiScale(1000.0f), UI_SCALE_MAX);
@@ -2529,7 +2535,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHoloKitCardRectTest, "SOLTest.HoloMenuKit.C
 bool FSOLHoloKitCardRectTest::RunTest(const FString& /*parameters*/)
 {
     const FBox2f content = HoloKitRect(100.0f, 40.0f, 180.0f, 70.0f);
-    const float scales[] = { 0.5f, 1.0f, 2.0f, HOLOKITTEST_NAN };
+    const float scales[] = { 0.5f, 0.75f, 1.0f, 2.0f, 3.0f, 6.0f, HOLOKITTEST_NAN };
     for (const float uiScale : scales)
     {
         const FBox2f expected = HoloKitCardRect(content, uiScale);
@@ -2537,6 +2543,28 @@ bool FSOLHoloKitCardRectTest::RunTest(const FString& /*parameters*/)
         TestTrue(FString::Printf(TEXT("uiScale %.2f: min"), uiScale), actual.Min.Equals(expected.Min, 1.0e-4f));
         TestTrue(FString::Printf(TEXT("uiScale %.2f: max"), uiScale), actual.Max.Equals(expected.Max, 1.0e-4f));
     }
+
+    // Above 2 and below 1 the padding is the plain multiple (no cap at 2, no floor at 1): 3 and 6 grow it 3x and 6x,
+    // 0.75 shrinks it; the card stays a valid rect
+    const float padPx = SOL::Hologram::HUD_PANEL_PADDING_PX;
+    const float plainScales[] = { 0.75f, 3.0f, 6.0f };
+    for (const float uiScale : plainScales)
+    {
+        const FBox2f actual = SOLHoloFrameBuild::CardRect(content, uiScale);
+        TestEqual(FString::Printf(TEXT("uiScale %.2f: left pad"), uiScale), content.Min.X - actual.Min.X,
+            padPx * uiScale, 1.0e-3f);
+        TestEqual(FString::Printf(TEXT("uiScale %.2f: bottom pad"), uiScale), actual.Max.Y - content.Max.Y,
+            padPx * uiScale, 1.0e-3f);
+        TestTrue(FString::Printf(TEXT("uiScale %.2f: valid card"), uiScale), SOLHoloMenu::IsValidRect(actual));
+    }
+
+    // The frame and card geometry clamps the scale to [UI_SCALE_MIN, UI_SCALE_MAX] (a guard, not a layout rule)
+    const FBox2f huge = SOLHoloFrameBuild::CardRect(content, 1000.0f);
+    TestEqual(TEXT("uiScale 1000 clamps to UI_SCALE_MAX"), content.Min.X - huge.Min.X,
+        padPx * SOL::HoloMenu::UI_SCALE_MAX, 1.0e-3f);
+    const FBox2f tiny = SOLHoloFrameBuild::CardRect(content, 0.01f);
+    TestEqual(TEXT("uiScale 0.01 clamps to UI_SCALE_MIN"), content.Min.X - tiny.Min.X,
+        padPx * SOL::HoloMenu::UI_SCALE_MIN, 1.0e-3f);
     return true;
 }
 

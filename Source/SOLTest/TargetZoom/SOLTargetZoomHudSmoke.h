@@ -31,14 +31,14 @@ class USOLTargetingSubsystem;
  * the panel rect equals SOLTargetZoom::PanelRect (and the SDD table at 1280x720, 1920x1080 and 2560x1440), the frame's
  * card rect equals it, the frame draws alone until a capture of the target exists, then the picture (opacity = the
  * frame's fill fade), the 0.2 s draw-in, no backing behind the opaque picture; the panel is clear of the speed card
- * and the radar, and at HudScale 2 its rect equals PanelRect at that scale (the overlap with the speed card is logged,
- * not judged: open for the user); the picture on screen (a UI screenshot) against the display read-back of the same
- * composite (a copy of the panel MID with OutputLinear 0, no capture in between); a switch to the Moon replays the
- * draw-in and shows the Moon's picture on the switch frame, never the Earth's; on clearing, the picture fades out with
- * the frame over 0.2 s, and nothing stale shows after; a re-select during the draw-out keeps the picture (no pop);
- * absent on the map, in the pause menu, with the HUD hidden and in the jump warp, and back after each (after the warp,
- * which clears the target, once reselected). One CHECK line per check, a SUMMARY line, then quit. Settings are
- * changed only as pending values and reverted, never applied.
+ * and the radar at the automatic UI scale (height / 720, SDD 8 Amendment 4); the picture on screen (a UI screenshot)
+ * against the display read-back of the same composite (a copy of the panel MID with OutputLinear 0, no capture in
+ * between); a switch to the Moon replays the draw-in and shows the Moon's picture on the switch frame, never the
+ * Earth's; on clearing, the picture fades out with the frame over 0.2 s, and nothing stale shows after; a re-select
+ * during the draw-out keeps the picture (no pop); absent on the map, in the pause menu, with the HUD hidden and in
+ * the jump warp, and back after each (after the warp, which clears the target, once reselected). One CHECK line per
+ * check, a SUMMARY line, then quit. Settings are changed only as pending values and reverted, never applied. A
+ * -ResX / -ResY larger than the desktop is set past it (the window size limit lifted, as the profile smokes do).
  */
 class SOLTEST_API FSOLTargetZoomHudSmoke
 {
@@ -61,7 +61,7 @@ private:
     // The script's steps, in order
     enum class EStep : uint8
     {
-        Settle, NoTarget, Select, Compare, HudScale, Switch, Clear, Reselect, RedrawIn, MapOpen, MapClosed, MenuOpen,
+        Settle, NoTarget, Select, Compare, Switch, Clear, Reselect, RedrawIn, MapOpen, MapClosed, MenuOpen,
         MenuClosed, HudHidden, HudShown, Warp, WarpEnd, WarpReselect, Done
     };
 
@@ -126,6 +126,7 @@ private:
     TStrongObjectPtr<UMaterialInstanceDynamic> mReadMaterial;   // A copy of the panel MID, OutputLinear 0
 
     EStep mStep = EStep::Settle;
+    bool mIsViewApplied = false;            // The -ResX / -ResY view was set past the desktop size (or not asked for)
     int32 mStepFrame = 0;
     double mStepStartS = 0.0;
     int32 mEarth = INDEX_NONE;

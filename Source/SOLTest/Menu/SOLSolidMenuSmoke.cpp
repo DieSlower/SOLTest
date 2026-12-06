@@ -4585,8 +4585,8 @@ void FSOLSolidMenuSmoke::CheckSettingsRoom(const TCHAR* id, const USOLSettingsPa
     if (!bKeys)
     {
         // Gameplay: each slider's laid-out width (the room left of its value readout)
-        const ESOLSettingsSlider sliders[] = { ESOLSettingsSlider::HudScale, ESOLSettingsSlider::HudEffects,
-            ESOLSettingsSlider::HudGlow, ESOLSettingsSlider::HoloMenuEffects, ESOLSettingsSlider::ChaseSafetyMargin };
+        const ESOLSettingsSlider sliders[] = { ESOLSettingsSlider::HudEffects, ESOLSettingsSlider::HudGlow,
+            ESOLSettingsSlider::HoloMenuEffects, ESOLSettingsSlider::ChaseSafetyMargin };
         bool bSliders = true;
         FString widths;
         for (const ESOLSettingsSlider slider : sliders)

@@ -322,8 +322,7 @@ int32 SSOLHoloFrame::OnPaint(const FPaintArgs& /*args*/, const FGeometry& allott
     key.LayoutGeneration = mLayoutGeneration;
     key.SizePx = FVector2f(allottedGeometry.GetLocalSize()) * scale;
     key.GeometryScale = scale;
-    key.UiScale = viewSize.Y > 0.0f ? FMath::Clamp(viewSize.Y / SOL::Hologram::HUD_REFERENCE_HEIGHT_PX, 1.0f,
-        SOL::Hologram::HUD_MAX_UI_SCALE) : 1.0f;
+    key.UiScale = SOLHoloMenu::UiScaleForHeight(viewSize.Y);
     key.Strength = strength;
     key.FrameFraction = look.FrameFraction;
     key.FillAlpha = look.FillAlpha;

@@ -490,6 +490,99 @@ Agent: `sonnet`, medium (one class, existing kit).
   are not caused by 56g in that state, but a run with the window really in front (by hand) was not possible from here;
   cause not established (TECH_DEBT).
 
+### 56g-2a: HUD scale setting removed, automatic scale (2026-12-05, built, verified and committed)
+
+User decisions (grill-me, 2026-12-05): remove the HUD scale slider and setting (unpublished, unstable); the HUD scale
+is s = viewport height / 720 exactly, no cap, no floor; scope only the flight HUD canvas, the hologram frames and the
+settings removal (the panel move is 56g-2b, a centred / super-wide layout a later ticket). Design record: SDD 8
+Amendment 4.
+
+- Code: `SOLHoloMenu::UiScaleForHeight` (`UI/SOLHoloMenuMath.h/.cpp`, NaN / infinite / <= 0 reads 1) used by
+  `ASOLFlightHud::DrawHUD`, `SSOLHoloFrame` and the zoom HUD smoke; `HUD_MAX_UI_SCALE` and the glossary's range
+  static_assert removed. Settings: `FSettingsValues::HudScale` (Sanitized, AreEqual), `USOLSettingsSave::HudScale`
+  (UPROPERTY, SetValues / GetValues), `HUD_SCALE_STEP/MIN/MAX`, `ESOLSettingsSlider::HudScale` (spec, getter, setter,
+  handler, slider, tab table), `SOLMenuText::SETTINGS_HUD_SCALE` removed. No version constant changed (SAVE_VERSION 13,
+  KEY_BINDING_LAYOUT_VERSION 10), no migration. `PanelRect` / `PanelSidePx` / `DrawTargetZoom` layout untouched.
+- Old-file proof (one-off, SDD 8 Amendment 4): a schema 13 file written by the pre-removal build with HudScale 1.25
+  loaded after the removal through the LoadOnce calls with every other value intact, no warning, file unchanged.
+- Tests: `Tests/HudScaleTest.cpp` (ForHeight, NoCapNoFloor, InvalidHeight) written before the implementation by the
+  implementing agent itself (not a separate test author) and run red against a stub (3 / 3 failing on values), then
+  green. Test-after: `SettingsModel.HudScaleRemoved` (compile-time field check plus AreEqual), `SettingsRules.
+  HudScaleRemoved` (no property, schema 13), the HudScale lines replaced by HUD glow in the SettingsModel tests, removed
+  from the SettingsRules tests, the SolidSettings counts (8 sliders, Gameplay 7 rows), `TargetZoomHud.CardContent`
+  rows (4K at 3.0 and 960x540 at 0.75 replace HudScale 2 at 720 px).
+- Results: SOLTest.HudScale + SettingsModel + SettingsRules + SolidSettings + HudSymbols + HudPanels + TargetZoom
+  (+ the throwaway proof) 198 / 198; full suite 2287 / 2287 (one passed with an unrelated LogHttp timeout warning in
+  `Npc.TunnelFarField.NoPopsAlong`).
+- Adversarial review fixes: a frame-scale check in the hologram menu smoke (`o-overlay-frame-ui-scale`: the frame's and
+  the HUD's UI scale both height / 720), the frame / card clamp noted in the comments, exact tolerances in the scale
+  tests. Full suite again on the final build: 2287 / 2287 (the same LogHttp warning).
+- Smokes on the final build (settings files MD5-checked and restored after each run): `-SOLSmokeTargetZoom
+  -SOLZoomHud` 41 / 41 at 1280x720, 1920x1080 and 2560x1440; `-SOLSmokeHud` 45 / 45; `-SOLSmokeHoloMenu` 87 / 87;
+  `-SOLMenuSmoke=all` 47 passed / 3 failed (the three TECH_DEBT stale checks: thrust at Mars, Esc and Ctrl+F1; the new
+  "HUD scale automatic" check passes, 1.5000 at 1080 px; the run before the review fixes gave 44 / 6, the six stale
+  checks of the same TECH_DEBT entry);
+  `-SOLSmokeSolidMenu` 295 / 296. The one failure, `w-help-scroll`, also fails with the same numbers on a HEAD `55c9021`
+  worktree build (stale check, not caused by 56g-2a, TECH_DEBT; that cold run also failed `a-first-open` once). One
+  engine ensure (precision loss in a view matrix) fired on the map-open frame in 2 of 6 zoom HUD runs, smoke still
+  green; recorded in TECH_DEBT for 56k / 56m.
+- Coverage limit: at 720, 1080 and 1440 px the old rule (clamp to [1, 2] times HudScale 1) and the new one give the same
+  scale, so those smokes show no regression but never draw a scale above 2. (Correction, 56g-2a finish: the first
+  build round wrongly said a 2160 px window was not possible on this 2560x1440 display. A windowed game is clamped to
+  the desktop's work area only by smokes that do not lift the window size limit; the profile smokes lift it with
+  `SWindow::SetSizeLimits` and `r.SetRes`, see the 4K runs below.) Heights under 720 px are below the supported
+  minimum and were not run.
+- 56g-2a finish (second agent, 2026-12-05): 4K verification and the review's findings.
+  - `-SOLSmokeHoloMenuProfile -ResX=3840 -ResY=2160`, three runs on the 56g-2a build, 15 / 15 checks each (the
+    verdicts read NOBASE: the stored baseline is for 1280x720). Medians, whole Slate UI pass GPU (`gpu_ui`, ms), against
+    SDD 37 section 8's 37c "after" column at the same size (2026-11-11, three runs, same smoke, vsync off,
+    scalability 3, HUD scale 2 under the old cap): P0 flight 0.194 -> 0.263, P1 radial 0.274 -> 0.418, P2 Overlay
+    Menu 0.501 -> 0.606, P3 speed panel 0.604 -> 0.696, P4 map list 0.249 -> 0.337, P5 glow 0% 0.187 -> 0.253, P6 glow
+    200% 0.196 -> 0.264. `cpu_total` 0.28-0.97 ms (unchanged range). Not like for like on its own: 37c had no target
+    zoom panel (P1-P4 now draw it, the passes target Neptune) and three weeks of tickets landed since. Drift check:
+    one run at 1920x1080 on the same build (where the old and new rules agree, 1.5) against 37c's 1080 column: P0
+    0.117 -> 0.116, P5 0.109 -> 0.109, P6 0.117 -> 0.119, P1-P4 +0.003 to +0.020 (the zoom panel). So the 4K rise is
+    the scale (shapes 1.5x per axis, 2.25x the pixels), not drift. The docs set no 4K GPU ceiling for the UI; the VR
+    research's scaling rule (0.3 ms x Mpx / 3.69, section 7) gives about 0.67 ms at 8.3 Mpx, which the speed panel now
+    passes (0.696, was 0.604) and the Overlay Menu nears (0.606); put to the user with the one-eye figures. The 4K proxy
+    frame rule (p99 <= 10 ms) was already missed, scene-bound (frame 14.4-18.5 ms).
+  - `-ResX=3840 -ResY=3744` (one XR-4 eye, scale 5.2, was 2), three runs, 15 / 15 checks each; run 2's P2 and P3 read
+    `valid=no` (GPU capture spikes of 3.5 / 4.5 ms), so the medians are of runs 1 and 3: P0 0.322 -> 0.621, P1 0.404
+    -> 0.975, P2 1.152 -> 1.586, P3 1.259 -> 1.646, P4 0.384 -> 0.766, P5 0.315 -> 0.606, P6 0.323 -> 0.626 (37c "after"
+    -> now). The Overlay Menu passes the 1.2 ms ceiling (it was at 96%), the speed panel goes further past it, the
+    flight HUD stays at about half. VR is deferred: recorded, put to the user as a question, not changed.
+  - Screenshots opened: 4K P0, P1, P2 (with two native-resolution crops) and P3, the 1080 P1 and P2 for comparison,
+    one-eye P2; P4-P6 and the other one-eye shots were compared by pixel difference only (4K downscaled to 1080 against
+    the 1080 run: the same layout, as the rule says, the 4K layout is the 1080 layout at twice the pixels). Text crisp,
+    no atlas fallback seen, every card inside the screen, the zoom panel 630 px clear of the radar label; strokes stay
+    1 px and the glow pad 32 px (not scaled, TECH_DEBT, `Docs/ToDo/centred-gui-layout.md`). Seen at 1080 as well (so
+    not new at 1080, but new at 4K, where the old cap drew the HUD and frames at two-thirds of this size): the Overlay
+    Menu's bottom frame edge runs through the G-meter card's top line (TECH_DEBT), the radial menu on an icon near the
+    right edge runs off screen, and in P3 the speed panel's bottom edge reaches the zoom panel's top-left corner. At
+    one eye (near-square) the zoom panel nearly meets the speed card (VR deferred).
+  - Target-zoom HUD smoke: it now lifts the window size limit for a `-ResX` / `-ResY` it is not already at
+    (`ZoomHudApplyCommandLineView`, as the profile smokes do). `-SOLSmokeTargetZoom -SOLZoomHud -ResX=3840 -ResY=2160`
+    40 / 40 twice (the SDD table row exists only at 1280, 1920 and 2560): viewport 3840x2160, UI scale 3.000, the
+    panel (2484, 1482)-(3114, 2112), 630 px, equals PanelRect; clear of the speed card (24, 1638)-(792, 2133); one gap
+    left of the radar (right edge 3114, radar left 3162); the on-screen picture matches the read-back; hide rules pass.
+    At 1920x1080 41 / 41 (no resize there). The smoke rewrites `GameUserSettings.ini` with or without the resize
+    (TECH_DEBT; the runners restore it). The one-eye run of this smoke was not done (the panel there is 1092 px, past
+    the 840 px the precision gate measured, TECH_DEBT).
+  - Review fixes: SDD 8 Amendment 4 (the HUD / frame value equality qualified, ShortestSide DPI rule, strokes and glow
+    pad not scaled, the 4K correction and results), TECH_DEBT (the stroke statement fixed, strokes / glow pad not
+    scaled, the XR-4 case on the no-upper-bound entry), `Docs/ToDo/centred-gui-layout.md` (the window-lift wording,
+    the DPI ratio, strokes as a remaining item), the 1.5 ratio comments in the action list, speed panel and Overlay
+    Menu widgets, two lines over 120 columns wrapped.
+  - Tests (test-after, by this agent): the symbol builders at 0.75, 3 and 6 (`HudSymbols`), the frame and card
+    geometry sweep at 0.75, 3, 6 and 100 (clamped to 16, the reference clamps the same way) and `CardRect` with the
+    plain multiple at 0.75 / 3 / 6 and the clamp at 1000 / 0.01 (`HoloMenuKit`), the outline sweep at the same scales
+    (`HoloMenu.Sweep` capacities); no builder misbehaved. New `SettingsRules.OldHudScaleTagLoads`: a real
+    `SaveGameToMemory` payload with the HudGlow tag copied in as `HudScale` (1.25) loads through `LoadGameFromMemory`
+    with every value intact; it was run red once with the copied tag left named HudGlow (glow read 1.25, three
+    assertions failed), then restored byte-exact (MD5 checked).
+  - Results: HudScale + HudSymbols + HoloMenu + SettingsModel + SettingsRules + TargetZoom 214 / 214; full suite
+    2288 / 2288; `-SOLSmokeHoloMenu` 87 / 87; settings files MD5-checked and restored after every run.
+
 ### 56h: readouts
 
 Agent: `sonnet`, medium.
@@ -569,6 +662,8 @@ Agent: `sonnet`, medium.
    target), `Docs/TECH_DEBT.md` (the #54 main-camera item narrowed to neighbours, the accepted limitations of Q4 / Q8 /
    Q9 as answered, any gate miss).
 3. README gallery: 2-3 shots in `Docs/Images/56-*`. `STATUS.md` #56 to Done. Metrics. Final commit and push.
+4. Re-shoot the settings screenshot `Docs/Images/46-settings-solid.png` (README gallery): it still shows the "HUD scale
+   1x" row that part 56g-2a removed.
 
 ## Notes
 

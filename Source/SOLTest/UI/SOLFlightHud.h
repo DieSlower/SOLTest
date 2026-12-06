@@ -66,9 +66,10 @@ class USOLTargetingSubsystem;
  * text line, rebuilt only when that line's text changes; what still allocates is the FText of a changed line and
  * whatever Canvas does internally to draw text.
  *
- * Settings (SDD 8, 8d): the player's HUD scale multiplies the canvas-height scale of every element, and with the HUD
- * hidden nothing of the flight HUD is drawn in flight (the warp streaks still are, and with the jump map open the
- * HUD is drawn as usual, since picking a destination needs its overlays).
+ * Scale (SDD 8 Amendment 4): every element is laid out at a 720 px canvas and scaled by exactly the canvas height over
+ * 720 (SOLHoloMenu::UiScaleForHeight, no cap or floor; there is no player HUD scale setting). Settings (SDD 8, 8d):
+ * with the HUD hidden nothing of the flight HUD is drawn in flight (the warp streaks still are, and with the jump map
+ * open the HUD is drawn as usual, since picking a destination needs its overlays).
  *
  * Hologram HUD (SDD 21 phases A and B): every flight-HUD element except the radar (phase C) and the jump map's
  * overlays goes into SSOLHudShapeLayer: lines, rings, bars and hologram panels into its glow-shape batch (one Slate
@@ -161,7 +162,8 @@ public:
     // Returns the HUD texts that name a key, as drawn (verification)
     const SOLHudFormat::FHudKeyTexts& GetKeyTexts() const { return mKeyTexts; }
 
-    // Returns the layout and font scale of the last frame (canvas height times the settings' HUD scale; verification)
+    // Returns the layout and font scale of the last frame (canvas height / 720, SOLHoloMenu::UiScaleForHeight;
+    // verification)
     float GetUiScale() const { return mUiScale; }
 
     // Returns true if the last frame drew the flight HUD (false while a jump warp hides it; verification)

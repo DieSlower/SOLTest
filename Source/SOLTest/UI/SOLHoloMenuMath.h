@@ -146,6 +146,12 @@ namespace SOLHoloMenu
     // u: the UI scale clamped to [UI_SCALE_MIN, UI_SCALE_MAX], NaN, infinite or <= 0 reading 1
     SOLTEST_API float UiScale(float uiScale);
 
+    // The flight HUD's and the hologram frames' UI scale for a viewport height: exactly viewportHeightPx /
+    // HUD_REFERENCE_HEIGHT_PX (720 px reads 1, 1080 px 1.5), with no cap and no floor; NaN, infinite or <= 0 reads 1.
+    // The frame and card geometry functions here still clamp it to [UI_SCALE_MIN, UI_SCALE_MAX] (72-11520 px high),
+    // which keeps their loops bounded
+    SOLTEST_API float UiScaleForHeight(float viewportHeightPx);
+
     // The outline's effective scale k = min(uiScale, w / FRAME_MIN_W_PX, h / FRAME_MIN_H_PX); 0 for an invalid rect
     SOLTEST_API float FrameScale(const FBox2f& rect, float uiScale);
 

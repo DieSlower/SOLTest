@@ -12,6 +12,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "Serialization/MemoryWriter.h"
+#include "UObject/UnrealType.h"
 
 #include <limits>
 
@@ -177,7 +179,6 @@ bool FSOLSettingsRulesSaveVersionTest::RunTest(const FString& /*parameters*/)
     values.MusicVolume = 0.5f;
     values.MouseSensitivity = 2.5f;
     values.bInvertY = true;
-    values.HudScale = 1.5f;
     values.bHudVisible = false;
     values.bDefaultFlightAssist = false;
     values.bVsync = false;
@@ -349,7 +350,6 @@ bool FSOLSettingsRulesMigrateV1Test::RunTest(const FString& /*parameters*/)
     save->MusicVolume = 0.5f;
     save->MouseSensitivity = 2.5f;
     save->bInvertY = true;
-    save->HudScale = 1.5f;
     save->bHudVisible = false;
     save->bDefaultFlightAssist = false;
     save->bVsync = false;
@@ -390,7 +390,6 @@ bool FSOLSettingsRulesMigrateV1Test::RunTest(const FString& /*parameters*/)
     TestEqual(TEXT("music kept"), save->MusicVolume, 0.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestEqual(TEXT("sensitivity kept"), save->MouseSensitivity, 2.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestTrue(TEXT("invert Y kept"), save->bInvertY);
-    TestEqual(TEXT("HUD scale kept"), save->HudScale, 1.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestFalse(TEXT("HUD hidden kept"), save->bHudVisible);
     TestFalse(TEXT("flight assist kept"), save->bDefaultFlightAssist);
     TestFalse(TEXT("vsync kept"), save->bVsync);
@@ -680,7 +679,6 @@ bool FSOLSettingsRulesMigrateV4HudEffectsTest::RunTest(const FString& /*paramete
     save->MusicVolume = 0.5f;
     save->MouseSensitivity = 2.5f;
     save->bInvertY = true;
-    save->HudScale = 1.5f;
     save->bHudVisible = false;
     save->bDefaultFlightAssist = false;
     save->bVsync = false;
@@ -706,7 +704,6 @@ bool FSOLSettingsRulesMigrateV4HudEffectsTest::RunTest(const FString& /*paramete
     TestEqual(TEXT("music kept"), save->MusicVolume, 0.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestEqual(TEXT("sensitivity kept"), save->MouseSensitivity, 2.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestTrue(TEXT("invert Y kept"), save->bInvertY);
-    TestEqual(TEXT("HUD scale kept"), save->HudScale, 1.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestFalse(TEXT("HUD hidden kept"), save->bHudVisible);
     TestFalse(TEXT("flight assist kept"), save->bDefaultFlightAssist);
     TestFalse(TEXT("vsync kept"), save->bVsync);
@@ -1279,7 +1276,6 @@ bool FSOLSettingsRulesMigrateV7ChaseMarginTest::RunTest(const FString& /*paramet
     save->MusicVolume = 0.5f;
     save->MouseSensitivity = 2.5f;
     save->bInvertY = true;
-    save->HudScale = 1.5f;
     save->bHudVisible = false;
     save->bDefaultFlightAssist = false;
     save->bVsync = false;
@@ -1309,7 +1305,6 @@ bool FSOLSettingsRulesMigrateV7ChaseMarginTest::RunTest(const FString& /*paramet
     TestEqual(TEXT("music kept"), save->MusicVolume, 0.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestEqual(TEXT("sensitivity kept"), save->MouseSensitivity, 2.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestTrue(TEXT("invert Y kept"), save->bInvertY);
-    TestEqual(TEXT("HUD scale kept"), save->HudScale, 1.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestFalse(TEXT("HUD hidden kept"), save->bHudVisible);
     TestFalse(TEXT("flight assist kept"), save->bDefaultFlightAssist);
     TestFalse(TEXT("vsync kept"), save->bVsync);
@@ -2274,7 +2269,6 @@ bool FSOLSettingsRulesMigrateV10HoloMenuEffectsTest::RunTest(const FString& /*pa
     save->MusicVolume = 0.5f;
     save->MouseSensitivity = 2.5f;
     save->bInvertY = true;
-    save->HudScale = 1.5f;
     save->bHudVisible = false;
     save->bDefaultFlightAssist = false;
     save->bVsync = false;
@@ -2313,7 +2307,6 @@ bool FSOLSettingsRulesMigrateV10HoloMenuEffectsTest::RunTest(const FString& /*pa
     TestEqual(TEXT("music kept"), save->MusicVolume, 0.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestEqual(TEXT("sensitivity kept"), save->MouseSensitivity, 2.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestTrue(TEXT("invert Y kept"), save->bInvertY);
-    TestEqual(TEXT("HUD scale kept"), save->HudScale, 1.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestFalse(TEXT("HUD hidden kept"), save->bHudVisible);
     TestFalse(TEXT("flight assist kept"), save->bDefaultFlightAssist);
     TestFalse(TEXT("vsync kept"), save->bVsync);
@@ -2676,7 +2669,6 @@ namespace
         save->MusicVolume = 0.5f;
         save->MouseSensitivity = 2.5f;
         save->bInvertY = true;
-        save->HudScale = 1.5f;
         save->bHudVisible = false;
         save->bDefaultFlightAssist = false;
         save->bVsync = false;
@@ -2756,7 +2748,6 @@ bool FSOLSettingsRulesMigrateV11HudGlowTest::RunTest(const FString& /*parameters
     TestEqual(TEXT("music kept"), save->MusicVolume, 0.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestEqual(TEXT("sensitivity kept"), save->MouseSensitivity, 2.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestTrue(TEXT("invert Y kept"), save->bInvertY);
-    TestEqual(TEXT("HUD scale kept"), save->HudScale, 1.5f, SETTINGSRULES_TEST_TOLERANCE);
     TestFalse(TEXT("HUD hidden kept"), save->bHudVisible);
     TestFalse(TEXT("flight assist kept"), save->bDefaultFlightAssist);
     TestFalse(TEXT("vsync kept"), save->bVsync);
@@ -3082,7 +3073,6 @@ namespace
         save->MusicVolume = 0.5f;
         save->MouseSensitivity = 2.5f;
         save->bInvertY = true;
-        save->HudScale = 1.5f;
         save->bHudVisible = false;
         save->bDefaultFlightAssist = false;
         save->bVsync = false;
@@ -3115,7 +3105,6 @@ namespace
         test.TestEqual(what + TEXT(": music kept"), save->MusicVolume, 0.5f, SETTINGSRULES_TEST_TOLERANCE);
         test.TestEqual(what + TEXT(": sensitivity kept"), save->MouseSensitivity, 2.5f, SETTINGSRULES_TEST_TOLERANCE);
         test.TestTrue(what + TEXT(": invert Y kept"), save->bInvertY);
-        test.TestEqual(what + TEXT(": HUD scale kept"), save->HudScale, 1.5f, SETTINGSRULES_TEST_TOLERANCE);
         test.TestFalse(what + TEXT(": HUD hidden kept"), save->bHudVisible);
         test.TestFalse(what + TEXT(": flight assist kept"), save->bDefaultFlightAssist);
         test.TestFalse(what + TEXT(": vsync kept"), save->bVsync);
@@ -3672,6 +3661,132 @@ bool FSOLSettingsRulesIsSmokeSlotRunTest::RunTest(const FString& /*parameters*/)
     TestFalse(TEXT("a plain menu run"), IsSmokeSlotRun(*(FString(TEXT("-game -")) + CommandLine::MENU)));
     TestFalse(TEXT("a smoke switch outside the list"), IsSmokeSlotRun(*(FString(TEXT("-game -"))
         + CommandLine::SMOKE_FLIGHT)));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLSettingsRulesHudScaleRemovedTest, "SOLTest.SettingsRules.HudScaleRemoved",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The HUD scale setting is gone from the save class without a schema change (SDD 8 Amendment 4): no HudScale property,
+// the schema still 13, and a full save still round-trips through SetValues / GetValues
+bool FSOLSettingsRulesHudScaleRemovedTest::RunTest(const FString& /*parameters*/)
+{
+    TestNull(TEXT("USOLSettingsSave has no HudScale property"),
+        FindFProperty<FProperty>(USOLSettingsSave::StaticClass(), TEXT("HudScale")));
+    TestEqual(TEXT("schema version unchanged"), SOL::Settings::SAVE_VERSION, 13);
+    TestEqual(TEXT("key layout version unchanged"), SOL::Settings::KEY_BINDING_LAYOUT_VERSION, 10);
+    USOLSettingsSave* save = SettingsRulesFullV12Save();
+    save->Version = SOL::Settings::SAVE_VERSION;
+    USOLSettingsSave* copy = NewObject<USOLSettingsSave>();
+    copy->SetValues(save->GetValues());
+    TestTrue(TEXT("values round-trip"), SOLSettingsModel::AreEqual(copy->GetValues(), save->GetValues()));
+    return true;
+}
+
+
+namespace
+{
+    constexpr float SETTINGSRULES_OLD_HUD_SCALE = 1.25f;    // The HudScale an older file holds (not a current glow)
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a name as the save archive writes it (an FName goes out as an FString)
+    TArray<uint8> SettingsRulesNameBytes(const TCHAR* name)
+    {
+        TArray<uint8> bytes;
+        FMemoryWriter writer(bytes);
+        FString text(name);
+        writer << text;
+        return bytes;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the first offset at or after from where a name as the save archive writes it starts, INDEX_NONE if none
+    int32 SettingsRulesFindName(const TArray<uint8>& bytes, const TCHAR* name, const int32 from)
+    {
+        const TArray<uint8> pattern = SettingsRulesNameBytes(name);
+        for (int32 i = FMath::Max(from, 0); i + pattern.Num() <= bytes.Num(); ++i)
+        {
+            if (FMemory::Memcmp(bytes.GetData() + i, pattern.GetData(), pattern.Num()) == 0)
+            {
+                return i;
+            }
+        }
+        return INDEX_NONE;
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLSettingsRulesOldHudScaleTagLoadsTest, "SOLTest.SettingsRules.OldHudScaleTagLoads",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// A file written before the HUD scale was removed still holds a HudScale float tag (SDD 8 Amendment 4, no schema
+// change): such a payload, built from a real save by copying the HudGlow float's tag under the name HudScale, loads
+// through the engine's own LoadGameFromMemory with every value intact (the tagged-property loader skips the name)
+bool FSOLSettingsRulesOldHudScaleTagLoadsTest::RunTest(const FString& /*parameters*/)
+{
+    USOLSettingsSave* source = SettingsRulesFullV12Save();
+    source->Version = SOL::Settings::SAVE_VERSION;
+    TArray<uint8> bytes;
+    if (!TestTrue(TEXT("saved to memory"), UGameplayStatics::SaveGameToMemory(source, bytes)))
+    {
+        return false;
+    }
+
+    // The HudGlow tag and value run from its name to the next tag's name (another property or the None terminator)
+    const int32 glowStart = SettingsRulesFindName(bytes, TEXT("HudGlow"), 0);
+    if (!TestTrue(TEXT("HudGlow tag found"), glowStart != INDEX_NONE))
+    {
+        return false;
+    }
+    int32 glowEnd = SettingsRulesFindName(bytes, TEXT("None"), glowStart + 1);
+    for (TFieldIterator<FProperty> it(USOLSettingsSave::StaticClass()); it; ++it)
+    {
+        const int32 at = it->GetName() == TEXT("HudGlow") ? INDEX_NONE
+            : SettingsRulesFindName(bytes, *it->GetName(), glowStart + 1);
+        if (at != INDEX_NONE && (glowEnd == INDEX_NONE || at < glowEnd))
+        {
+            glowEnd = at;
+        }
+    }
+    const TArray<uint8> glowName = SettingsRulesNameBytes(TEXT("HudGlow"));
+    if (!TestTrue(TEXT("HudGlow tag end found"), glowEnd != INDEX_NONE
+        && glowEnd - glowStart > glowName.Num() + static_cast<int32>(sizeof(float))))
+    {
+        return false;
+    }
+
+    // The value is the block's last four bytes (the layout is checked against the saved glow before it is reused)
+    float savedGlow = 0.0f;
+    FMemory::Memcpy(&savedGlow, bytes.GetData() + glowEnd - sizeof(float), sizeof(float));
+    if (!TestEqual(TEXT("the block ends with the HudGlow value"), savedGlow, source->HudGlow))
+    {
+        return false;
+    }
+
+    // The HudScale tag: the HudGlow tag renamed, holding an older HudScale value, inserted after it
+    TArray<uint8> scaleTag = SettingsRulesNameBytes(TEXT("HudScale"));
+    scaleTag.Append(bytes.GetData() + glowStart + glowName.Num(), glowEnd - glowStart - glowName.Num());
+    const float oldScale = SETTINGSRULES_OLD_HUD_SCALE;
+    FMemory::Memcpy(scaleTag.GetData() + scaleTag.Num() - sizeof(float), &oldScale, sizeof(float));
+    TArray<uint8> oldFile = bytes;
+    oldFile.Insert(scaleTag, glowEnd);
+    TestTrue(TEXT("the payload holds a HudScale tag"), SettingsRulesFindName(oldFile, TEXT("HudScale"), 0)
+        != INDEX_NONE);
+
+    // Loaded through the engine's save-game path: the class from the header, the HudScale tag skipped
+    const USOLSettingsSave* loaded = Cast<USOLSettingsSave>(UGameplayStatics::LoadGameFromMemory(oldFile));
+    if (!TestNotNull(TEXT("the old payload loads as USOLSettingsSave"), loaded))
+    {
+        return false;
+    }
+    TestEqual(TEXT("schema version read"), loaded->Version, SOL::Settings::SAVE_VERSION);
+    TestTrue(TEXT("every other value intact"), SOLSettingsModel::AreEqual(loaded->GetValues(), source->GetValues()));
+    TestEqual(TEXT("HUD glow not taken from the HudScale tag"), loaded->HudGlow, source->HudGlow);
+    TestEqual(TEXT("overlay profiles intact"), loaded->OverlayProfiles.Num(), source->OverlayProfiles.Num());
+    TestEqual(TEXT("key overrides intact"), loaded->KeyOverrides.Num(), source->KeyOverrides.Num());
     return true;
 }
 

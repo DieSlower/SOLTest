@@ -51,3 +51,5 @@ archive.
   resolution to keep VR-capable frame rates without a headset.
 - [`map-overlays-shape-renderer.md`](map-overlays-shape-renderer.md) — the map's route, waypoint, pick and grid
   overlays on the HUD glow-shape renderer, so the Help glossary can draw them (issue #33, D39).
+- [`centred-gui-layout.md`](centred-gui-layout.md) — anchor every GUI to a centred 16:9 layout area so super-wide
+  screens keep empty sides (the proportional-to-height scale itself was done in #56 part 56g-2a).

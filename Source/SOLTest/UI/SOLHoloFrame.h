@@ -22,13 +22,13 @@ class USOLHoloMenuSubsystem;
  * strength, builds the option (c) frame for its own geometry with SOLHoloFrameBuild (the faint tint backing, the
  * broken outline, the fill-faded groups, the sweep and the hover mark) and draws the shapes as one custom-vertex
  * element with the menu material, the same draw path as SSOLHudShapeLayer. The layout the menu sets is in the frame's
- * local Slate units; the frame turns it into pixels with the geometry's scale, and its UI scale follows the viewport
- * height like the HUD's (clamped to [1, HUD_MAX_UI_SCALE], without the HUD's Settings HUD scale: a UMG frame scales
- * like its UMG content). While the menu is Open and nothing changed but the time, the built frame is kept and only the
- * sweep line moves (the outline cache of the 42a review): the shapes are bit for bit what a fresh build gives, and at
- * an unchanged window placement only the sweep's four window-space vertices are rewritten. Every buffer is reserved
- * once in Construct: no heap allocation in project code per frame. No timers, no tick. sol.HudRenderer is not
- * followed (a UMG menu has no Canvas fallback); sol.HudComposite reaches the menu material through the subsystem.
+ * local Slate units; the frame turns it into pixels with the geometry's scale, and its UI scale is the HUD's, from the
+ * viewport height (SOLHoloMenu::UiScaleForHeight, SDD 8 Amendment 4). While the menu is Open and nothing changed
+ * but the time, the built frame is kept and only the sweep line moves (the outline cache of the 42a review): the
+ * shapes are bit for bit what a fresh build gives, and at an unchanged window placement only the sweep's four
+ * window-space vertices are rewritten. Every buffer is reserved once in Construct: no heap allocation in project
+ * code per frame. No timers, no tick. sol.HudRenderer is not followed (a UMG menu has no Canvas fallback);
+ * sol.HudComposite reaches the menu material through the subsystem.
  */
 class SOLTEST_API SSOLHoloFrame : public SLeafWidget
 {

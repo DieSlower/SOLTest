@@ -45,8 +45,9 @@ namespace
     constexpr float PANEL_LIST_WIDTH = 440.0f;
     constexpr float PANEL_LIST_HEIGHT = 230.0f;
 
-    // Room the hologram frame needs inside the panel (local units; the frame's pixel sizes are about 1.5 local units at
-    // 720-1440 px high views, as in the Overlay Menu): below the title, so the steppers start under the frame's title
+    // Room the hologram frame needs inside the panel (local units; the frame's pixel sizes are 1.5 local units on
+    // landscape views 480-8640 px high, as in the Overlay Menu): below the title, so the steppers start under the
+    // frame's title
     // underline (34 px), on the right, clear of the bottom-right step-in, and between the stepper section and the list
     // section, room for the stepped divider (6 px) clear of the key hint
     constexpr float PANEL_FRAMED_TITLE_GAP = 14.0f;

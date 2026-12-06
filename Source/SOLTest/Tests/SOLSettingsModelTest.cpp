@@ -29,7 +29,6 @@ namespace
         values.MusicVolume = 0.4f;
         values.MouseSensitivity = 2.0f;
         values.bInvertY = true;
-        values.HudScale = 1.25f;
         values.bHudVisible = false;
         values.bDefaultFlightAssist = false;
         values.bVsync = false;
@@ -53,7 +52,6 @@ bool FSOLSettingsModelDefaultsTest::RunTest(const FString& /*parameters*/)
     TestEqual(TEXT("Music volume"), defaults.MusicVolume, 0.7f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Mouse sensitivity"), defaults.MouseSensitivity, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestFalse(TEXT("Invert Y"), defaults.bInvertY);
-    TestEqual(TEXT("HUD scale"), defaults.HudScale, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestTrue(TEXT("HUD visible"), defaults.bHudVisible);
     TestTrue(TEXT("Default flight assist"), defaults.bDefaultFlightAssist);
     TestTrue(TEXT("VSync"), defaults.bVsync);
@@ -66,12 +64,47 @@ bool FSOLSettingsModelDefaultsTest::RunTest(const FString& /*parameters*/)
     return true;
 }
 
+namespace
+{
+    // Whether a value set type still has a HudScale field (SDD 8 Amendment 4 removed it; the static_assert below
+    // keeps a field of that name from coming back)
+    template <typename TValues>
+    constexpr bool SETTINGSMODEL_HAS_HUD_SCALE = requires(TValues values) { values.HudScale; };
+    static_assert(!SETTINGSMODEL_HAS_HUD_SCALE<SOLSettingsModel::FSettingsValues>,
+        "The HUD scale setting is removed: the HUD scale is automatic (SDD 8 Amendment 4)");
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLSettingsModelHudScaleRemovedTest, "SOLTest.SettingsModel.HudScaleRemoved",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// With the HUD scale gone (the removal itself is the compile-time check above), the HUD fields next to it (glow,
+// visibility, effects) still make two value sets differ, and Sanitized keeps a valid custom set as it is
+bool FSOLSettingsModelHudScaleRemovedTest::RunTest(const FString& /*parameters*/)
+{
+    using namespace SOLSettingsModel;
+    const FSettingsValues custom = SettingsModelCustomValues();
+    TestTrue(TEXT("custom set equals its sanitized form"), AreEqual(custom, Sanitized(custom)));
+    TestFalse(TEXT("custom set differs from the defaults"), AreEqual(custom, FSettingsValues()));
+    FSettingsValues glow = custom;
+    glow.HudGlow = custom.HudGlow + 0.5f;
+    TestFalse(TEXT("HUD glow still compared"), AreEqual(custom, glow));
+    FSettingsValues visible = custom;
+    visible.bHudVisible = !custom.bHudVisible;
+    TestFalse(TEXT("HUD visibility still compared"), AreEqual(custom, visible));
+    FSettingsValues effects = custom;
+    effects.HudEffectsStrength = custom.HudEffectsStrength + 0.5f;
+    TestFalse(TEXT("HUD effects still compared"), AreEqual(custom, effects));
+    return true;
+}
+
 //////////////////////////////////////////////////////////////////////////
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLSettingsModelClampTest, "SOLTest.SettingsModel.Clamp",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// Out-of-range values clamp to each field's range (volumes [0,1], sensitivity [0.1,5], HUD [0.5,2], quality [0,4])
+// Out-of-range values clamp to each field's range (volumes [0,1], sensitivity [0.1,5], HUD glow [0,2], quality [0,4])
 bool FSOLSettingsModelClampTest::RunTest(const FString& /*parameters*/)
 {
     using namespace SOLSettingsModel;
@@ -80,14 +113,14 @@ bool FSOLSettingsModelClampTest::RunTest(const FString& /*parameters*/)
     low.SfxVolume = -1.0f;
     low.MusicVolume = -100.0f;
     low.MouseSensitivity = 0.0f;
-    low.HudScale = 0.1f;
+    low.HudGlow = -0.5f;
     low.QualityPreset = -3;
     const FSettingsValues lowOut = Sanitized(low);
     TestEqual(TEXT("Master low"), lowOut.MasterVolume, 0.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("SFX low"), lowOut.SfxVolume, 0.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Music low"), lowOut.MusicVolume, 0.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Sensitivity low"), lowOut.MouseSensitivity, 0.1f, SETTINGSMODEL_TOLERANCE);
-    TestEqual(TEXT("HUD scale low"), lowOut.HudScale, 0.5f, SETTINGSMODEL_TOLERANCE);
+    TestEqual(TEXT("HUD glow low"), lowOut.HudGlow, 0.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Quality low"), lowOut.QualityPreset, 0);
 
     FSettingsValues high;
@@ -95,14 +128,14 @@ bool FSOLSettingsModelClampTest::RunTest(const FString& /*parameters*/)
     high.SfxVolume = 2.0f;
     high.MusicVolume = 10.0f;
     high.MouseSensitivity = 50.0f;
-    high.HudScale = 3.0f;
+    high.HudGlow = 3.0f;
     high.QualityPreset = 9;
     const FSettingsValues highOut = Sanitized(high);
     TestEqual(TEXT("Master high"), highOut.MasterVolume, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("SFX high"), highOut.SfxVolume, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Music high"), highOut.MusicVolume, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Sensitivity high"), highOut.MouseSensitivity, 5.0f, SETTINGSMODEL_TOLERANCE);
-    TestEqual(TEXT("HUD scale high"), highOut.HudScale, 2.0f, SETTINGSMODEL_TOLERANCE);
+    TestEqual(TEXT("HUD glow high"), highOut.HudGlow, 2.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Quality high"), highOut.QualityPreset, 4);
     return true;
 }
@@ -123,7 +156,6 @@ bool FSOLSettingsModelInRangeTest::RunTest(const FString& /*parameters*/)
     TestEqual(TEXT("Music"), out.MusicVolume, 0.4f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Sensitivity"), out.MouseSensitivity, 2.0f, SETTINGSMODEL_TOLERANCE);
     TestTrue(TEXT("Invert Y kept"), out.bInvertY);
-    TestEqual(TEXT("HUD scale"), out.HudScale, 1.25f, SETTINGSMODEL_TOLERANCE);
     TestFalse(TEXT("HUD hidden kept"), out.bHudVisible);
     TestFalse(TEXT("Flight assist off kept"), out.bDefaultFlightAssist);
     TestFalse(TEXT("VSync off kept"), out.bVsync);
@@ -133,12 +165,12 @@ bool FSOLSettingsModelInRangeTest::RunTest(const FString& /*parameters*/)
     FSettingsValues edges;
     edges.MasterVolume = 0.0f;
     edges.MouseSensitivity = 0.1f;
-    edges.HudScale = 2.0f;
+    edges.HudGlow = 2.0f;
     edges.QualityPreset = 0;
     const FSettingsValues edgesOut = Sanitized(edges);
     TestEqual(TEXT("Volume 0 kept"), edgesOut.MasterVolume, 0.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Sensitivity 0.1 kept"), edgesOut.MouseSensitivity, 0.1f, SETTINGSMODEL_TOLERANCE);
-    TestEqual(TEXT("HUD 2 kept"), edgesOut.HudScale, 2.0f, SETTINGSMODEL_TOLERANCE);
+    TestEqual(TEXT("HUD glow 2 kept"), edgesOut.HudGlow, 2.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Quality 0 kept"), edgesOut.QualityPreset, 0);
     return true;
 }
@@ -157,24 +189,24 @@ bool FSOLSettingsModelNonFiniteTest::RunTest(const FString& /*parameters*/)
     bad.SfxVolume = SETTINGSMODEL_NAN;
     bad.MusicVolume = SETTINGSMODEL_NAN;
     bad.MouseSensitivity = SETTINGSMODEL_NAN;
-    bad.HudScale = SETTINGSMODEL_NAN;
+    bad.HudGlow = SETTINGSMODEL_NAN;
     const FSettingsValues out = Sanitized(bad);
     TestEqual(TEXT("NaN master -> 1"), out.MasterVolume, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("NaN SFX -> 1"), out.SfxVolume, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("NaN music -> 0.7"), out.MusicVolume, 0.7f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("NaN sensitivity -> 1"), out.MouseSensitivity, 1.0f, SETTINGSMODEL_TOLERANCE);
-    TestEqual(TEXT("NaN HUD scale -> 1"), out.HudScale, 1.0f, SETTINGSMODEL_TOLERANCE);
+    TestEqual(TEXT("NaN HUD glow -> 1"), out.HudGlow, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("Non-float fields untouched"), out.QualityPreset, 1);
     TestTrue(TEXT("Bool fields untouched"), out.bInvertY);
 
     FSettingsValues inf;
     inf.MasterVolume = SETTINGSMODEL_INF;
     inf.MouseSensitivity = -SETTINGSMODEL_INF;
-    inf.HudScale = SETTINGSMODEL_INF;
+    inf.HudGlow = SETTINGSMODEL_INF;
     const FSettingsValues infOut = Sanitized(inf);
     TestEqual(TEXT("+inf volume -> 1"), infOut.MasterVolume, 1.0f, SETTINGSMODEL_TOLERANCE);
     TestEqual(TEXT("-inf sensitivity -> 0.1"), infOut.MouseSensitivity, 0.1f, SETTINGSMODEL_TOLERANCE);
-    TestEqual(TEXT("+inf HUD -> 2"), infOut.HudScale, 2.0f, SETTINGSMODEL_TOLERANCE);
+    TestEqual(TEXT("+inf HUD glow -> 2"), infOut.HudGlow, 2.0f, SETTINGSMODEL_TOLERANCE);
     return true;
 }
 
@@ -265,10 +297,10 @@ bool FSOLSettingsModelMakeModelTest::RunTest(const FString& /*parameters*/)
 {
     using namespace SOLSettingsModel;
     FSettingsValues loaded = SettingsModelCustomValues();
-    loaded.HudScale = 7.0f;
+    loaded.HudGlow = 7.0f;
     const FSettingsModel model = MakeModel(loaded);
-    TestEqual(TEXT("Saved sanitized"), model.Saved.HudScale, 2.0f, SETTINGSMODEL_TOLERANCE);
-    TestEqual(TEXT("Pending sanitized"), model.Pending.HudScale, 2.0f, SETTINGSMODEL_TOLERANCE);
+    TestEqual(TEXT("Saved sanitized"), model.Saved.HudGlow, 2.0f, SETTINGSMODEL_TOLERANCE);
+    TestEqual(TEXT("Pending sanitized"), model.Pending.HudGlow, 2.0f, SETTINGSMODEL_TOLERANCE);
     TestTrue(TEXT("Saved == Pending"), AreEqual(model.Saved, model.Pending));
     TestFalse(TEXT("Fresh model is clean"), IsDirty(model));
     return true;
@@ -359,7 +391,7 @@ bool FSOLSettingsModelCommitTest::RunTest(const FString& /*parameters*/)
     FSettingsValues edited = model.Pending;
     edited.SfxVolume = 0.3f;
     edited.bInvertY = true;
-    edited.HudScale = 1.5f;
+    edited.HudGlow = 1.5f;
     SetPending(model, edited);
     TestTrue(TEXT("Dirty model needs a write"), CommitIfDirty(model));
     TestTrue(TEXT("Saved adopts Pending"), AreEqual(model.Saved, edited));

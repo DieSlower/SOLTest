@@ -1968,7 +1968,9 @@ bool FSOLHoloMenuCapacityTest::RunTest(const FString& /*parameters*/)
         FVector2f(40.0f, 70.0f), FVector2f(100.0f, 40.0f), FVector2f(400.0f, 300.0f), FVector2f(1280.0f, 720.0f),
         FVector2f(4000.0f, 2000.0f) };
     const FVector2f origins[] = { FVector2f(0.0f, 0.0f), FVector2f(-500.0f, 250.0f) };
-    const float scales[] = { 0.5f, 1.0f, 2.0f, HOLOMENUTEST_NAN };
+    // The scales include the automatic HUD scale's range (height / 720, SDD 8 Amendment 4: 0.75 at 540 px, 3 at 2160,
+    // 6 at 4320) and one past the geometry's clamp (UI_SCALE_MAX 16)
+    const float scales[] = { 0.5f, 0.75f, 1.0f, 2.0f, 3.0f, 6.0f, 100.0f, HOLOMENUTEST_NAN };
     const float titles[] = { 0.0f, 50.0f, 200.0f, 1.0e4f };
     TArray<float> fractions;
     fractions.Reserve(104);

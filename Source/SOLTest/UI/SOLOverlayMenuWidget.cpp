@@ -55,8 +55,9 @@ namespace
     // the frame it happened in, so the next tick reads it (the second frame is a margin)
     constexpr int32 OVERLAY_MENU_LAYOUT_SETTLE_FRAMES = 2;
 
-    // Room the hologram frame needs inside the standalone panel (local units; the frame's pixel sizes are about 1.5
-    // local units at 720-1440 px high views, where the UMG scale is 2/3 of the frame's UI scale): below the title, so
+    // Room the hologram frame needs inside the standalone panel (local units; the frame's pixel sizes are 1.5 local
+    // units at any view whose shortest side is 480-8640 px, where the UMG DPI scale is 2/3 of the frame's UI scale,
+    // height / 720 against the engine curve's shortest side / 1080; for landscape windows): below the title, so
     // the tabs start under the frame's title underline (34 px), and on the right, clear of the bottom-right step-in
     constexpr float OVERLAY_MENU_FRAMED_TITLE_GAP = 28.0f;
     constexpr float OVERLAY_MENU_FRAMED_RIGHT_ROOM = 16.0f;

@@ -21,7 +21,6 @@ namespace SOLSettingsModel
         float MusicVolume = 0.7f;
         float MouseSensitivity = 1.0f;
         bool bInvertY = false;
-        float HudScale = 1.0f;
         bool bHudVisible = true;
         bool bDefaultFlightAssist = true;
         bool bVsync = true;

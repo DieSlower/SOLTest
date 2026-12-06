@@ -94,7 +94,7 @@ single-precision rendering cannot resolve the picture at all (section 4.4).
 | Piece | Where | State |
 |---|---|---|
 | Radar | `ASOLFlightHud::DrawRadar` (`UI/SOLFlightHud.cpp` ~3370), `SOLHudSymbols::AppendRadarScope` | Canvas plus glow-shape layer. Radius `RADAR_RADIUS_PX` 105 x `mUiScale`, centre `rightEdge - radius`, the scope bottom plus stalks and the range label end at `ClipY - HUD_MARGIN_PX x s` |
-| UI scale | `ASOLFlightHud::DrawHUD` | `s = clamp(ClipY / 720, 1, 2) x HudScale` (HudScale 0.5-2.0), so `s` is 0.5-4.0; 1.5 at 1080p default |
+| UI scale | `ASOLFlightHud::DrawHUD` | As surveyed: `s = clamp(ClipY / 720, 1, 2) x HudScale` (HudScale 0.5-2.0). *Since part 56g-2a (SDD 8 Amendment 4): `s = ClipY / 720` exactly (`SOLHoloMenu::UiScaleForHeight`, no cap or floor, no HudScale setting any more): 1.0 at 720p, 1.5 at 1080p, 2.0 at 1440p, 3.0 at 4K* |
 | Selection | `USOLTargetingSubsystem` | Candidates = registry bodies, then registered `ISOLTargetable`s (only dropped targets and smoke targets today). `FSOLTargetInfo` = Name, PositionM, VelocityMps, RadiusM (Unreal-handed universe, m, m/s). **NPC ships are not selectable** (the ship row's Target is greyed, #40) |
 | Target card / bracket | `ASOLFlightHud::DrawTarget`, `DrawTargetCard` | Distance by `SOLHudFormat::AppendDistanceM` (m under 1 km, "%.1f km" under 0.01 AU, "%.4f AU"); bodies placed by `USOLAnchorSubsystem::ComputeBodyRenderPlacement`, others by `ComputePointRenderLocationCm` |
 | Render tiers | `USOLNpcSubsystem::Update` ~1686-1711, `USOLNpcTierProcessor` | Mesh and hull radii from the hull bounding diameter at the **main camera's** reference focal (`ViewCamera`), capped by the Mid radius (2,000 km), shrunk by `MeshBudget` 32 / `InstancedBudget` 20,000. Far ships (beyond the Mid radius) are GPU-rail points only (far layer dark in flight). Full AI (attitude) only within 50 km |
@@ -118,6 +118,10 @@ right  = (ClipX - HUD_MARGIN_PX x s) - 2R - PANEL_GAP_PX x s
 bottom = ClipY - HUD_MARGIN_PX x s
 panel  = [right - 2R, bottom - 2R] .. [right, bottom]
 ```
+
+*Superseded by 56g-2b (the panel moves above the radar; this table is rewritten there). Already false since 56g-2a:
+the HudScale rows (the setting is gone) and the 3840x2160 row (s is 3.0 there, a 630 px panel; 4320 px high gives 6.0
+and 1260 px).*
 
 | Canvas (HudScale 1) | s | Side (device px) | Panel min (x, y) |
 |---|---|---|---|
@@ -214,7 +218,8 @@ corresponds to a 1.146 degree near field). No capture is ever set narrower than 
 dedicated pool-style hull mesh (the cone hull, fixed attitude, double transform) at scripted universe positions moving
 at 10 km/s against the player, the player crossing at least one 10 km render-origin rebase per case, and runs the
 two-pass capture at 1920x1080 Epic (panel 315 px) and at HudScale 2 on 2560x1440 (840 px is the 4K-HudScale-2 bound,
-measured as an 840 px capture). Cases: zoom 1x (D = r sqrt 2 plus 1 %), 100x, 200x, 500x, 1,000x, 10,000x (172 km),
+measured as an 840 px capture; *since 56g-2a there is no HudScale: 840 px is only a stress bound, larger than the 4K
+panel of 630 px, while a 4320 px high view gives 1260 px, past this gate, see TECH_DEBT*). Cases: zoom 1x (D = r sqrt 2 plus 1 %), 100x, 200x, 500x, 1,000x, 10,000x (172 km),
 the old 6,000,000x (103,400 km), the minimum FOV (197,481 km) and beyond it (400,000 km, target half the panel). Per
 case 120 consecutive captures, read back from the render target: silhouette centroid (intensity weighted) and the four
 extreme edge crossings (sub-pixel, interpolated at 50 % coverage). Each frame is judged against a **double-precision
@@ -975,7 +980,8 @@ closed, `-SOLRebuild -SOLOnly=`).
 - **Gates (Q16, user-approved), 1920x1080 Epic, interleaved A B B A with `sol.TargetZoom` 1 / 0:** GPU at most **0.35 ms**
   single pass and **0.50 ms** split; render thread at most **0.40 ms**; game thread at most **0.05 ms**; NPC update
   delta with a forced Far target at most **0.01 ms**. Records (not gated): 1280x720, 2560x1440 (the 4K proxy, 420 px
-  panel), an 840 px panel (HudScale 2 at 4K proxy), Low and High presets. VR: recorded as deferred, not run.
+  panel), an 840 px panel (HudScale 2 at 4K proxy; *since 56g-2a a stress size only, the 4K panel is 630 px*), Low and
+  High presets. VR: recorded as deferred, not run.
 - **Views:** Earth spawn with a planet target (single pass), a far NPC target at the minimum FOV (split, forced Far ship),
   a dropped target at 172 km, a battle with 500 ships and a held NPC target (reserved slot binding), the Sun as target.
 
@@ -995,6 +1001,7 @@ closed, `-SOLRebuild -SOLOnly=`).
   component draws several bodies, the others appear in the near pass at the wrong scale (implementer checks, reports).
 - **Aliasing** of a small target without temporal AA (FXAA only); stable because the camera tracks the target.
 - **Layout** at HudScale 2 on 1280x720 (420 px panel reaches x 376): overlap with the speed card is checked by the smoke.
+  *Void since 56g-2a: the HudScale setting was removed (SDD 8 Amendment 4) and the smoke's HudScale step with it.*
 - **#40 dependency** (Q1): the player cannot select a ship until #40.
 - **Far NPC target** (4.7 item 2): forcing a Far entity to Mid is unverified (chunk archetypes, chunk-level wake); the
   rail-placed pool component is the fallback. 56f reads first and reports.
