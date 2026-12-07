@@ -5,10 +5,14 @@
 
 #include "Interaction/SOLActionTable.h"
 #include "Interaction/SOLInteractMenus.h"
+#include "Interaction/SOLInteractionSubsystem.h"
 #include "SOLConstants.h"
+#include "UI/SOLKeyMenu.h"
 #include "UI/SOLOverlayIcons.h"
 
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
 
 #include <limits>
 
@@ -1664,6 +1668,368 @@ bool FSOLInteractMenusListPlaceTest::RunTest(const FString& /*parameters*/)
         FVector2D(300.0, 200.0), offset, margin), FVector2D(12.0, 64.0), TEXT("too wide"));
     InteractMenusCheckVector2(*this, PlacePanel(FVector2D(500.0, 100.0), FVector2D(100.0, 500.0),
         FVector2D(1920.0, 300.0), offset, margin), FVector2D(514.0, 12.0), TEXT("too tall"));
+    return true;
+}
+
+// --- Key menu hover and press on the interaction subsystem (issue #61 part 61b, SDD 61 section 4.5, C8) ---
+//
+// Test-after (the plan allows it for this wiring): a bare USOLInteractionSubsystem (NewObject, no world, not
+// initialized) holds the rects, the hover flags and the classify call; none of these paths reads another subsystem.
+// The HUD's ClearKeyMenuRects at DrawHUD start, the pawn's HandleFire branch and the HUD's toggle need a world and are
+// covered by the 61e smoke (-SOLSmokeKeyMenu) and the -SOLSmokeInteract re-run.
+
+namespace
+{
+    // The key menu rects of the tests (canvas px (= viewport px), s = 1): an 18 px icon (hit rect grown by
+    // ICON_HIT_SLACK_PX 6 to (10, 84)-(40, 114)) and an open card below it
+    constexpr double INTERACTKEYMENU_ICON_MIN_X = 16.0;
+    constexpr double INTERACTKEYMENU_ICON_MIN_Y = 90.0;
+    constexpr double INTERACTKEYMENU_ICON_SIZE = 18.0;
+    constexpr double INTERACTKEYMENU_SLACK = SOL::Interact::ICON_HIT_SLACK_PX;
+    const FVector2D INTERACTKEYMENU_ON_ICON(25.0, 99.0);            // Icon centre (an overlay icon sits under it)
+    const FVector2D INTERACTKEYMENU_IN_CARD(200.0, 200.0);          // Inside the card (an overlay icon sits under it)
+    const FVector2D INTERACTKEYMENU_AWAY(800.0, 500.0);             // Clear of both (an overlay icon sits here)
+    const FVector2D INTERACTKEYMENU_VIEW(1280.0, 720.0);
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the test's key menu rects: the icon, and the card when bCardOpen (invalid otherwise, as the HUD hands it)
+    FSOLKeyMenuRects InteractKeyMenuRects(const bool bCardOpen)
+    {
+        FSOLKeyMenuRects rects;
+        rects.Icon = FBox2D(FVector2D(INTERACTKEYMENU_ICON_MIN_X, INTERACTKEYMENU_ICON_MIN_Y),
+            FVector2D(INTERACTKEYMENU_ICON_MIN_X + INTERACTKEYMENU_ICON_SIZE,
+                INTERACTKEYMENU_ICON_MIN_Y + INTERACTKEYMENU_ICON_SIZE));
+        rects.Card = bCardOpen ? FBox2D(FVector2D(16.0, 120.0), FVector2D(477.0, 293.0)) : FBox2D(ForceInit);
+        rects.UiScale = 1.0f;
+        return rects;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a bare interaction subsystem with three dropped-target overlay icons: under the key icon, under the card
+    // and clear of both (a dropped target needs no registry for its actions, so a radial menu can open on it)
+    TStrongObjectPtr<USOLInteractionSubsystem> InteractKeyMenuNewSubsystem()
+    {
+        TStrongObjectPtr<USOLInteractionSubsystem> interaction(
+            NewObject<USOLInteractionSubsystem>(GetTransientPackage()));
+        FSOLIconHit hits[3];
+        const FVector2D centres[3] = { INTERACTKEYMENU_ON_ICON, INTERACTKEYMENU_IN_CARD, INTERACTKEYMENU_AWAY };
+        for (int32 index = 0; index < 3; ++index)
+        {
+            hits[index].CenterPx = centres[index];
+            hits[index].RadiusPx = 8.0;
+            hits[index].Object = InteractMenusRef(ESOLObjectKind::DroppedTarget, index);
+        }
+        interaction->SetIconHits(MakeArrayView(hits, 3), INTERACTKEYMENU_VIEW, 1.0f);
+        return interaction;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Asserts the key menu hover flags and the hovered overlay object after an update
+    void InteractKeyMenuCheckHover(FAutomationTestBase& test, const USOLInteractionSubsystem& interaction,
+        const bool bIcon, const bool bCard, const FSOLObjectRef& hovered, const TCHAR* label)
+    {
+        test.TestEqual(FString::Printf(TEXT("%s: icon hovered"), label), interaction.IsKeyMenuIconHovered(), bIcon);
+        test.TestEqual(FString::Printf(TEXT("%s: card hovered"), label), interaction.IsKeyMenuCardHovered(), bCard);
+        test.TestTrue(FString::Printf(TEXT("%s: overlay hover"), label), interaction.GetHovered() == hovered);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Asserts what a press at a cursor classifies as
+    void InteractKeyMenuCheckPress(FAutomationTestBase& test, const USOLInteractionSubsystem& interaction,
+        const FVector2D& cursorPx, const ESOLKeyMenuPress want, const TCHAR* label)
+    {
+        test.TestEqual(FString::Printf(TEXT("%s: press"), label),
+            static_cast<int32>(interaction.ClassifyKeyMenuPress(cursorPx)), static_cast<int32>(want));
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLInteractMenusKeyMenuHoverTest, "SOLTest.InteractMenus.KeyMenuHover",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// With no key menu rects (61b as shipped: the HUD hands none over) the overlay hover is unchanged; with rects the icon
+// (grown by the slack, edge included) and the open card are hovered only by a free cursor, and while either is hovered
+// no overlay icon is (C8); with the radial menu open the key menu is never hovered and the menu's object keeps the hover
+bool FSOLInteractMenusKeyMenuHoverTest::RunTest(const FString& /*parameters*/)
+{
+    const TStrongObjectPtr<USOLInteractionSubsystem> interaction = InteractKeyMenuNewSubsystem();
+    const FSOLObjectRef underIcon = InteractMenusRef(ESOLObjectKind::DroppedTarget, 0);
+    const FSOLObjectRef underCard = InteractMenusRef(ESOLObjectKind::DroppedTarget, 1);
+    const FSOLObjectRef away = InteractMenusRef(ESOLObjectKind::DroppedTarget, 2);
+    const FSOLObjectRef none;
+
+    // A new subsystem: no rects, nothing hovered
+    TestFalse(TEXT("new: icon rect invalid"), interaction->GetKeyMenuRects().Icon.bIsValid != 0);
+    TestFalse(TEXT("new: card rect invalid"), interaction->GetKeyMenuRects().Card.bIsValid != 0);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, none, TEXT("new"));
+
+    // Inert (no rects): the overlay icons hover exactly as before
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, underIcon, TEXT("no rects, on the icon's place"));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, underCard, TEXT("no rects, in the card's place"));
+
+    // Icon handed over, card closed: the icon hides the overlay icon under it; the card's place does not
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(false));
+    TestTrue(TEXT("rects stored"), interaction->GetKeyMenuRects().Icon == InteractKeyMenuRects(false).Icon);
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, none, TEXT("closed card, on the icon"));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, underCard, TEXT("closed card, in its place"));
+
+    // The slack: the hit rect's corner is on the icon, a hair outside is not
+    const FVector2D corner(INTERACTKEYMENU_ICON_MIN_X - INTERACTKEYMENU_SLACK,
+        INTERACTKEYMENU_ICON_MIN_Y - INTERACTKEYMENU_SLACK);
+    interaction->UpdateHover(corner, true);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, none, TEXT("slack corner"));
+    interaction->UpdateHover(corner - FVector2D(0.01, 0.0), true);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, none, TEXT("just outside the slack"));
+
+    // Card open: the card hides the overlay icon under it; away from both the overlay icon hovers
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(true));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true);
+    InteractKeyMenuCheckHover(*this, *interaction, false, true, none, TEXT("open card, inside"));
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, none, TEXT("open card, on the icon"));
+    interaction->UpdateHover(INTERACTKEYMENU_AWAY, true);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, away, TEXT("open card, away"));
+
+    // A cursor that is not free (steering, free look, a panel): nothing hovers, key menu included
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, false);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, none, TEXT("not free, on the icon"));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, false);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, none, TEXT("not free, in the card"));
+
+    // Radial menu open on the far icon: the key menu is not hovered, the menu's object keeps the hover. The two flag
+    // checks cannot fail on their own (the cursor tests just before left both flags false anyway); the hovered object
+    // is what catches a reorder that tests the key menu before the open radial menu
+    interaction->UpdateHover(INTERACTKEYMENU_AWAY, true);
+    if (TestTrue(TEXT("radial opens on the far icon"), interaction->PressPrimary(INTERACTKEYMENU_AWAY)))
+    {
+        interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+        InteractKeyMenuCheckHover(*this, *interaction, false, false, away, TEXT("radial open, on the icon"));
+        interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true);
+        InteractKeyMenuCheckHover(*this, *interaction, false, false, away, TEXT("radial open, in the card"));
+        TestTrue(TEXT("radial cancelled"), interaction->CancelRadial());
+    }
+
+    // After the radial closes the key menu hovers again
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, none, TEXT("radial closed, on the icon"));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLInteractMenusKeyMenuPressTest, "SOLTest.InteractMenus.KeyMenuPress",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// ClassifyKeyMenuPress: None with no rects (61b as shipped); Icon only when the icon was hovered at the last update and
+// the cursor is in its hit rect; Card when the cursor is in the open card; None elsewhere and for a closed card. While
+// the icon or card is hovered PressPrimary opens no radial menu on the overlay icon under it (C8)
+bool FSOLInteractMenusKeyMenuPressTest::RunTest(const FString& /*parameters*/)
+{
+    const TStrongObjectPtr<USOLInteractionSubsystem> interaction = InteractKeyMenuNewSubsystem();
+
+    // No rects: every press is None, wherever it lands
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::None,
+        TEXT("no rects, icon place"));
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_IN_CARD, ESOLKeyMenuPress::None,
+        TEXT("no rects, card place"));
+
+    // Icon handed over but not hovered at the last update (the cursor just arrived): None, as the radial's rule
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(false));
+    interaction->UpdateHover(INTERACTKEYMENU_AWAY, true);
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::None,
+        TEXT("icon not hovered yet"));
+
+    // Hovered: Icon; a closed card's place is None
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::Icon,
+        TEXT("icon hovered"));
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_IN_CARD, ESOLKeyMenuPress::None,
+        TEXT("closed card's place"));
+    TestFalse(TEXT("C8: no radial on the overlay icon under the key icon"),
+        interaction->PressPrimary(INTERACTKEYMENU_ON_ICON));
+    TestFalse(TEXT("C8: radial stays closed"), interaction->IsRadialOpen());
+
+    // Hovered but not free at the last update: None
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, false);
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::None,
+        TEXT("icon, cursor not free"));
+
+    // Card open: Card inside (edge included), None outside; the icon still goes first
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(true));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true);
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_IN_CARD, ESOLKeyMenuPress::Card,
+        TEXT("in the card"));
+    InteractKeyMenuCheckPress(*this, *interaction, FVector2D(477.0, 293.0), ESOLKeyMenuPress::Card,
+        TEXT("card corner"));
+    InteractKeyMenuCheckPress(*this, *interaction, FVector2D(477.01, 293.0), ESOLKeyMenuPress::None,
+        TEXT("just outside the card"));
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_AWAY, ESOLKeyMenuPress::None, TEXT("away"));
+    TestFalse(TEXT("C8: no radial on the overlay icon under the card"),
+        interaction->PressPrimary(INTERACTKEYMENU_IN_CARD));
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::Icon,
+        TEXT("open card, icon hovered"));
+
+    // Non-finite cursors are never a key menu press
+    const FVector2D nanCursor(INTERACTMENUS_NAN, 99.0);
+    InteractKeyMenuCheckPress(*this, *interaction, nanCursor, ESOLKeyMenuPress::None, TEXT("NaN cursor"));
+    InteractKeyMenuCheckPress(*this, *interaction, FVector2D(INTERACTMENUS_INF, INTERACTMENUS_INF),
+        ESOLKeyMenuPress::None, TEXT("infinite cursor"));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLInteractMenusKeyMenuRadialCancelTest, "SOLTest.InteractMenus.KeyMenuRadialCancel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (61b review) A radial menu whose object left the icons is cancelled inside UpdateHover, and the same update then
+// computes the key menu hover as for a closed radial: the key icon is hovered and hides the overlay icon under it
+bool FSOLInteractMenusKeyMenuRadialCancelTest::RunTest(const FString& /*parameters*/)
+{
+    const TStrongObjectPtr<USOLInteractionSubsystem> interaction = InteractKeyMenuNewSubsystem();
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(false));
+    interaction->UpdateHover(INTERACTKEYMENU_AWAY, true);
+    if (!TestTrue(TEXT("radial opens on the far icon"), interaction->PressPrimary(INTERACTKEYMENU_AWAY)))
+    {
+        return true;
+    }
+    const int32 cancelsBefore = interaction->GetRadialCancelCount();
+
+    // The next frame's icons no longer hold the radial's object (it went off screen); the other two stay
+    FSOLIconHit hits[2];
+    const FVector2D centres[2] = { INTERACTKEYMENU_ON_ICON, INTERACTKEYMENU_IN_CARD };
+    for (int32 index = 0; index < 2; ++index)
+    {
+        hits[index].CenterPx = centres[index];
+        hits[index].RadiusPx = 8.0;
+        hits[index].Object = InteractMenusRef(ESOLObjectKind::DroppedTarget, index);
+    }
+    interaction->SetIconHits(MakeArrayView(hits, 2), INTERACTKEYMENU_VIEW, 1.0f);
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    TestFalse(TEXT("radial cancelled"), interaction->IsRadialOpen());
+    TestEqual(TEXT("one cancel counted"), interaction->GetRadialCancelCount(), cancelsBefore + 1);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, FSOLObjectRef(),
+        TEXT("radial cancelled, on the key icon"));
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::Icon,
+        TEXT("radial cancelled, press on the key icon"));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLInteractMenusKeyMenuStaleTest, "SOLTest.InteractMenus.KeyMenuStale",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (61b review) Rects stamped at frame N (the HUD's DrawHUD) count at N and N + 1 (input and the pawn tick of the next
+// frame) and are stale from N + 2 (no DrawHUD ran since: HUD hidden, no canvas): no hover flag, every press None, and
+// the overlay icon under the key icon hovers again. Explicit frames throughout, the real GFrameCounter is not used
+bool FSOLInteractMenusKeyMenuStaleTest::RunTest(const FString& /*parameters*/)
+{
+    constexpr uint64 frame = 5000;
+    const TStrongObjectPtr<USOLInteractionSubsystem> interaction = InteractKeyMenuNewSubsystem();
+    const FSOLObjectRef underIcon = InteractMenusRef(ESOLObjectKind::DroppedTarget, 0);
+    const FSOLObjectRef underCard = InteractMenusRef(ESOLObjectKind::DroppedTarget, 1);
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(true), frame);
+    TestEqual(TEXT("stamp stored"), interaction->GetKeyMenuRectsFrame(), frame);
+
+    // Same frame and the next: the icon and the card hover and take the press
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true, frame);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, FSOLObjectRef(), TEXT("frame N, on the icon"));
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true, frame + 1);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, FSOLObjectRef(), TEXT("frame N + 1, on the icon"));
+    TestEqual(TEXT("frame N + 1: icon press"), static_cast<int32>(interaction->ClassifyKeyMenuPress(
+        INTERACTKEYMENU_ON_ICON, frame + 1)), static_cast<int32>(ESOLKeyMenuPress::Icon));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true, frame + 1);
+    InteractKeyMenuCheckHover(*this, *interaction, false, true, FSOLObjectRef(), TEXT("frame N + 1, in the card"));
+    TestEqual(TEXT("frame N + 1: card press"), static_cast<int32>(interaction->ClassifyKeyMenuPress(
+        INTERACTKEYMENU_IN_CARD, frame + 1)), static_cast<int32>(ESOLKeyMenuPress::Card));
+
+    // A press at N + 2 with the icon flag of an update at N + 1: stale, so None
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true, frame + 1);
+    TestEqual(TEXT("frame N + 2: icon press with a fresh flag is None"),
+        static_cast<int32>(interaction->ClassifyKeyMenuPress(INTERACTKEYMENU_ON_ICON, frame + 2)),
+        static_cast<int32>(ESOLKeyMenuPress::None));
+    TestEqual(TEXT("frame N + 2: card press is None"), static_cast<int32>(interaction->ClassifyKeyMenuPress(
+        INTERACTKEYMENU_IN_CARD, frame + 2)), static_cast<int32>(ESOLKeyMenuPress::None));
+
+    // Updates at N + 2: no key menu hover, the overlay icons under the icon and the card hover again
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true, frame + 2);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, underIcon, TEXT("frame N + 2, on the icon"));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true, frame + 2);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, underCard, TEXT("frame N + 2, in the card"));
+
+    // Restamped (the HUD drew again): live again
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(true), frame + 2);
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true, frame + 3);
+    InteractKeyMenuCheckHover(*this, *interaction, true, false, FSOLObjectRef(), TEXT("restamped, on the icon"));
+
+    // ClearKeyMenuRects still forgets them within the stamp's frames
+    interaction->ClearKeyMenuRects();
+    TestEqual(TEXT("cleared: press None"), static_cast<int32>(interaction->ClassifyKeyMenuPress(
+        INTERACTKEYMENU_ON_ICON, frame + 3)), static_cast<int32>(ESOLKeyMenuPress::None));
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true, frame + 3);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, underIcon, TEXT("cleared, on the icon"));
+
+    // Deinitialize still forgets rects and flags within the stamp's frames
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(true), frame + 3);
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true, frame + 3);
+    TestTrue(TEXT("card hovered before deinitialize"), interaction->IsKeyMenuCardHovered());
+    interaction->Deinitialize();
+    TestFalse(TEXT("deinitialized: card flag"), interaction->IsKeyMenuCardHovered());
+    TestEqual(TEXT("deinitialized: press None"), static_cast<int32>(interaction->ClassifyKeyMenuPress(
+        INTERACTKEYMENU_IN_CARD, frame + 3)), static_cast<int32>(ESOLKeyMenuPress::None));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLInteractMenusKeyMenuClearTest, "SOLTest.InteractMenus.KeyMenuClear",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// ClearKeyMenuRects forgets the rects but keeps the hover flags (the HUD reads them later in the same draw), and a
+// press with no rects is None even with the icon flag still set; the next update clears the flags. Deinitialize
+// forgets the rects and the flags
+bool FSOLInteractMenusKeyMenuClearTest::RunTest(const FString& /*parameters*/)
+{
+    const TStrongObjectPtr<USOLInteractionSubsystem> interaction = InteractKeyMenuNewSubsystem();
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(true));
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::Icon,
+        TEXT("before the clear"));
+
+    // The HUD's DrawHUD-start clear: rects gone, flag kept, every press None
+    interaction->ClearKeyMenuRects();
+    TestFalse(TEXT("clear: icon rect invalid"), interaction->GetKeyMenuRects().Icon.bIsValid != 0);
+    TestFalse(TEXT("clear: card rect invalid"), interaction->GetKeyMenuRects().Card.bIsValid != 0);
+    TestTrue(TEXT("clear: icon hover flag kept"), interaction->IsKeyMenuIconHovered());
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_ON_ICON, ESOLKeyMenuPress::None,
+        TEXT("cleared, on the icon"));
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_IN_CARD, ESOLKeyMenuPress::None,
+        TEXT("cleared, in the card"));
+
+    // The next update with no rects: the overlay icon under the key icon hovers again
+    interaction->UpdateHover(INTERACTKEYMENU_ON_ICON, true);
+    InteractKeyMenuCheckHover(*this, *interaction, false, false, InteractMenusRef(ESOLObjectKind::DroppedTarget, 0),
+        TEXT("cleared, next update"));
+
+    // Deinitialize forgets the rects and the flags
+    interaction->SetKeyMenuRects(InteractKeyMenuRects(true));
+    interaction->UpdateHover(INTERACTKEYMENU_IN_CARD, true);
+    TestTrue(TEXT("card hovered before deinitialize"), interaction->IsKeyMenuCardHovered());
+    interaction->Deinitialize();
+    TestFalse(TEXT("deinitialized: icon rect invalid"), interaction->GetKeyMenuRects().Icon.bIsValid != 0);
+    TestFalse(TEXT("deinitialized: card rect invalid"), interaction->GetKeyMenuRects().Card.bIsValid != 0);
+    TestFalse(TEXT("deinitialized: icon flag"), interaction->IsKeyMenuIconHovered());
+    TestFalse(TEXT("deinitialized: card flag"), interaction->IsKeyMenuCardHovered());
+    InteractKeyMenuCheckPress(*this, *interaction, INTERACTKEYMENU_IN_CARD, ESOLKeyMenuPress::None,
+        TEXT("deinitialized, in the card"));
     return true;
 }
 

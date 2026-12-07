@@ -323,3 +323,10 @@ FSOLKeyMenuIconLook SOLKeyMenu::IconLook(const bool bHovered, const bool bOpen)
     }
     return look;
 }
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether rects stamped at stampFrame were drawn this frame or the last (unsigned difference, wrap safe)
+bool SOLKeyMenu::AreRectsFresh(const uint64 stampFrame, const uint64 nowFrame)
+{
+    return nowFrame - stampFrame <= 1;
+}

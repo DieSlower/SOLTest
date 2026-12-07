@@ -4,6 +4,7 @@
 */
 
 #include "SOLConstants.h"
+#include "UI/SOLFlightHud.h"
 #include "UI/SOLHudShapeLayer.h"
 
 #include "Materials/MaterialInstanceConstant.h"
@@ -181,6 +182,44 @@ bool FSOLHudShapeLayerCapacityTest::RunTest(const FString& /*parameters*/)
     TestEqual(TEXT("negative texts read 0"), none->GetTexts().GetMaxItems(), 0);
     TestEqual(TEXT("negative backings read 0"), none->GetMaxBackings(), 0);
     TestFalse(TEXT("no backing fits"), none->AddBacking(backing, 6.0f, 8.0f));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapeLayerMenuLayerCapacityTest, "SOLTest.HudShapeLayer.MenuLayerCapacities",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (Issue #61 part 61b, test-after, SDD 61 C4 and 4.8) The flight HUD's menu layer, built by the same
+// ASOLFlightHud::MakeMenuLayer the HUD calls, holds MENU_LAYER_MAX_TEXTS (128) lines and MENU_LAYER_MAX_SHAPES shapes:
+// the worst case of 80 lines (31 + the open key card's 49) fits with 48 to spare, line 129 is dropped and counted; the
+// HUD layer keeps HUD_MAX_TEXTS
+bool FSOLHudShapeLayerMenuLayerCapacityTest::RunTest(const FString& /*parameters*/)
+{
+    const TSharedRef<SSOLHudShapeLayer> menu = ASOLFlightHud::MakeMenuLayer();
+    TestEqual(TEXT("menu layer texts"), menu->GetTexts().GetMaxItems(), SOL::HoloMenu::MENU_LAYER_MAX_TEXTS);
+    TestEqual(TEXT("menu layer texts: 128"), menu->GetTexts().GetMaxItems(), 128);
+    TestEqual(TEXT("menu layer shapes"), menu->GetBatch().GetMaxShapes(), SOL::HoloMenu::MENU_LAYER_MAX_SHAPES);
+    TestTrue(TEXT("above the HUD layer's texts"), SOL::HoloMenu::MENU_LAYER_MAX_TEXTS > SOL::Hologram::HUD_MAX_TEXTS);
+
+    // Fill to the worst case, then to the capacity, then one more
+    const FText line = FText::FromString(TEXT("KEYS"));
+    constexpr int32 worstCase = 31 + 49;
+    for (int32 index = 0; index < SOL::HoloMenu::MENU_LAYER_MAX_TEXTS + 1; ++index)
+    {
+        menu->GetTexts().Add(line, FVector2f(0.0f, static_cast<float>(index)), 1.0f, SOL::HudPalette::PRIMARY,
+            ESOLHudFont::Small);
+        if (index + 1 == worstCase)
+        {
+            TestEqual(TEXT("worst case: nothing dropped"), menu->GetTexts().GetDroppedCount(), 0);
+        }
+    }
+    TestEqual(TEXT("capacity kept"), menu->GetTexts().GetItems().Num(), SOL::HoloMenu::MENU_LAYER_MAX_TEXTS);
+    TestEqual(TEXT("line 129 dropped"), menu->GetTexts().GetDroppedCount(), 1);
+
+    // The HUD layer is unchanged
+    const TSharedRef<SSOLHudShapeLayer> hud = SNew(SSOLHudShapeLayer);
+    TestEqual(TEXT("HUD layer texts unchanged"), hud->GetTexts().GetMaxItems(), SOL::Hologram::HUD_MAX_TEXTS);
     return true;
 }
 

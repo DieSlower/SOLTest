@@ -24,6 +24,7 @@
 #include "Universe/SOLRenderPlacement.h"
 #include "Universe/SOLSimClockSubsystem.h"
 
+#include "CoreGlobals.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
@@ -137,7 +138,7 @@ void USOLInteractionSubsystem::Initialize(FSubsystemCollectionBase& collection)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Unregisters the dropped-target proxy and unhooks from the combat update
+// Unregisters the dropped-target proxy, unhooks from the combat update and forgets the menus' and key menu's state
 void USOLInteractionSubsystem::Deinitialize()
 {
     ReleaseProxy();
@@ -148,6 +149,9 @@ void USOLInteractionSubsystem::Deinitialize()
     mCombatUpdatedHandle.Reset();
     mRadial = FSOLRadialMenuState();
     mHits.Reset();
+    ClearKeyMenuRects();
+    mIsKeyIconHovered = false;
+    mIsKeyCardHovered = false;
     Super::Deinitialize();
 }
 
@@ -188,8 +192,38 @@ void USOLInteractionSubsystem::ClearIconHits()
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Updates the hovered icon from a free cursor; the open menu's object keeps the highlight
+// Stores the key menu's rects the HUD drew this frame, stamped with the current frame
+void USOLInteractionSubsystem::SetKeyMenuRects(const FSOLKeyMenuRects& rects)
+{
+    SetKeyMenuRects(rects, GFrameCounter);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Stores the key menu's rects with their stamp frame (plain copy, no allocation)
+void USOLInteractionSubsystem::SetKeyMenuRects(const FSOLKeyMenuRects& rects, const uint64 frameNumber)
+{
+    mKeyMenuRects = rects;
+    mKeyMenuRectsFrame = frameNumber;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Forgets the key menu's rects; the hover flags are kept (see the header)
+void USOLInteractionSubsystem::ClearKeyMenuRects()
+{
+    mKeyMenuRects = FSOLKeyMenuRects();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Updates the hover from a free cursor at the current frame
 void USOLInteractionSubsystem::UpdateHover(const FVector2D& cursorPx, const bool bCursorFree)
+{
+    UpdateHover(cursorPx, bCursorFree, GFrameCounter);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Updates the hover from a free cursor: the open menu's object keeps the highlight; otherwise the key menu's icon and
+// open card (when drawn this frame or the last) go before the overlay icons (SDD 61 C8)
+void USOLInteractionSubsystem::UpdateHover(const FVector2D& cursorPx, const bool bCursorFree, const uint64 nowFrame)
 {
     if (mRadial.bOpen)
     {
@@ -203,13 +237,45 @@ void USOLInteractionSubsystem::UpdateHover(const FVector2D& cursorPx, const bool
         if (bShown)
         {
             mHovered = mRadial.Object;
+            mIsKeyIconHovered = false;
+            mIsKeyCardHovered = false;
             return;
         }
         CancelRadial();
     }
+
+    // The key menu sits above the overlay icons: on its icon (with slack) or in its open card no icon is hovered.
+    // Rects older than the last frame were not drawn (no DrawHUD ran since) and count as absent
+    const bool bKeyMenuLive = bCursorFree && SOLKeyMenu::AreRectsFresh(mKeyMenuRectsFrame, nowFrame);
+    mIsKeyIconHovered = bKeyMenuLive && SOLKeyMenu::IsInIconHit(mKeyMenuRects, cursorPx);
+    mIsKeyCardHovered = bKeyMenuLive && SOLKeyMenu::IsInCard(mKeyMenuRects, cursorPx);
+    if (mIsKeyIconHovered || mIsKeyCardHovered)
+    {
+        mHovered = FSOLObjectRef();
+        return;
+    }
     const int32 hit = bCursorFree ? SOLRadialMenu::HitTestIcons(mHits, cursorPx,
         SOL::Interact::ICON_HIT_SLACK_PX * mUiScale) : INDEX_NONE;
     mHovered = hit != INDEX_NONE ? mHits[hit].Object : FSOLObjectRef();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Classifies a left press for the key menu at the current frame
+ESOLKeyMenuPress USOLInteractionSubsystem::ClassifyKeyMenuPress(const FVector2D& cursorPx) const
+{
+    return ClassifyKeyMenuPress(cursorPx, GFrameCounter);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Classifies a left press for the key menu with the stored rects (None when stale) and the icon hover of the last
+// update
+ESOLKeyMenuPress USOLInteractionSubsystem::ClassifyKeyMenuPress(const FVector2D& cursorPx, const uint64 nowFrame) const
+{
+    if (!SOLKeyMenu::AreRectsFresh(mKeyMenuRectsFrame, nowFrame))
+    {
+        return ESOLKeyMenuPress::None;
+    }
+    return SOLKeyMenu::ClassifyPress(mKeyMenuRects, cursorPx, mIsKeyIconHovered);
 }
 
 //////////////////////////////////////////////////////////////////////////

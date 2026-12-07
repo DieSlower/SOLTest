@@ -21,6 +21,7 @@
 #include "UI/SOLHudShapeBatch.h"
 #include "UI/SOLHudSymbols.h"
 #include "UI/SOLHudTextList.h"
+#include "UI/SOLKeyMenu.h"
 #include "UI/SOLLaneTunnelLabel.h"
 #include "UI/SOLOverlayIconLayer.h"
 #include "UI/SOLRadarLayout.h"
@@ -267,6 +268,13 @@ public:
 
     // Returns true when the menu layer (the second shape layer, SDD 42 section 4.3) exists (verification)
     bool HasMenuLayer() const { return mMenuLayer.IsValid(); }
+
+    // Builds a menu layer widget with the HUD's menu-layer capacities (MENU_LAYER_MAX_SHAPES shapes,
+    // MENU_LAYER_MAX_TEXTS lines, SDD 61 C4); the HUD builds its own here, the tests pin the capacities through it
+    static TSharedRef<SSOLHudShapeLayer> MakeMenuLayer();
+
+    // Returns whether the key card is open (SDD 61; toggled by ESOLHudCommand::ToggleKeyMenu; verification)
+    bool IsKeyMenuOpen() const { return mKeyMenuState.IsOpen(); }
 
     // Returns the material the menu layer draws with, or null (verification: the hologram menu subsystem's MID)
     UObject* GetMenuLayerMaterial() const;
@@ -815,6 +823,7 @@ private:
     float mLastProfileTagAlpha = 0.0f;              // The tag's alpha last frame, 0 when not drawn
     bool mWasFlightHudDrawn = false;                // The last frame drew the flight HUD (not hidden by a warp)
     bool mIsRadarManual = false;                    // Radar range mode: false = AUTO (starts here), true = MANUAL
+    FSOLKeyMenuState mKeyMenuState;                 // Key card open or closed (closed at construction, SDD 61 D7)
 
     // One lane's wall label (SDD 49 section 4.9): its body names, its full and compact texts (each line reformatted
     // and measured only when it reads differently, the distances at most every NPC_TUNNEL_LABEL_TEXT_REFRESH_S; the

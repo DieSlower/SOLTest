@@ -25,7 +25,8 @@ enum class ESOLKeyMenuIconState : uint8
     Open,
 };
 
-// The key menu's screen rects in device px: the icon, the card (invalid while the card is closed) and the UI scale
+// The key menu's screen rects in canvas px (= viewport px), as the HUD drew them: the icon, the card (invalid while the
+// card is closed) and the UI scale
 struct FSOLKeyMenuRects
 {
     FBox2D Icon = FBox2D(ForceInit);
@@ -71,8 +72,8 @@ struct FSOLKeyMenuWidths
     float KeyFontPx = 0.0f;                                 // Native pixel height of the key text font
 };
 
-// The card's computed layout in device px. About 3.3 KB: hold one as a member and recompute it only when the UI scale,
-// the icon rect or the widths change, never build one per frame in a hot path
+// The card's computed layout in canvas px (= viewport px). About 3.3 KB: hold one as a member and recompute it only
+// when the UI scale, the icon rect or the widths change, never build one per frame in a hot path
 struct FSOLKeyMenuLayout
 {
     FBox2D Content = FBox2D(ForceInit);                     // Card content rect
@@ -146,4 +147,9 @@ namespace SOLKeyMenu
 
     // Returns the icon's look: open wins over hovered, which wins over idle
     SOLTEST_API FSOLKeyMenuIconLook IconLook(bool bHovered, bool bOpen);
+
+    // Returns whether rects stamped at stampFrame still count at nowFrame: drawn this frame or the last (nowFrame -
+    // stampFrame of 0 or 1, unsigned, so a wrap of the counter stays fresh and a stamp ahead of now is stale). DrawHUD
+    // stamps them in frame F after the world tick; input and the pawn tick read them in F + 1
+    SOLTEST_API bool AreRectsFresh(uint64 stampFrame, uint64 nowFrame);
 }

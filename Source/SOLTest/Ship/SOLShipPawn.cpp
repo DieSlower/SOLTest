@@ -29,6 +29,7 @@
 #include "Traffic/SOLLaneNetworkMath.h"
 #include "UI/SOLActionListWidget.h"
 #include "UI/SOLHudFormat.h"
+#include "UI/SOLKeyMenu.h"
 #include "UI/SOLOverlayMenuWidget.h"
 #include "UI/SOLSpeedPanelWidget.h"
 #include "Universe/SOLAnchorSubsystem.h"
@@ -2211,13 +2212,29 @@ void ASOLShipPawn::HandleToggleLevel()
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Sets whether the fire trigger (left mouse) is held; the combat subsystem fires at its cadence while it is
+// Sets whether the fire trigger (left mouse) is held, unless a free-cursor press lands on the key menu (toggles the key
+// card or is swallowed by it) or opens a radial menu; the combat subsystem fires at its cadence while it is held
 void ASOLShipPawn::HandleFire(const bool bHeld)
 {
     // With a free cursor a press on an overlay icon opens its radial menu instead of firing, and the release of that
     // press confirms or cancels it (SDD 22 section 2.4); the trigger stays released throughout
     if (Interaction != nullptr)
     {
+        // The key menu goes first (SDD 61 section 4.5, C8): a press on its icon toggles the key card, a press in the
+        // open card is swallowed; neither fires, and their release finds no radial menu open, so it stays released
+        if (bHeld && IsInteractCursorFree() && !IsRadialMenuOpen())
+        {
+            const ESOLKeyMenuPress keyPress = Interaction->ClassifyKeyMenuPress(mFlightCursorPx);
+            if (keyPress != ESOLKeyMenuPress::None)
+            {
+                if (keyPress == ESOLKeyMenuPress::Icon)
+                {
+                    SendHudCommand(ESOLHudCommand::ToggleKeyMenu);
+                }
+                mIsFireHeld = false;
+                return;
+            }
+        }
         if (bHeld && IsInteractCursorFree() && Interaction->PressPrimary(mFlightCursorPx))
         {
             mIsFireHeld = false;

@@ -19,13 +19,14 @@
 
 /*
  * Tests for the issue #61 HUD key menu (Docs/SDDs/61-hud-key-menu.md sections 4.3-4.5, 4.10 and 5, cases K1-K12),
- * written against the spec before the production code existed.
+ * written against the spec before the production code existed; K13 (AreRectsFresh) was added test-after by the 61b
+ * review.
  *
  * API CONTRACT USED BY THESE TESTS
  * ================================
  * Every size is in UI px at the 720 px canvas; s = SOLHoloMenu::UiScaleForHeight(viewport height) (height / 720, no
- * cap, no floor). Screen rects are FBox2D in device px. "Native" widths are text widths measured at the font's native
- * size, i.e. UI px at s = 1 (the HUD draws them x s).
+ * cap, no floor). Screen rects are FBox2D in canvas px (= viewport px). "Native" widths are text widths measured at the
+ * font's native size, i.e. UI px at s = 1 (the HUD draws them x s).
  *
  * --- SOLConstants.h, namespace SOL::KeyMenu (new) ---
  *     inline constexpr float ICON_SIZE_PX = 18.0f;
@@ -1023,7 +1024,7 @@ bool FSOLKeyMenuIconRectTest::RunTest(const FString& /*parameters*/)
         const FBox2D unit = SOLKeyMenu::IconRect(KeyMenuTestDateCard(KEYMENUTEST_DATE_BOTTOM_PX, 1.0), 1.0f);
         for (const double bottomUiPx : KEYMENUTEST_ANY_BOTTOMS_PX)
         {
-            // B in device px: a UI value x s, and the same value unscaled (any B)
+            // B in canvas px: a UI value x s, and the same value unscaled (any B)
             for (const double bottom : { bottomUiPx * s, bottomUiPx })
             {
                 const FString what = FString::Printf(TEXT("H %.0f B %.3f"), height, bottom);
@@ -1509,6 +1510,37 @@ bool FSOLKeyMenuToggleStateTest::RunTest(const FString& /*parameters*/)
         state.Toggle();
         TestTrue(FString::Printf(TEXT("toggle %d flips"), index), state.IsOpen() != bWasOpen);
     }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuRectsFreshTest, "SOLTest.KeyMenu.RectsFresh",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K13 (61b review, test-after): rects count in the frame they were stamped and the next only (DrawHUD in F, input and
+// the pawn tick in F + 1); two or more frames old they are stale; the unsigned difference keeps a counter wrap fresh
+// and a stamp ahead of now stale
+bool FSOLKeyMenuRectsFreshTest::RunTest(const FString& /*parameters*/)
+{
+    constexpr uint64 stamp = 1000;
+    TestTrue(TEXT("same frame"), SOLKeyMenu::AreRectsFresh(stamp, stamp));
+    TestTrue(TEXT("next frame"), SOLKeyMenu::AreRectsFresh(stamp, stamp + 1));
+    TestFalse(TEXT("two frames later"), SOLKeyMenu::AreRectsFresh(stamp, stamp + 2));
+    TestFalse(TEXT("long after"), SOLKeyMenu::AreRectsFresh(stamp, stamp + 100000));
+    TestTrue(TEXT("frame 0, same frame"), SOLKeyMenu::AreRectsFresh(0, 0));
+    TestTrue(TEXT("frame 0, next frame"), SOLKeyMenu::AreRectsFresh(0, 1));
+
+    // Wrap-around: stamped at the counter's last value, read after it wrapped to 0 (fresh) and 1 (stale)
+    constexpr uint64 last = std::numeric_limits<uint64>::max();
+    TestTrue(TEXT("wrap: same frame"), SOLKeyMenu::AreRectsFresh(last, last));
+    TestTrue(TEXT("wrap: next frame is 0"), SOLKeyMenu::AreRectsFresh(last, 0));
+    TestFalse(TEXT("wrap: two frames later is 1"), SOLKeyMenu::AreRectsFresh(last, 1));
+    TestTrue(TEXT("wrap: one before the last, read at the last"), SOLKeyMenu::AreRectsFresh(last - 1, last));
+
+    // A stamp ahead of now (never in the game) is stale, not fresh
+    TestFalse(TEXT("stamp one ahead"), SOLKeyMenu::AreRectsFresh(stamp + 1, stamp));
+    TestFalse(TEXT("stamp far ahead"), SOLKeyMenu::AreRectsFresh(stamp + 100000, stamp));
     return true;
 }
 

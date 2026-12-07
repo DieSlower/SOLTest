@@ -8,6 +8,7 @@
 #include "Interaction/SOLActionTable.h"
 #include "Interaction/SOLInteractMenus.h"
 #include "MinorBodies/SOLAsteroidBelt.h"
+#include "UI/SOLKeyMenu.h"
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
@@ -45,8 +46,10 @@ struct FSOLObjectInfo
  * holdable standoff that keeps AUTO on arrival), Jump To (USOLJumpSubsystem::StartJump next to the object), Match
  * speed (USOLTargetingSubsystem::LockToBodyIndex) and Attack (target it, plus the HUD's fire hint).
  *
- * The HUD hands over the icons it drew each frame (SetIconHits); the pawn hands over the free cursor and the left
- * button. Hover, the radial menu's press-drag-release and the hit-testing are the pure SOLRadialMenu functions. The
+ * The HUD hands over the icons it drew each frame (SetIconHits) and the key menu's icon and open card rects
+ * (SetKeyMenuRects, SDD 61 section 4.5); the pawn hands over the free cursor and the left button. The key menu goes
+ * before the overlay icons: on its icon or in its open card no overlay icon is hovered (SDD 61 C8). Hover, the radial
+ * menu's press-drag-release and the hit-testing are the pure SOLRadialMenu and SOLKeyMenu functions. The
  * map's list menu (USOLActionListWidget, opened by the pawn) only reads BuildActions and calls Execute. No per-frame
  * work runs here except the proxy check on OnCombatUpdated (one slot) while a dropped target is targeted.
  */
@@ -60,20 +63,62 @@ public:
     // Resolves the subsystems the orders go through, caches the named asteroids and reserves the hit buffer
     virtual void Initialize(FSubsystemCollectionBase& collection) override;
 
-    // Unregisters the dropped-target proxy and unhooks from the combat update
+    // Unregisters the dropped-target proxy, unhooks from the combat update and forgets the radial menu, the icon hits
+    // and the key menu's rects and hover flags
     virtual void Deinitialize() override;
 
     // Creates the subsystem only in game and PIE worlds that run ASOLGameMode
     virtual bool ShouldCreateSubsystem(UObject* outer) const override;
 
-    // Copies the icons the HUD drew this frame (canvas pixels, nearest first); at most MAX_ICONS, no allocation
+    // Copies the icons the HUD drew this frame (canvas px (= viewport px), nearest first); at most MAX_ICONS, no
+    // allocation
     void SetIconHits(TConstArrayView<FSOLIconHit> hits, const FVector2D& viewSizePx, float uiScale);
 
     // Forgets the icons (a frame without them: overlays off, HUD hidden, map open, warp)
     void ClearIconHits();
 
-    // Updates the hovered icon from a free cursor (none when bCursorFree is false; the menu's object while it is open)
+    // Stores the key menu's rects the HUD drew this frame (canvas px (= viewport px), as drawn; Card invalid while the
+    // card is closed), stamped with GFrameCounter: they count only in this frame and the next (SOLKeyMenu::
+    // AreRectsFresh), so a frame without DrawHUD (HUD hidden by showhud, no canvas) leaves nothing to hover or press
+    void SetKeyMenuRects(const FSOLKeyMenuRects& rects);
+
+    // SetKeyMenuRects with an explicit stamp frame (tests; the one above passes GFrameCounter)
+    void SetKeyMenuRects(const FSOLKeyMenuRects& rects, uint64 frameNumber);
+
+    // Forgets the key menu's rects (a frame without the icon: HUD hidden, map open, warp, early return). The hover
+    // flags are kept: the HUD reads them later in the same draw, and a press needs the rects anyway
+    void ClearKeyMenuRects();
+
+    // Returns the key menu's rects of the last SetKeyMenuRects as stored, invalid after ClearKeyMenuRects; the stamp is
+    // not applied here (verification)
+    const FSOLKeyMenuRects& GetKeyMenuRects() const { return mKeyMenuRects; }
+
+    // Returns the GFrameCounter the key menu's rects were stamped with at the last SetKeyMenuRects (verification)
+    uint64 GetKeyMenuRectsFrame() const { return mKeyMenuRectsFrame; }
+
+    // Updates the hover from a free cursor (canvas px (= viewport px); none when bCursorFree is false): the key menu's
+    // icon and open card first, which hide the overlay icons under them (SDD 61 C8), then the overlay icons; while the
+    // radial menu is open its object stays hovered and the key menu is not. Key menu rects stamped more than one frame
+    // ago count as absent
     void UpdateHover(const FVector2D& cursorPx, bool bCursorFree);
+
+    // UpdateHover at an explicit current frame (tests; the one above passes GFrameCounter)
+    void UpdateHover(const FVector2D& cursorPx, bool bCursorFree, uint64 nowFrame);
+
+    // Returns whether the key menu icon (grown by the hit slack) was under the free cursor at the last UpdateHover
+    bool IsKeyMenuIconHovered() const { return mIsKeyIconHovered; }
+
+    // Returns whether the open key card was under the free cursor at the last UpdateHover
+    bool IsKeyMenuCardHovered() const { return mIsKeyCardHovered; }
+
+    // Classifies a left press for the key menu: Icon if the icon was hovered at the last update and the cursor is in
+    // its hit rect, else Card if the cursor is in the open card, else None (SOLKeyMenu::ClassifyPress on the stored
+    // rects; None when they were stamped more than one frame ago; the caller checks the free cursor and the radial
+    // menu)
+    ESOLKeyMenuPress ClassifyKeyMenuPress(const FVector2D& cursorPx) const;
+
+    // ClassifyKeyMenuPress at an explicit current frame (tests; the one above passes GFrameCounter)
+    ESOLKeyMenuPress ClassifyKeyMenuPress(const FVector2D& cursorPx, uint64 nowFrame) const;
 
     // Returns the hovered (or open menu's) object, or an invalid reference
     const FSOLObjectRef& GetHovered() const { return mHovered; }
@@ -226,10 +271,12 @@ private:
     FSOLObjectRef mInfoObject;                              // Info card object
     FSOLObjectRef mHintObject;                              // Hint object
     FSOLObjectRef mLastExecutedObject;                      // Verification
+    FSOLKeyMenuRects mKeyMenuRects;                         // Key menu icon and open card the HUD drew last (SDD 61)
     FVector2D mViewSizePx = FVector2D::ZeroVector;          // Canvas size of the last hits
     FDelegateHandle mCombatUpdatedHandle;                   // Binding to the combat update (proxy check)
     double mInfoUntilS = 0.0;                               // Real time the info card hides
     double mHintUntilS = 0.0;                               // Real time the hint hides
+    uint64 mKeyMenuRectsFrame = 0;                          // GFrameCounter stamp of mKeyMenuRects (SetKeyMenuRects)
     float mUiScale = 1.0f;                                  // UI scale of the last hits
     mutable int32 mShipSlotHint = INDEX_NONE;               // CPU ship view slot of the last ship looked up
     uint32 mFollowOrderSerial = 0;                          // Ship order serial of the last Follow order
@@ -240,4 +287,6 @@ private:
     ESOLAction mHintAction = ESOLAction::Count;
     ESOLAction mLastExecutedAction = ESOLAction::Count;
     bool mIsProxyRegistered = false;                        // TargetProxy is a targeting candidate now
+    bool mIsKeyIconHovered = false;                         // Key menu icon under the free cursor (last UpdateHover)
+    bool mIsKeyCardHovered = false;                         // Open key card under the free cursor (last UpdateHover)
 };

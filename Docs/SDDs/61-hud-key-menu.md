@@ -122,7 +122,7 @@ card up into the freed space.
 | TARGET card | `DrawTargetCard` ~2371-2393 | Content top 16 s, Medium + Small + Small: rect 8-75 s (small font 15 px tall at s = 1, smoke-measured), x from W - (16 + 250 + 8) s |
 | Info card | `DrawInteraction` -> `DrawInfoCard` ~3358-3453 | x = W - (16 + 230) s, content top (16 + `INFO_CARD_TOP_PX` 120) s; five lines at most; plays the Open cue on a new object (SDD 42 D21) |
 | Menu layer | `mMenuLayer = SNew(SSOLHudShapeLayer).MaxShapes(MENU_LAYER_MAX_SHAPES)` ~464 | Its text list takes the default `HUD_MAX_TEXTS` 80 |
-| Flight cursor | `ASOLShipPawn::UpdateFlightCursor` ~3550-3576, `HandleFire` ~2215, `IsInteractCursorFree` ~3536 | The pawn feeds `UpdateHover(cursor, bFree)` each tick; `PressPrimary` / `ReleasePrimary` |
+| Flight cursor | `ASOLShipPawn::UpdateInteraction` ~3569-3594 (called from the pawn's `Tick`), `HandleFire` ~2217, `IsInteractCursorFree` ~3553 | The pawn feeds `UpdateHover(cursor, bFree)` each tick; `PressPrimary` / `ReleasePrimary` |
 | HUD bus | `HudEvents/SOLHudBus.h` `ESOLHudCommand` (ToggleOrbitLines, RadarZoomIn/Out, RadarAuto, ShowOverlayProfileTag) | Pawn sends, HUD handles in `HandleHudCommand` ~399 |
 
 ### 4.2 What goes and what returns (D2)
@@ -292,7 +292,7 @@ Per frame:
    icon is not drawn (the flight HUD's own hide rules: menus, warp, "Show flight HUD" off, early return, **and the
    jump map open**, D18), so nothing stale can be clicked. `mKeyMenuState` is untouched while hidden, so the card is
    back as left.
-3. Pawn tick, `UpdateFlightCursor` -> `Interaction->UpdateHover(cursor, bFree)`: `mKeyIconHovered = bFree && !radial
+3. Pawn tick, `UpdateInteraction` -> `Interaction->UpdateHover(cursor, bFree)`: `mKeyIconHovered = bFree && !radial
    open && hit(icon grown by slack)`; `mKeyCardHovered = bFree && !radial open && Card contains cursor`; if either,
    no overlay icon is hovered (C8).
 4. `ASOLShipPawn::HandleFire(bHeld)`: when `bHeld && IsInteractCursorFree() && !IsRadialMenuOpen()`:
@@ -311,6 +311,48 @@ Per frame:
 Not clickable while steering, free-looking, in the map, a panel, a menu, a jump warp or an unfocused viewport
 (`IsInteractCursorFree`); the icon **stays drawn in its idle look, state unchanged** then (step 3 gives no hover, D15). Esc is never routed to the card. The
 card never suspends ship input (no focus change, no mapping change).
+
+**As built in 61b (2026-12-06):** steps 1, 3, 4 and the toggle of step 5 are wired and inert (nothing calls
+`SetKeyMenuRects` until 61c, so every press classifies as `None`); step 2 and the D19 cue of step 5 are 61c.
+Differences from the text above, none of them a behaviour change:
+- The pawn's step 3 function is `ASOLShipPawn::UpdateInteraction` (the first draft named it `UpdateFlightCursor`, a
+  name that does not exist; 4.1 and step 3 now say `UpdateInteraction`), called from the pawn's `Tick`; it already
+  calls `UpdateHover(mFlightCursorPx, IsInteractCursorFree())` every tick.
+- The hover flags are `mIsKeyIconHovered` / `mIsKeyCardHovered` (the style guide's `mIs…` form for non-reflected
+  bools; the text says `mKeyIconHovered` / `mKeyCardHovered`).
+- `ClearKeyMenuRects` forgets only the rects, **not the hover flags**: the HUD reads `IsKeyMenuIconHovered()` later in
+  the same `DrawHUD` (step 2, 61c), right after the clear, so clearing the flags there would make the hover look
+  impossible. A stale flag cannot click: `ClassifyPress` also needs the cursor in the (cleared, invalid) icon rect.
+  `Deinitialize` clears the rects and both flags. This matches `ClearIconHits`, which keeps `mHovered`.
+- While the radial menu is open, `UpdateHover` sets both key flags false before its early return (the menu's object
+  keeps the hover); when the radial closes inside `UpdateHover` (its object left the icons) the key flags are computed
+  as for a closed radial.
+- `ClassifyKeyMenuPress` itself does not test the free cursor or the radial menu (the pure `ClassifyPress` does not
+  either); `HandleFire` checks `IsInteractCursorFree() && !IsRadialMenuOpen()` before calling it, as step 4 says.
+- Added beyond the text: the HUD's `EndPlay` also calls `ClearKeyMenuRects` (section 8 "Stale rects" said so); the
+  menu layer is built by a new `static ASOLFlightHud::MakeMenuLayer()` (`MaxShapes(MENU_LAYER_MAX_SHAPES)`,
+  `MaxTexts(MENU_LAYER_MAX_TEXTS)`) so the capacity test pins the HUD's own call; verification getters
+  `ASOLFlightHud::IsKeyMenuOpen()` and `USOLInteractionSubsystem::GetKeyMenuRects()` for the 61e smoke.
+- `Interaction/SOLInteractionSubsystem.h` now includes `UI/SOLKeyMenu.h`, needed for the by-value `FSOLKeyMenuRects`
+  member; the header is light (`SOLConstants.h` and `CoreMinimal.h`) and adds no module edge (Interaction -> UI already
+  exists, also at header level through `SOLActionTable.h` -> `UI/SOLOverlayIcons.h`; section 6).
+- **Frame stamp (61b review):** `SetKeyMenuRects` stamps the rects with `GFrameCounter`
+  (`mKeyMenuRectsFrame`), and `UpdateHover` and `ClassifyKeyMenuPress` treat them as absent when
+  `GFrameCounter - stamp > 1` (pure `SOLKeyMenu::AreRectsFresh(stampFrame, nowFrame)`: unsigned difference 0 or 1,
+  so a counter wrap stays fresh and a stamp ahead of now is stale; test K13). `DrawHUD` runs in frame F after the world
+  tick; input (`HandleFire`) and the pawn's `Tick` (`UpdateInteraction` -> `UpdateHover`) run in F + 1, so a difference
+  of 1 is the normal case. A frame that runs no `DrawHUD` (`AHUD::PostRender` skips it without a canvas or with
+  `bShowHUD` false, e.g. the dev `showhud` command) therefore leaves nothing to hover or press from the next frame on:
+  no flag, every press `None`, and the overlay icon under the key icon hovers again. Both functions have an overload
+  with an explicit frame for the tests (`SetKeyMenuRects(rects, frame)`, `UpdateHover(cursor, bFree, nowFrame)`,
+  `ClassifyKeyMenuPress(cursor, nowFrame)`); the game calls the ones that pass `GFrameCounter`.
+  `GetKeyMenuRects()` returns the rects as stored (stamp not applied) and `GetKeyMenuRectsFrame()` the stamp, for
+  verification. The overlay icon hits (`SetIconHits` / `ClearIconHits`) have the same hazard and are unchanged: a
+  `TECH_DEBT.md` entry (2026-12-06, #61) records it with the same fix. The HUD's `EndPlay` also calls
+  `ClearIconHits` now, next to `ClearKeyMenuRects`.
+- **Coordinates:** the rects and the cursor are canvas px (= viewport px), the same space as `SetIconHits` (the 61b
+  reviewer checked it at s = H / 720 and at 125 % / 150 % Windows DPI); 61c hands over the canvas-space rects as drawn,
+  never Slate geometry.
 
 ### 4.6 Info card up (D8)
 
@@ -356,7 +398,8 @@ constants table (~45) and Z9 (~294-307); SDD 56 3.1 D1 note, 4.2 text, formula c
 GMeter), TARGET card 3, info card 5, radial menu 13 (title, reason, 11 items) = **31**; the open key card adds
 **49** (48 entries + title) = **80 of 80, zero headroom**, and #56 part 56h's zoom readouts (planned on the panel) would
 push it over, dropping lines silently except for the dropped count. **Settled by C4:** `MENU_LAYER_MAX_TEXTS` = 128
-(reserved once, about 6 KB; 128 - 80 = 48 lines of headroom). The smoke asserts zero dropped menu-layer texts and shapes with the
+(reserved once: the menu layer's text storage is about 7.0 KB at 128 lines against about 4.4 KB at 80, +2.7 KB once
+at construction, `FSOLHudTextItem` about 56 B; 128 - 80 = 48 lines of headroom). The smoke asserts zero dropped menu-layer texts and shapes with the
 radial, the info card, the TARGET card and the key card all open.
 
 **Glow text, HUD layer** (`HUD_MAX_TEXTS` 80): the hint line's slot is freed, the icon's "?" takes one: net zero.
@@ -377,7 +420,11 @@ on the HUD layer (61c trap 1, 4.3; otherwise its 8 arcs count on the menu layer)
 anim is visible, the key card; `SetKeyMenuRects`), `AddHudAvoidBox(mLastHintsRect)` (map only, invalid in flight),
 `DrawInteraction` (radial, info card at 75), ..., pilot block at 64 s, route marker, radar, zoom panel (gap 16). The
 pawn's tick (before the next `DrawHUD`) runs `UpdateHover`, and `HandleFire` runs on input; both use the previous
-frame's rects.
+frame's rects. Precisely: input is processed before the pawn's tick in a frame, so the icon flag `HandleFire` sees in
+frame N was computed by the pawn tick of N - 1 against the rects of `DrawHUD` N - 2, while its classify call tests the
+cursor against the rects of `DrawHUD` N - 1 (both must agree for an `Icon` press, as for the radial's "hovered at the
+last update" rule). The rects carry a `GFrameCounter` stamp and count only in their frame and the next (4.5, "As built
+in 61b").
 
 ### 4.10 Constants (`SOLConstants.h`)
 
@@ -413,6 +460,7 @@ section (no implementation shown). Supported sizes: 1280x720, 1920x1080, 2560x14
 | K10 | `ToggleState` | Default closed; one toggle opens, two close; no other input changes it |
 | K11 | `Constants` | Every `SOL::KeyMenu` value of 4.10 by name, `MENU_LAYER_MAX_TEXTS` >= 31 + 49 + 16 (the 4.8 sum with headroom), the wide-label minimum of D20 |
 | K12 | `WideLabelShrinks` | D20: a key text wider than its key cell is drawn shrunk so it fits, the shrink never goes below `MIN_LABEL_PX_1080` (10 px at 1080p = about 6.7 UI px, confirmed, proportional to the viewport height at the six heights), a key text that fits is unscaled (factor 1), one that still does not fit at the minimum is clipped to its key cell, the exact boundary fit == floor is not clipped, and the card rect, every cell rect and every other key are identical to the default layout (card size unchanged) |
+| K13 | `RectsFresh` | (61b review, test-after) `AreRectsFresh(stamp, now)`: true for `now - stamp` of 0 and 1, false from 2; unsigned, so a stamp at the counter's last value is fresh at 0 and stale at 1, and a stamp ahead of now is stale |
 
 **As written by the 61a test author.** The exact signatures, the extra types and the constants are in the contract block
 at the top of `Source/SOLTest/Tests/KeyMenuTest.cpp` (it is the contract the implementation follows). Additions beyond
@@ -443,6 +491,11 @@ smokes of 9. Added by the 61a review (the 61c traps of 4.3): `UI/SOLHudTextList.
 `FSOLHudTextItem`), `UI/SOLHudShapeLayer.{h,cpp}` (the icon's arcs on the HUD layer, the face fill's shape),
 `Menu/SOLHudSymbolView.cpp` (a Text path for the glossary "?"). **No new module edge:** UI -> Interaction, Interaction -> UI (`SOLOverlayIcons.h`, `SOLHudFormat.h`),
 Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do not include each other.
+As built in 61b (2026-12-06): `Interaction/SOLInteractionSubsystem.h` includes `UI/SOLKeyMenu.h`, needed for the
+by-value `FSOLKeyMenuRects` member; it is light (`SOLConstants.h`, `CoreMinimal.h`) and adds no module edge (Interaction
+-> UI already exists at header level: `SOLActionTable.h` includes `UI/SOLOverlayIcons.h`). `Ship/SOLShipPawn.cpp`
+includes it too; `Tests/InteractMenusTest.cpp`, `HudEventBusTest.cpp`, `HudShapeLayerTest.cpp` (the latter now
+includes `UI/SOLFlightHud.h` for `MakeMenuLayer`) and `KeyMenuTest.cpp` (K13) gained the 61b cases.
 
 ## 7. Performance
 
@@ -463,8 +516,18 @@ Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do 
   (icon toggles, card swallows, outside fires, steering blocks). The "hovered at the last update" rule means a click
   in the first tick after the cursor reaches the icon fires (as the radial); accepted precedent.
 - **Stale rects:** cleared at every `DrawHUD` start and set only when drawn (C1); `EndPlay` clears them too. A frame
-  with no `DrawHUD` (viewport hidden) keeps the last rects for the pawn; `IsInteractCursorFree` (focus, menu) covers
-  the known cases; the smoke checks the HUD-hidden setting.
+  with no `DrawHUD` at all (`AHUD::PostRender` skips it without a canvas or with `bShowHUD` false, e.g. the dev
+  `showhud` command, while the pawn keeps ticking) clears nothing, so the rects carry a `GFrameCounter` stamp
+  (`SetKeyMenuRects`) and `UpdateHover` / `ClassifyKeyMenuPress` treat rects stamped more than one frame ago as absent
+  (`SOLKeyMenu::AreRectsFresh`, K13; tested on the subsystem in `SOLTest.InteractMenus.KeyMenuStale`). 61c must
+  therefore hand the rects over in every frame it draws the icon (a stamp older than one frame means "not drawn").
+  The smoke also checks the "Show flight HUD" setting. The overlay icon hits have the same hazard and stay unchanged
+  for now (`TECH_DEBT.md`, 2026-12-06).
+- **No player ship:** the pawn's `Tick` returns before `UpdateInteraction` while `HasPlayerShip()` is false, so the
+  hover flags and the cursor freeze, but `HandleFire` still runs. Harmless while the rects are cleared or stale then.
+  Note for 61c: `DrawInfoBlock` runs before the HUD's own `HasPlayerShip()` return in `DrawHUD`, so if 61c draws the
+  icon and hands over its rects without a player ship, a press at the frozen cursor with a frozen icon flag could still
+  toggle the card; 61c hands the rects over only with a player ship (or `HandleFire` checks it).
 - **The HUD never sees the cursor:** hover and press decisions live in the interaction subsystem; the HUD reads only
   the hover flags (one frame late, as the overlay icons).
 - **Vacuous smoke checks:** the route-overlay check becomes "route marker clear of the key icon and the date card and
@@ -487,7 +550,7 @@ Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do 
 
 ## 9. Verification
 
-- **Tests:** `SOLTest.KeyMenu.*` (K1-K12, red on stubs, then green); updated `SOLTest.TargetZoom.PanelLayout` and
+- **Tests:** `SOLTest.KeyMenu.*` (K1-K12, red on stubs, then green; K13 added test-after by the 61b review); updated `SOLTest.TargetZoom.PanelLayout` and
   constant pin, `SOLTest.TargetZoomHud.PanelClearance`, `SOLTest.Glossary.*` coverage (`CoversHudCards`,
   `CoverageTable`, `EverySymbolBuilds`, `EveryRowHasArt`), `HudSymbolsTest`, `SOLTest.PlayerGuide.UpToDate`; the
   full suite green (`Tools\RunTests.bat`).
@@ -505,7 +568,11 @@ Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do 
   TARGET card rect; zero dropped texts and shapes with radial, info, TARGET and key card open, with the menu layer's
   peak counts logged; with steering held (cursor hidden) the icon is still drawn in its idle look and the open state is unchanged (D15);
   with the map open no icon or card is drawn and a press at its place does nothing, and closing the map brings the
-  card back as it was left (D18), and an info card shown
+  card back as it was left (D18); **`ASOLFlightHud::IsKeyMenuOpen()` flips after a REAL press at the icon (the
+  scripted cursor and the Fire input through `HandleFire`, not a bus command sent by the smoke) and does not flip after
+  a press elsewhere** (61b review: the toggle case in `HandleHudCommand`, the clears in `DrawHUD` and `EndPlay` and the
+  `HandleFire` branch have no automated coverage before 61e; `SOLTest.HudEventBus.KeyMenuCommand` only checks the
+  bus); and an info card shown
   over the map does not overlap the map hint lines at 1280x720; with the HUD hidden no icon and no press either. Screenshots (closed and open) at 1920x1080 and 3840x2160 for the user.
 - **Updated smokes:** `-SOLSmokeTargetZoom -SOLZoomHud` Layout (gap 16 numbers, info card at 75), `-SOLMenuSmoke` rebind
   check, `-SOLSmokeRouteOverlay` (non-vacuous), `-SOLSmokeInteract` (re-run: radial, Fire off icon), `-SOLSmokeHud`.
@@ -578,3 +645,14 @@ are decisions D14-D20 in section 3.1; the 17 screenshots of (a) are `37-hud-glow
   the default widths measured once per HUD life, a 61c option); 4.5 / 10: the HUD holds `FSOLKeyMenuState` instead of
   a raw bool; 4.8, 5 (K9), 6 and 7 updated to match. After the fixes: `SOLTest.KeyMenu` 12/12, full suite
   2303/2303.
+- 2026-12-06 (61b): click and hover plumbing built, inert. 4.5 gains "As built in 61b" (hover flags kept by
+  `ClearKeyMenuRects`, `UpdateInteraction`, `mIs…` flag names, `MakeMenuLayer`, the `EndPlay` clear, verification
+  getters); 6 gains the 61b include note. Full suite 2308/2308, `-SOLSmokeInteract` 18/18 before and after.
+- 2026-12-06 (61b, review fixes): fresh adversarial review, no blocker. Key menu rects now carry a `GFrameCounter` stamp
+  and count only in their frame and the next (`SOLKeyMenu::AreRectsFresh`, K13; 4.5 As built, 4.9, 8); the overlay
+  icon hits' same hazard went to `TECH_DEBT.md`; `EndPlay` also clears the icon hits; 4.1 and 4.5 step 3 say
+  `UpdateInteraction`; 4.8 text storage figures corrected; 4.9 states which rects the press and the flag see; 6 header
+  include reworded; 8 gains the frame stamp and the no-player-ship note; 9 requires the smoke to assert
+  `IsKeyMenuOpen()` after a real press; the tautological bus test became `SOLTest.HudEventBus.KeyMenuCommand`; new
+  subsystem cases `SOLTest.InteractMenus.KeyMenuStale` and `.KeyMenuRadialCancel`. Full suite 2311/2311, `-SOLSmokeInteract`
+  18/18.

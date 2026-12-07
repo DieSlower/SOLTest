@@ -3,7 +3,7 @@
 # Plan 61: HUD key menu (keycap icon and key card)
 
 **Issue:** [#61](https://github.com/DieSlower/SOLTest/issues/61) (To do in [`STATUS.md`](STATUS.md)). SDD:
-[`SDDs/61-hud-key-menu.md`](../SDDs/61-hud-key-menu.md); the test contract is SDD 61 section 5 (K1-K12).
+[`SDDs/61-hud-key-menu.md`](../SDDs/61-hud-key-menu.md); the test contract is SDD 61 section 5 (K1-K12; K13 added by the 61b review).
 Status: **drafted 2026-12-06** from the user's grill-me decisions D1-D13. **The open questions (a)-(g) were all
 answered by the user on 2026-12-06 and are recorded as D14-D20 (SDD 61 section 3.1)**; none is open. The user also
 confirmed `MIN_LABEL_PX_1080` = 10 (D20) on 2026-12-06.
@@ -73,7 +73,8 @@ Decision D20 (wide key text: shrink, clip, card size fixed) is answered; K4 and 
 
 ### 61b: click and hover plumbing (inert)
 
-Agent: `opus`, high.
+Agent: `opus`, high. **Status (2026-12-06): built, tested, reviewed (no blocker), review fixes applied; awaiting the
+commit (steps 1-6 done; step 7's smoke re-run, full suite, review and fixes done, see Notes).**
 
 1. `HudEvents/SOLHudBus.h`: `ESOLHudCommand::ToggleKeyMenu`; `ASOLFlightHud::HandleHudCommand` calls
    `mKeyMenuState.Toggle()`. The member is the tested pure type `FSOLKeyMenuState mKeyMenuState` (`UI/SOLKeyMenu.h`,
@@ -128,7 +129,12 @@ Code (`opus`, high):
    never change on a rebind, so measuring them once per HUD life cuts a rebind to 25 measurements.
 3. Icon: `ESOLHudSymbol::KeyMenuIcon`, `SOLHudSymbols::AppendKeyMenuIcon` (shared builder), drawn after the date card
    at `IconRect(date card rect, s)` on the HUD layer in idle / hover / open look; its avoid box;
-   `SetKeyMenuRects` after drawing (the feature goes live here).
+   `SetKeyMenuRects` after drawing (the feature goes live here). **Every drawn frame** hands the rects over: they carry
+   a `GFrameCounter` stamp and the subsystem treats rects stamped more than one frame ago as "not drawn" (61b review,
+   SDD 61 4.5 As built and 8), so a frame that draws the icon but skips the hand-over makes it unclickable. Hand the
+   rects over only with a player ship (the pawn's tick stops updating the hover and the cursor without one, while
+   `HandleFire` still runs; `DrawInfoBlock` runs before the HUD's `HasPlayerShip()` return; SDD 61 8). The rects
+   are canvas px (= viewport px) as drawn, never Slate geometry.
    **Stays drawn (D15):** while the icon cannot be clicked (steering with a hidden cursor, free look) it is still
    drawn in its idle look, state unchanged. **Map hide rule (D18):** icon, card and rect hand-over are skipped while
    the jump map is open (plus the HUD's own hide rules: menus, warp, "Show flight HUD" off); `mKeyMenuState` is not
@@ -203,7 +209,12 @@ Agent: `opus`, high.
    press at its place does nothing, the card returns as left after the map closes; **stays-drawn (D15)**: while
    steering with a hidden cursor the icon is still drawn in its idle look and the open state is unchanged; card size
    re-measured against the real font (D16, within 1 UI px); a rebound wide key text shrinks within its key cell inside the fixed
-   card (D20).
+   card (D20). **Real-press toggle (61b review):** assert that `ASOLFlightHud::IsKeyMenuOpen()` flips after a real
+   Fire press at the icon (scripted cursor, the press through `HandleFire`, not a bus command sent by the smoke) and
+   does not flip after a press elsewhere: until this smoke the toggle case in `HandleHudCommand`, the clears in
+   `DrawHUD` and `EndPlay` and the `HandleFire` branch have no automated coverage (`SOLTest.HudEventBus.KeyMenuCommand`
+   only checks the bus). With the HUD hidden by `showhud` (no `DrawHUD`), a press at the icon's place does nothing from
+   the next frame on (the frame stamp).
 2. `Docs/ARCHITECTURE.md` flag table (~482) and `Docs/GAME_MECHANICS.md` smoke list.
 3. Full suite; review (fresh `opus`, xhigh); fixes (a fix to production code re-runs the 61c smokes); commit
    (`Issue #61: Part 61e - key menu smoke`).
@@ -225,13 +236,44 @@ Agent: `opus`, high.
 - Glow-text capacity (settled by `MENU_LAYER_MAX_TEXTS` 128; the smoke asserts zero drops), menu-layer shapes (peak
   logged, 448 fail line).
 - Click eating: K7 / K8 and the smoke's four click checks plus the steering check.
-- Stale rects when the HUD is hidden or not drawn: cleared at every `DrawHUD` start, set only when drawn.
+- Stale rects when the HUD is hidden or not drawn: cleared at every `DrawHUD` start, set only when drawn, and stamped
+  with `GFrameCounter` so a frame with no `DrawHUD` at all leaves them stale after one frame (61b review). The overlay
+  icon hits have the same hazard (`TECH_DEBT.md`).
 - The HUD does not see the cursor: hover and press live in the interaction subsystem; the HUD reads flags.
 - Vacuous smoke checks: the route-overlay and menu smoke checks rewritten to fail when wrong.
 - Overlap of the open card with the top-centre block and the controls notice at 1280x720 (D17: accepted, measured and reported by the smoke, TECH_DEBT if it shows).
 - Commit coupling of enum values, glossary rows and the guide (61c), and the #56 timing above.
 
 ## Notes
+
+- 2026-12-06 (61b, review fixes): fresh adversarial review, no blocker; fixes applied. (1) Key menu rects stamped with
+  `GFrameCounter` in `SetKeyMenuRects` (`mKeyMenuRectsFrame`); `UpdateHover` and `ClassifyKeyMenuPress` treat them as
+  absent when `GFrameCounter - stamp > 1` (pure `SOLKeyMenu::AreRectsFresh`, K13 `SOLTest.KeyMenu.RectsFresh`);
+  overloads with an explicit frame for the tests; new `SOLTest.InteractMenus.KeyMenuStale`. The overlay icon hits'
+  same hazard went to `TECH_DEBT.md` unchanged. (2) `SOLTest.HudEventBus.ToggleKeyMenu` replaced by the honest bus
+  test `SOLTest.HudEventBus.KeyMenuCommand`; SDD 9 and 61e require the real-press `IsKeyMenuOpen()` check. (3) New
+  `SOLTest.InteractMenus.KeyMenuRadialCancel` (radial cancelled inside `UpdateHover`, then the key icon hovers); the
+  vacuous flag checks under "radial open" are annotated. (4) Wording "canvas px (= viewport px)", `EndPlay` also
+  clears the icon hits, `HandleFire` / `Deinitialize` headers mention the key menu, SDD 4.1 / 4.5 / 4.8 / 4.9 / 6 /
+  8 corrected, 61c told to hand the rects over every drawn frame and only with a player ship. Results:
+  `SOLTest.InteractMenus` 36/36, full suite 2311/2311 (2308 + `KeyMenu.RectsFresh`, `InteractMenus.KeyMenuStale`,
+  `.KeyMenuRadialCancel`; the bus test renamed, not added), `-SOLSmokeInteract` 18/18 at 1920x1080, settings MD5s
+  unchanged. Next: commit (main session; `STATUS.md`, metrics and `graphify update .` left to it).
+
+- 2026-12-06 (61b): plumbing built and inert (no rects handed over, so every press is `None`). `ESOLHudCommand::
+  ToggleKeyMenu` toggles the HUD's `FSOLKeyMenuState mKeyMenuState`; `USOLInteractionSubsystem` stores the rects
+  (`SetKeyMenuRects` / `ClearKeyMenuRects`, the latter also in `Deinitialize` and the HUD's `DrawHUD` start and
+  `EndPlay`), computes the hover flags in `UpdateHover` with the C8 precedence and wraps `ClassifyPress` in
+  `ClassifyKeyMenuPress`; `HandleFire` tests the key menu before `PressPrimary`; the menu layer is built by the new
+  `ASOLFlightHud::MakeMenuLayer()` with `MaxTexts(MENU_LAYER_MAX_TEXTS)` (128). Deviations recorded in SDD 61 4.5 "As
+  built in 61b" (the clear keeps the hover flags; the pawn's function is `UpdateInteraction`). Tests (test-after):
+  `SOLTest.InteractMenus.KeyMenuHover`, `.KeyMenuPress`, `.KeyMenuClear` (bare subsystem, fake rects, a real radial
+  opened on a dropped-target icon), `SOLTest.HudEventBus.ToggleKeyMenu` (renamed `KeyMenuCommand` by the review
+  fixes), `SOLTest.HudShapeLayer.MenuLayerCapacities`
+  (through `MakeMenuLayer`). Not unit-testable without a world, left to the 61e smoke: the HUD's own toggle handler,
+  the `DrawHUD`-start clear and the pawn's `HandleFire` branch. Results: `SOLTest.KeyMenu` 12/12, full suite
+  2308/2308; `-SOLSmokeInteract` 18/18 before and after. Next: review (fresh `opus` xhigh), fixes, commit (main
+  session; `STATUS.md`, metrics and `graphify update .` left to it).
 
 - 2026-12-06 (61a): the tests exist (`Source/SOLTest/Tests/KeyMenuTest.cpp`, 12 cases), the stubs are built
   (`UI/SOLKeyMenu.{h,cpp}`, `KEY_MENU_*` in `SOLMenuText.h`, `SOL::KeyMenu` constants, `AppendKeyMenuIcon` stub), the red

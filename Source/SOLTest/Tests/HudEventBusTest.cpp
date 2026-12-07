@@ -226,6 +226,32 @@ bool FSOLHudEventBusCommandTest::RunTest(const FString& /*parameters*/)
 }
 
 //////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudEventBusKeyMenuCommandTest, "SOLTest.HudEventBus.KeyMenuCommand",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (Issue #61 part 61b, test-after) A bus test only: the ToggleKeyMenu command exists and one send reaches a subscriber
+// once, synchronously, with that value, and is counted. What the HUD does with it (the toggle in HandleHudCommand) needs
+// a world and is asserted by the 61e key menu smoke (IsKeyMenuOpen flips after a real press at the icon)
+bool FSOLHudEventBusKeyMenuCommandTest::RunTest(const FString& /*parameters*/)
+{
+    FSOLHudBus bus;
+    TArray<ESOLHudCommand> received;
+    const FDelegateHandle handle = bus.OnCommand().AddLambda([&received](const ESOLHudCommand command)
+    {
+        received.Add(command);
+    });
+    bus.SendCommand(ESOLHudCommand::ToggleKeyMenu);
+    if (TestEqual(TEXT("received once, synchronously"), received.Num(), 1))
+    {
+        TestTrue(TEXT("received as ToggleKeyMenu"), received[0] == ESOLHudCommand::ToggleKeyMenu);
+    }
+    TestEqual(TEXT("counted"), bus.GetCommandCount(), 1);
+    bus.OnCommand().Remove(handle);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudEventBusOverlayTest, "SOLTest.HudEventBus.MapBodyOverlay",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 

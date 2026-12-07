@@ -390,12 +390,18 @@ void ASOLFlightHud::EndPlay(const EEndPlayReason::Type endPlayReason)
         }
     }
     mHudCommandHandle.Reset();
+    if (Interaction != nullptr)
+    {
+        // No icon hit or key menu rect outlives the HUD that drew it (SDD 61 section 8, stale rects)
+        Interaction->ClearIconHits();
+        Interaction->ClearKeyMenuRects();
+    }
     DestroyShapeLayer();
     Super::EndPlay(endPlayReason);
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Handles a command from the HUD event bus (orbit lines, radar zoom)
+// Handles a command from the HUD event bus (orbit lines, radar zoom, profile tag, key card)
 void ASOLFlightHud::HandleHudCommand(const ESOLHudCommand command)
 {
     switch (command)
@@ -414,6 +420,10 @@ void ASOLFlightHud::HandleHudCommand(const ESOLHudCommand command)
         break;
     case ESOLHudCommand::ShowOverlayProfileTag:
         NotifyOverlayProfileShown(Settings != nullptr ? Settings->GetOverlayPrefs().ActiveProfile : 0);
+        break;
+    case ESOLHudCommand::ToggleKeyMenu:
+        // The card's anim and cue follow at the next draw (SDD 61 section 4.5 step 5; nothing draws it before 61c)
+        mKeyMenuState.Toggle();
         break;
     }
 }
@@ -443,6 +453,14 @@ void ASOLFlightHud::NotifyOverlayProfileShown(const int32 profile)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Builds a menu layer widget with the menu layer's shape and text capacities (reserved once, SDD 61 C4)
+TSharedRef<SSOLHudShapeLayer> ASOLFlightHud::MakeMenuLayer()
+{
+    return SNew(SSOLHudShapeLayer).MaxShapes(SOL::HoloMenu::MENU_LAYER_MAX_SHAPES)
+        .MaxTexts(SOL::HoloMenu::MENU_LAYER_MAX_TEXTS);
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Creates the shape layer widget, its material and its fonts and adds it to the game viewport
 void ASOLFlightHud::CreateShapeLayer()
 {
@@ -461,7 +479,7 @@ void ASOLFlightHud::CreateShapeLayer()
     // The menu layer (SDD 42 section 4.3): the same widget with the hologram menu material (bound in BeginMenuFrame,
     // the subsystem creates it at world begin play), just above the HUD layer and below the UMG menus; it holds the
     // menus' and cards' shapes, backings and text, so their text paints above their own backing
-    mMenuLayer = SNew(SSOLHudShapeLayer).MaxShapes(SOL::HoloMenu::MENU_LAYER_MAX_SHAPES);
+    mMenuLayer = MakeMenuLayer();
 
     // The text lines use the same engine fonts and sizes Canvas draws them with (GEngine's fonts stay loaded)
     for (int32 index = 0; index < static_cast<int32>(ESOLHudFont::Count); ++index)
@@ -1326,8 +1344,9 @@ void ASOLFlightHud::DrawHUD()
     mLastInfoCardLineCount = 0;
     if (Interaction != nullptr)
     {
-        // A frame that draws no icons leaves nothing to hover or press
+        // A frame that draws no icons (or no key menu) leaves nothing to hover or press
         Interaction->ClearIconHits();
+        Interaction->ClearKeyMenuRects();
     }
 
     // The glow-shape batch is emptied first, so a frame that returns early below leaves nothing on screen

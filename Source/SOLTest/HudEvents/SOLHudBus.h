@@ -31,6 +31,7 @@ enum class ESOLHudCommand : uint8
     RadarZoomOut,
     RadarAuto,
     ShowOverlayProfileTag,      // The profile cycle key was pressed: show the active profile's tag (SDD 34 section 8)
+    ToggleKeyMenu,              // A Fire press on the key menu icon: open or close the key card (SDD 61 section 4.5)
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FSOLHudCommandSignal, ESOLHudCommand);
