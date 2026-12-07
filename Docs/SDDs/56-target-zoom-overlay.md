@@ -152,7 +152,11 @@ HUD drew and requires at least 2 UI px to the info card and no overlap with the 
 s = 1, so the card ends at 227 s against the panel's unrounded top at 229.5 s (2.5 s); at 16 s of gap it was 0.5 s
 (1.0 / 1.5 / 1.0 / 2.0 px at the four sizes), so the user lowered the gap to 14. A float32 sweep of every height
 540..4320 gives at least 2.50 UI px (at heights where the top is already whole, e.g. 1440). The measured clearances
-are in 4.11 "As built (part 56g-2b)". The card rects are layout maths (content plus padding), not measured ink: the
+are in 4.11 "As built (part 56g-2b)". **2026-12-06, #61 (SDD 61 D8, part 61c): #61 moved the info card to 75**
+(`SOL::Interact::INFO_CARD_TOP_PX` 120 -> 75, its rect 8 UI px under the TARGET card's, 83-182 s for five lines) once
+the flight key-hint line was gone; at gap 14 the five-line info card now clears the panel by 48 / 72 / 95 / 143 px at
+1280 / 1920 / 2560 / 3840 wide (`SOLTest.TargetZoomHud.PanelClearance`); the gap's return to 16 is #61 part 61d. The
+card rects are layout maths (content plus padding), not measured ink: the
 tick strokes, the unscaled 32 px glow pad and the glyphs are not in them, so "2 UI px clear" is between rects, not
 between drawn pixels. Lane labels avoid the panel's `AddHudAvoidBox`, but that was not exercised (no lane label was on
 screen in the smoke). Not in the rule and seen on screen: the selected target's world bracket and distance label (they

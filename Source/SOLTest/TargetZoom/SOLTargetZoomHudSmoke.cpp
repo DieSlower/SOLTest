@@ -87,7 +87,11 @@ namespace
     const FZoomHudTableRow ZOOMHUD_TABLE[] = { { 1280, 720, 1054.0, 230.0, 210.0 },
         { 1920, 1080, 1581.0, 345.0, 315.0 }, { 2560, 1440, 2108.0, 459.0, 420.0 },
         { 3840, 2160, 3162.0, 689.0, 630.0 }, { 1600, 900, 1317.0, 287.0, 263.0 } };
-    constexpr double ZOOMHUD_MIN_INFO_CLEARANCE_UI_PX = 2.0;   // Layout: the info card's floor (part 56g-2b, gap 14)
+    constexpr double ZOOMHUD_MIN_INFO_CLEARANCE_UI_PX = 2.0;   // Layout: the info card's floor (part 56g-2b, gap 14;
+                                                               // at 75 since #61, D8, it clears by 46+ s)
+    constexpr double ZOOMHUD_INFO_UNDER_TARGET_UI_PX = 8.0;    // Layout: info rect top under the TARGET rect (SDD 61
+                                                               // D8)
+    constexpr double ZOOMHUD_INFO_UNDER_TARGET_TOL_PX = 1.0;   // ... within this many device px
 
     //////////////////////////////////////////////////////////////////////////
     // Returns the game viewport's size in pixels (the HUD canvas), zero without one
@@ -1047,6 +1051,14 @@ bool FSOLTargetZoomHudSmoke::RunLayout()
     }
     UE_LOG(LogSOL, Log, TEXT("SmokeTargetZoomHud CLEARANCE %dx%d minimum of the other rects %.3f px %.3f s"), size.X,
         size.Y, minOtherPx, minOtherPx / uiScale);
+
+    // SDD 61 D8: the info card moved up to 8 UI px under the TARGET card (INFO_CARD_TOP_PX 75), the same x range
+    const double infoUnderTargetPx = info.Rect.Min.Y - target.Rect.Max.Y;
+    Check(info.Rect.bIsValid && target.Rect.bIsValid && FMath::Abs(infoUnderTargetPx
+        - ZOOMHUD_INFO_UNDER_TARGET_UI_PX * uiScale) <= ZOOMHUD_INFO_UNDER_TARGET_TOL_PX, FString::Printf(TEXT(
+        "layout at %dx%d: the info card 8 UI px under the TARGET card"), size.X, size.Y), FString::Printf(TEXT(
+        "gap %.2f px = %.3f UI px; info %s, target %s"), infoUnderTargetPx, infoUnderTargetPx / uiScale,
+        *ZoomHudRectText(ZoomHudToBox(info.Rect)), *ZoomHudRectText(ZoomHudToBox(target.Rect))));
 
     // With -SOLZoomPanelDump=<folder>: the whole window (effects on) with the target selected, the open panel and the
     // five-line info card, as a PNG (delete after use)

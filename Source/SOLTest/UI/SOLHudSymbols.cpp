@@ -27,7 +27,7 @@ namespace
         TEXT("RadarContactAbove"), TEXT("RadarContactBelow"), TEXT("RadarSelected"), TEXT("GMeter"),
         TEXT("SpeedCapBar"), TEXT("Card"), TEXT("OrbitLine"), TEXT("RouteLeg"), TEXT("RouteLoopLeg"),
         TEXT("WaypointAbove"), TEXT("WaypointBelow"), TEXT("MapBodyIcon"), TEXT("MapPick"), TEXT("MapGridStem"),
-        TEXT("RadialMenu"), TEXT("ListFrame"), TEXT("HoloCursor"), TEXT("WarpStreaks"),
+        TEXT("RadialMenu"), TEXT("ListFrame"), TEXT("HoloCursor"), TEXT("WarpStreaks"), TEXT("KeyMenuIcon"),
     };
     static_assert(UE_ARRAY_COUNT(HUD_SYMBOL_NAMES) == static_cast<int32>(ESOLHudSymbol::Count),
         "one id per HUD symbol");
@@ -240,6 +240,89 @@ namespace
             prim.Intensity = SOL::Overlay::CURSOR_INTENSITY;
             out.Add(prim);
         }
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Appends the key menu icon: the outer rounded square, the raised keycap face (each 4 lines + 4 corner arcs, every
+    // corner radius at least minCornerPx, the glossary's floor, so the lines still meet the arcs), the face fill when
+    // hovered or open, the connector when open, and the "?" text centred on the face
+    int32 HudSymbolsAppendKeyMenuIcon(const FVector2D& topLeft, const float uiScale, const ESOLKeyMenuIconState state,
+        const float minCornerPx, FSOLHudSymbolPrims& out)
+    {
+        if (!HudSymbolsIsValidScale(uiScale) || !FMath::IsFinite(topLeft.X) || !FMath::IsFinite(topLeft.Y))
+        {
+            return 0;
+        }
+        using namespace SOL::KeyMenu;
+        const ESOLHudPaletteRole primary = ESOLHudPaletteRole::Primary;
+        const FSOLKeyMenuIconLook look = SOLKeyMenu::IconLook(state == ESOLKeyMenuIconState::Hover,
+            state == ESOLKeyMenuIconState::Open);
+        const double s = uiScale;
+        const double size = ICON_SIZE_PX * s;
+
+        // The outer square and the face: inset on every side, then raised (moved up), with concentric corners
+        const FBox2D outer(topLeft, topLeft + FVector2D(size, size));
+        const double inset = ICON_FACE_INSET_PX * s;
+        const FVector2D raise(0.0, ICON_FACE_RAISE_PX * s);
+        const FBox2D face(outer.Min + FVector2D(inset, inset) - raise, outer.Max - FVector2D(inset, inset) - raise);
+        const double radii[] = { FMath::Max(ICON_CORNER_PX * s, static_cast<double>(minCornerPx)),
+            FMath::Max(FMath::Max(ICON_CORNER_PX - ICON_FACE_INSET_PX, 0.0f) * s, static_cast<double>(minCornerPx)) };
+        const FBox2D* const rects[] = { &outer, &face };
+        const float halfWidth = SOLHudSymbols::LineHalfWidthPx(SOL::HudGeometry::CANVAS_LINE_PX);
+        const float quarter = static_cast<float>(0.25 * UE_DOUBLE_PI);
+        int32 added = 0;
+        for (int32 index = 0; index < static_cast<int32>(UE_ARRAY_COUNT(rects)); ++index)
+        {
+            // Four straight edges between the corners, then a quarter arc per corner (screen angles, +Y down)
+            const FBox2D& rect = *rects[index];
+            const double r = radii[index];
+            const double x0 = rect.Min.X;
+            const double y0 = rect.Min.Y;
+            const double x1 = rect.Max.X;
+            const double y1 = rect.Max.Y;
+            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x0 + r, y0), FVector2D(x1 - r, y0),
+                SOL::HudGeometry::CANVAS_LINE_PX);
+            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x1, y0 + r), FVector2D(x1, y1 - r),
+                SOL::HudGeometry::CANVAS_LINE_PX);
+            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x1 - r, y1), FVector2D(x0 + r, y1),
+                SOL::HudGeometry::CANVAS_LINE_PX);
+            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x0, y1 - r), FVector2D(x0, y0 + r),
+                SOL::HudGeometry::CANVAS_LINE_PX);
+            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x0 + r, y0 + r)),
+                static_cast<float>(r), halfWidth, -3.0f * quarter, quarter, 0.0f);
+            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x1 - r, y0 + r)),
+                static_cast<float>(r), halfWidth, -quarter, quarter, 0.0f);
+            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x1 - r, y1 - r)),
+                static_cast<float>(r), halfWidth, quarter, quarter, 0.0f);
+            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x0 + r, y1 - r)),
+                static_cast<float>(r), halfWidth, 3.0f * quarter, quarter, 0.0f);
+        }
+
+        // The face fill (hover and open) and the connector from the bottom centre down into the gap (open)
+        if (look.Fill > 0.0f)
+        {
+            added += HudSymbolsAddBox(out, primary, look.Fill, static_cast<float>(face.Min.X),
+                static_cast<float>(face.Min.Y), static_cast<float>(face.GetSize().X),
+                static_cast<float>(face.GetSize().Y));
+        }
+        if (look.bConnector)
+        {
+            const double centreX = outer.GetCenter().X;
+            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(centreX, outer.Max.Y),
+                FVector2D(centreX, outer.Max.Y + CONNECTOR_PX * s), SOL::HudGeometry::CANVAS_LINE_PX);
+        }
+
+        // The "?" glyph centred on the face (the pure layer has no font metrics: centre alignment, the drawer measures)
+        FSOLHudSymbolPrim glyph;
+        glyph.Kind = ESOLHudPrimKind::Text;
+        glyph.Role = primary;
+        glyph.Intensity = ICON_GLYPH_INTENSITY;
+        glyph.A = FVector2f(face.GetCenter());
+        glyph.B = FVector2f(0.5f, 0.5f);
+        glyph.UiScale = uiScale;
+        glyph.Text = SOLMenuText::KEY_MENU_ICON_GLYPH;
+        added += out.Add(glyph) ? 1 : 0;
+        return added;
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -580,6 +663,15 @@ int32 SOLHudSymbols::Build(const ESOLHudSymbol symbol, const FVector2f& centre, 
         prim.A = centre - prim.B * (0.5f * prim.RadiusPx);
         prim.Intensity = SOL::Overlay::EDGE_ARROW_INTENSITY;
         out.Add(prim);
+        break;
+    }
+    case ESOLHudSymbol::KeyMenuIcon:
+    {
+        // The keycap icon in its idle look, centred; every corner arc at least the glossary floor, so the floor below
+        // never grows an arc away from its lines (SDD 61 4.3, 61c trap 5)
+        const double half = 0.5 * SOL::KeyMenu::ICON_SIZE_PX * scale;
+        HudSymbolsAppendKeyMenuIcon(c - FVector2D(half, half), scale, ESOLKeyMenuIconState::Idle,
+            SOL::Help::GLOSSARY_MIN_FEATURE_PX, out);
         break;
     }
     case ESOLHudSymbol::Card:
@@ -1053,81 +1145,16 @@ int32 SOLHudSymbols::AppendRadialSector(const FVector2f& centre, const float sca
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Appends the key menu icon: the outer rounded square, the raised keycap face (each 4 lines + 4 corner arcs), the
-// face fill when hovered or open, the connector when open, and the "?" text centred on the face
+// Appends the key menu icon at the HUD's own geometry (no corner floor)
 int32 SOLHudSymbols::AppendKeyMenuIcon(const FVector2D& topLeft, const float uiScale, const ESOLKeyMenuIconState state,
     FSOLHudSymbolPrims& out)
 {
-    if (!HudSymbolsIsValidScale(uiScale) || !FMath::IsFinite(topLeft.X) || !FMath::IsFinite(topLeft.Y))
-    {
-        return 0;
-    }
-    using namespace SOL::KeyMenu;
-    const ESOLHudPaletteRole primary = ESOLHudPaletteRole::Primary;
-    const FSOLKeyMenuIconLook look = SOLKeyMenu::IconLook(state == ESOLKeyMenuIconState::Hover,
-        state == ESOLKeyMenuIconState::Open);
-    const double s = uiScale;
-    const double size = ICON_SIZE_PX * s;
+    return HudSymbolsAppendKeyMenuIcon(topLeft, uiScale, state, 0.0f, out);
+}
 
-    // The outer square and the face: inset on every side, then raised (moved up), with concentric corners
-    const FBox2D outer(topLeft, topLeft + FVector2D(size, size));
-    const double inset = ICON_FACE_INSET_PX * s;
-    const FVector2D raise(0.0, ICON_FACE_RAISE_PX * s);
-    const FBox2D face(outer.Min + FVector2D(inset, inset) - raise, outer.Max - FVector2D(inset, inset) - raise);
-    const double radii[] = { ICON_CORNER_PX * s, FMath::Max(ICON_CORNER_PX - ICON_FACE_INSET_PX, 0.0f) * s };
-    const FBox2D* const rects[] = { &outer, &face };
-    const float halfWidth = LineHalfWidthPx(SOL::HudGeometry::CANVAS_LINE_PX);
-    const float quarter = static_cast<float>(0.25 * UE_DOUBLE_PI);
-    int32 added = 0;
-    for (int32 index = 0; index < static_cast<int32>(UE_ARRAY_COUNT(rects)); ++index)
-    {
-        // Four straight edges between the corners, then a quarter arc per corner (screen angles, +Y down)
-        const FBox2D& rect = *rects[index];
-        const double r = radii[index];
-        const double x0 = rect.Min.X;
-        const double y0 = rect.Min.Y;
-        const double x1 = rect.Max.X;
-        const double y1 = rect.Max.Y;
-        added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x0 + r, y0), FVector2D(x1 - r, y0),
-            SOL::HudGeometry::CANVAS_LINE_PX);
-        added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x1, y0 + r), FVector2D(x1, y1 - r),
-            SOL::HudGeometry::CANVAS_LINE_PX);
-        added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x1 - r, y1), FVector2D(x0 + r, y1),
-            SOL::HudGeometry::CANVAS_LINE_PX);
-        added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x0, y1 - r), FVector2D(x0, y0 + r),
-            SOL::HudGeometry::CANVAS_LINE_PX);
-        added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x0 + r, y0 + r)),
-            static_cast<float>(r), halfWidth, -3.0f * quarter, quarter, 0.0f);
-        added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x1 - r, y0 + r)),
-            static_cast<float>(r), halfWidth, -quarter, quarter, 0.0f);
-        added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x1 - r, y1 - r)),
-            static_cast<float>(r), halfWidth, quarter, quarter, 0.0f);
-        added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x0 + r, y1 - r)),
-            static_cast<float>(r), halfWidth, 3.0f * quarter, quarter, 0.0f);
-    }
-
-    // The face fill (hover and open) and the connector from the bottom centre down into the gap (open)
-    if (look.Fill > 0.0f)
-    {
-        added += HudSymbolsAddBox(out, primary, look.Fill, static_cast<float>(face.Min.X),
-            static_cast<float>(face.Min.Y), static_cast<float>(face.GetSize().X), static_cast<float>(face.GetSize().Y));
-    }
-    if (look.bConnector)
-    {
-        const double centreX = outer.GetCenter().X;
-        added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(centreX, outer.Max.Y),
-            FVector2D(centreX, outer.Max.Y + CONNECTOR_PX * s), SOL::HudGeometry::CANVAS_LINE_PX);
-    }
-
-    // The "?" glyph centred on the face (the pure layer has no font metrics: centre alignment, the drawer measures)
-    FSOLHudSymbolPrim glyph;
-    glyph.Kind = ESOLHudPrimKind::Text;
-    glyph.Role = primary;
-    glyph.Intensity = look.Intensity;
-    glyph.A = FVector2f(face.GetCenter());
-    glyph.B = FVector2f(0.5f, 0.5f);
-    glyph.UiScale = uiScale;
-    glyph.Text = SOLMenuText::KEY_MENU_ICON_GLYPH;
-    added += out.Add(glyph) ? 1 : 0;
-    return added;
+//////////////////////////////////////////////////////////////////////////
+// Returns a Text primitive's top-left for a drawn size: A minus its alignment B times the size
+FVector2f SOLHudSymbols::TextTopLeft(const FSOLHudSymbolPrim& prim, const FVector2f& sizePx)
+{
+    return prim.A - prim.B * sizePx;
 }

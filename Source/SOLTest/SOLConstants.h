@@ -1036,6 +1036,11 @@ namespace SOL
         inline constexpr float CANVAS_LINE_THIN_PX = 1.0f;
         inline constexpr float CANVAS_LINE_PX = 1.5f;
         inline constexpr float CANVAS_LINE_THICK_PX = 2.0f;
+        inline constexpr int32 CANVAS_ARC_SEGMENTS_PER_QUARTER = 4;   // Canvas fallback arc segments per 90 degrees
+
+        // Text primitive glyphs the flight HUD caches (source text, FText, measured size): the key menu icon's "?"
+        // (SDD 61 4.3) is the only one today; a fixed table, a further glyph past it is not drawn
+        inline constexpr int32 HUD_GLYPH_CACHE_SIZE = 4;
 
         // Target bracket and off-screen edge arrow
         inline constexpr float BRACKET_MIN_HALF_PX = 14.0f;
@@ -1277,18 +1282,21 @@ namespace SOL
     }
 
     // HUD key menu (issue #61, SDD 61 4.10): the keycap icon under the date card and the card it opens. Pixel sizes
-    // are at a 720 px canvas (x UI scale); values marked proposed are tuned in part 61c
+    // are at a 720 px canvas (x UI scale); the look values were tuned in the part 61c look check
     namespace KeyMenu
     {
         inline constexpr float ICON_SIZE_PX = 18.0f;                      // Icon side
         inline constexpr float ICON_GAP_PX = 6.0f;                        // Date card to icon, icon to card
-        inline constexpr float ICON_CORNER_PX = 4.0f;                     // Proposed: keycap corner radius
-        inline constexpr float ICON_FACE_INSET_PX = 3.0f;                 // Proposed: keycap face inset
-        inline constexpr float ICON_FACE_RAISE_PX = 1.0f;                 // Proposed: face raised above the base
+        inline constexpr float ICON_CORNER_PX = 4.0f;                     // Keycap corner radius (61c look check)
+        inline constexpr float ICON_FACE_INSET_PX = 3.0f;                 // Keycap face inset (61c look check)
+        inline constexpr float ICON_FACE_RAISE_PX = 1.0f;                 // Face raised above the base (61c look check)
         inline constexpr float ICON_IDLE_INTENSITY = 0.7f;                // Idle line glow
-        inline constexpr float ICON_HOVER_FILL = 0.12f;                   // Proposed: hover fill glow
-        inline constexpr float ICON_OPEN_FILL = 0.25f;                    // Proposed: open fill glow
-        inline constexpr float CONNECTOR_PX = 3.0f;                       // Open icon to card link
+        inline constexpr float ICON_HOVER_FILL = 0.05f;                   // Hover fill glow (61c look check: the line
+        inline constexpr float ICON_OPEN_FILL = 0.15f;                    // halo already tints the face, so the fills
+                                                                          // stay low and the "?" readable)
+        inline constexpr float ICON_GLYPH_INTENSITY = 1.0f;               // The "?" at full HUD Primary in every state
+        inline constexpr float CONNECTOR_PX = ICON_GAP_PX;                // Open icon to card link: reaches the card's
+                                                                          // top edge
         inline constexpr int32 COLUMNS = 3;                               // Card columns
         inline constexpr int32 ROWS = 8;                                  // Card rows
         inline constexpr int32 ENTRY_COUNT = COLUMNS * ROWS;              // 24 entries
@@ -1299,7 +1307,9 @@ namespace SOL
         inline constexpr float CAP_PAD_PX = 4.0f;                         // Keycap padding left and right of its text
         inline constexpr float CAP_LABEL_GAP_PX = 5.0f;                   // Keycap to action label
         inline constexpr float COLUMN_GAP_PX = 12.0f;                     // Between columns
-        inline constexpr float CAP_INTENSITY = 0.35f;                     // Proposed: keycap outline glow
+        inline constexpr float CAP_INTENSITY = 0.18f;                     // Keycap outline glow: fainter than the
+                                                                          // labels (61c look check)
+        inline constexpr float SEPARATOR_INTENSITY = 0.3f;                // The faint line under the title
         inline constexpr float MIN_LABEL_PX_1080 = 10.0f;                 // D20: smallest key text, screen px at a 1080
                                                                           // px high viewport (proportional to height)
         inline constexpr float MIN_LABEL_REFERENCE_HEIGHT_PX = 1080.0f;   // The viewport height MIN_LABEL_PX_1080 is
@@ -1338,8 +1348,9 @@ namespace SOL
         inline constexpr float DISABLED_TEXT_SCALE = 0.4f;        // Disabled radial labels: colour scale
         inline constexpr float HINT_Y_FRACTION = 0.68f;           // Attack hint line (fraction of the screen height)
         inline constexpr float INFO_CARD_WIDTH_PX = 230.0f;       // Info card: left edge this far from the right edge
-        inline constexpr float INFO_CARD_TOP_PX = 120.0f;         // ... and its top this far below the top margin
-                                                                  // (under the target readout and the key hints)
+        inline constexpr float INFO_CARD_TOP_PX = 75.0f;          // ... and its content top this far below the top
+                                                                  // margin: its rect 8 px under the target readout's
+                                                                  // (TARGET rect bottom 75, SDD 61 D8)
     }
 
     // Menu widgets (SDD 8, 8c): viewport layer, layout sizes (UMG units at the 1080p reference DPI), fonts and colours
@@ -2343,7 +2354,7 @@ namespace SOL
         // D46: the window shots each Help tab needs at 1920x1080 to show all of it, in ESOLHelpTab order (Keyboard,
         // FlightHud, TargetsRadar, OverlaysRoute, MenusMap); the -SOLWritePlayerGuide run measures each tab's scroll
         // extent (SOLPlayerGuide::PageCount) and fails when it differs from this table
-        inline constexpr int32 PLAYER_GUIDE_TAB_PAGES[] = { 2, 6, 3, 6, 3 };
+        inline constexpr int32 PLAYER_GUIDE_TAB_PAGES[] = { 2, 7, 3, 6, 3 };
         inline constexpr int32 PLAYER_GUIDE_MAX_PAGES = 8;            // A tab's shots, at most
         inline constexpr float PLAYER_GUIDE_PAGE_OVERLAP = 0.0f;      // A scrolled shot repeats this much of the last
                                                                       // one's bottom (menu units; 0: the shots adjoin,
@@ -3312,7 +3323,7 @@ namespace SOL
     inline constexpr double NPC_TUNNEL_LABEL_GAP_PX = 6.0;             // Gap between placed labels, and from a
                                                                        // HUD panel (scaled)
     inline constexpr int32 NPC_TUNNEL_LABEL_MAX_AVOID_BOXES = 32;      // HUD panel boxes the labels avoid (the
-                                                                       // last frame's panels and key-hint line)
+                                                                       // last frame's panels and map hint lines)
     inline constexpr double NPC_TUNNEL_LABEL_AHEAD_RADII = 2.5;        // Label anchor ahead of the foot point, tunnel
                                                                        // radii along the view direction
     inline constexpr FColor NPC_TUNNEL_RING_COLOR = SolidMenu::CYAN_COLOR;    // Rings: the HUD kit cyan (D6)

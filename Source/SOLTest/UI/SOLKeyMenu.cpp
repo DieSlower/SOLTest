@@ -268,6 +268,41 @@ FSOLKeyMenuTextFit SOLKeyMenu::FitTextToCell(const float textWidthPx, const floa
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns the key text's X for the glow text layer: a centred text moved left by the outline's draw shift
+double SOLKeyMenu::KeyTextDrawX(const FSOLKeyMenuLayout& layout, const int32 entry, const float outlineShiftPx)
+{
+    if (entry < 0 || entry >= SOL::KeyMenu::ENTRY_COUNT)
+    {
+        return 0.0;
+    }
+    const double shift = FMath::IsFinite(outlineShiftPx) && outlineShiftPx > 0.0f ? outlineShiftPx : 0.0;
+    return layout.KeyFit[entry].bClipped ? layout.KeyTextX[entry] : layout.KeyTextX[entry] - shift;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the key text's clip rect: its key cell when clipped at the floor (D20), the cell widened by the outline's
+// draw shift on each side when shrunk (its outline ink kept, a rounding overflow cut), else none
+FBox2D SOLKeyMenu::KeyTextClip(const FSOLKeyMenuLayout& layout, const int32 entry, const float outlineShiftPx)
+{
+    if (entry < 0 || entry >= SOL::KeyMenu::ENTRY_COUNT)
+    {
+        return FBox2D(ForceInit);
+    }
+    const FSOLKeyMenuTextFit& fit = layout.KeyFit[entry];
+    if (fit.bClipped)
+    {
+        return layout.KeyCells[entry];
+    }
+    if (fit.Scale >= 1.0f)
+    {
+        return FBox2D(ForceInit);
+    }
+    const double shift = FMath::IsFinite(outlineShiftPx) && outlineShiftPx > 0.0f ? outlineShiftPx : 0.0;
+    const FBox2D& cell = layout.KeyCells[entry];
+    return FBox2D(FVector2D(cell.Min.X - shift, cell.Min.Y), FVector2D(cell.Max.X + shift, cell.Max.Y));
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Returns whether a finite cursor is inside or on the icon's hit rect
 bool SOLKeyMenu::IsInIconHit(const FSOLKeyMenuRects& rects, const FVector2D& cursorPx)
 {
@@ -329,4 +364,29 @@ FSOLKeyMenuIconLook SOLKeyMenu::IconLook(const bool bHovered, const bool bOpen)
 bool SOLKeyMenu::AreRectsFresh(const uint64 stampFrame, const uint64 nowFrame)
 {
     return nowFrame - stampFrame <= 1;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether a card drawn at lastDrawFrame (0 = never) runs on at nowFrame: drawn this frame or the one before
+bool SOLKeyMenu::IsCardContinuous(const uint64 lastDrawFrame, const uint64 nowFrame)
+{
+    return lastDrawFrame != 0 && nowFrame <= lastDrawFrame + 1;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether the key card's open cue plays: an open began, a toggle armed it and no frame gap came between
+bool SOLKeyMenu::ShouldPlayOpenCue(const bool bOpened, const bool bArmed, const bool bContinuous)
+{
+    return bOpened && bArmed && bContinuous;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the orbit entry's live ON / OFF label, the table label for every other entry
+ESOLKeyMenuLabel SOLKeyMenu::PickLabel(const int32 entry, const bool bOrbitLinesOn)
+{
+    if (entry != SOL::KeyMenu::ORBIT_ENTRY)
+    {
+        return ESOLKeyMenuLabel::Table;
+    }
+    return bOrbitLinesOn ? ESOLKeyMenuLabel::OrbitsOn : ESOLKeyMenuLabel::OrbitsOff;
 }

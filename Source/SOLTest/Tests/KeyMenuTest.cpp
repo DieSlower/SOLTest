@@ -8,6 +8,7 @@
 #include "SOLConstants.h"
 #include "UI/SOLHoloMenuMath.h"
 #include "UI/SOLHudShapeBatch.h"
+#include "UI/SOLHudShapeMath.h"
 #include "UI/SOLHudSymbols.h"
 #include "UI/SOLKeyMenu.h"
 
@@ -20,7 +21,8 @@
 /*
  * Tests for the issue #61 HUD key menu (Docs/SDDs/61-hud-key-menu.md sections 4.3-4.5, 4.10 and 5, cases K1-K12),
  * written against the spec before the production code existed; K13 (AreRectsFresh) was added test-after by the 61b
- * review.
+ * review, K14 (the key text draw position and clip) by the 61c look check and K15 (IsCardContinuous,
+ * ShouldPlayOpenCue) by the 61c review.
  *
  * API CONTRACT USED BY THESE TESTS
  * ================================
@@ -35,9 +37,10 @@
  *     inline constexpr float ICON_FACE_INSET_PX = 3.0f;          // proposed
  *     inline constexpr float ICON_FACE_RAISE_PX = 1.0f;          // proposed
  *     inline constexpr float ICON_IDLE_INTENSITY = 0.7f;
- *     inline constexpr float ICON_HOVER_FILL = 0.12f;            // proposed
- *     inline constexpr float ICON_OPEN_FILL = 0.25f;             // proposed
- *     inline constexpr float CONNECTOR_PX = 3.0f;
+ *     inline constexpr float ICON_HOVER_FILL = 0.05f;            // 61c look check (proposed 0.12)
+ *     inline constexpr float ICON_OPEN_FILL = 0.15f;             // 61c look check (proposed 0.25)
+ *     inline constexpr float ICON_GLYPH_INTENSITY = 1.0f;        // 61c look check (new)
+ *     inline constexpr float CONNECTOR_PX = ICON_GAP_PX;         // 61c look check (proposed 3)
  *     inline constexpr int32 COLUMNS = 3;
  *     inline constexpr int32 ROWS = 8;
  *     inline constexpr int32 ENTRY_COUNT = COLUMNS * ROWS;       // 24
@@ -48,7 +51,8 @@
  *     inline constexpr float CAP_PAD_PX = 4.0f;
  *     inline constexpr float CAP_LABEL_GAP_PX = 5.0f;
  *     inline constexpr float COLUMN_GAP_PX = 12.0f;
- *     inline constexpr float CAP_INTENSITY = 0.35f;              // proposed
+ *     inline constexpr float CAP_INTENSITY = 0.18f;              // 61c look check (proposed 0.35)
+ *     inline constexpr float SEPARATOR_INTENSITY = 0.3f;         // 61c look check (new)
  *     inline constexpr float MIN_LABEL_PX_1080 = 10.0f;          // D20: smallest key text, screen px at a 1080 px
  *     inline constexpr float MIN_LABEL_REFERENCE_HEIGHT_PX = 1080.0f;  // high viewport (proportional to the height)
  * --- SOLConstants.h, namespace SOL::HoloMenu (new) ---
@@ -1417,6 +1421,9 @@ bool FSOLKeyMenuIconLookTest::RunTest(const FString& /*parameters*/)
                         prim.B.X == KEYMENUTEST_TEXT_CENTRE_ALIGN && prim.B.Y == KEYMENUTEST_TEXT_CENTRE_ALIGN);
                     KeyMenuTestNear(*this, item + TEXT(" glyph UI scale"), prim.UiScale, s,
                         KEYMENUTEST_FACTOR_TOLERANCE);
+                    // The same full glyph intensity in every state (idle, hover and open)
+                    KeyMenuTestNear(*this, item + TEXT(" glyph intensity"), prim.Intensity,
+                        SOL::KeyMenu::ICON_GLYPH_INTENSITY, KEYMENUTEST_FACTOR_TOLERANCE);
                 }
                 else if (prim.Kind == ESOLHudPrimKind::Box)
                 {
@@ -1545,6 +1552,40 @@ bool FSOLKeyMenuRectsFreshTest::RunTest(const FString& /*parameters*/)
 }
 
 //////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuOpenCueTest, "SOLTest.KeyMenu.OpenCue",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K15 (61c review, test-after): the card runs on only when drawn this frame or the one before (never drawn: frame 0,
+// a gap of two or more frames: not continuous); the open cue (D19) plays only for an open its toggle armed with no
+// frame gap, so a toggle in a frame that also opens the map or a menu never plays a cue on the later return
+bool FSOLKeyMenuOpenCueTest::RunTest(const FString& /*parameters*/)
+{
+    constexpr uint64 frame = 5000;
+    TestFalse(TEXT("never drawn"), SOLKeyMenu::IsCardContinuous(0, frame));
+    TestFalse(TEXT("never drawn, frame 1"), SOLKeyMenu::IsCardContinuous(0, 1));
+    TestTrue(TEXT("drawn this frame"), SOLKeyMenu::IsCardContinuous(frame, frame));
+    TestTrue(TEXT("drawn the frame before"), SOLKeyMenu::IsCardContinuous(frame, frame + 1));
+    TestFalse(TEXT("two frames gap"), SOLKeyMenu::IsCardContinuous(frame, frame + 2));
+    TestFalse(TEXT("long gap (the map)"), SOLKeyMenu::IsCardContinuous(frame, frame + 600));
+
+    // Every combination: the cue only when all three hold
+    for (int32 bits = 0; bits < 8; ++bits)
+    {
+        const bool bOpened = (bits & 1) != 0;
+        const bool bArmed = (bits & 2) != 0;
+        const bool bContinuous = (bits & 4) != 0;
+        TestEqual(FString::Printf(TEXT("opened %d armed %d continuous %d"), bOpened, bArmed, bContinuous),
+            SOLKeyMenu::ShouldPlayOpenCue(bOpened, bArmed, bContinuous), bits == 7);
+    }
+
+    // The map case: armed and opened, but the first draw after the map follows a gap, so no cue
+    TestFalse(TEXT("return from the map: no stray cue"), SOLKeyMenu::ShouldPlayOpenCue(true, true,
+        SOLKeyMenu::IsCardContinuous(frame, frame + 120)));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuConstantsTest, "SOLTest.KeyMenu.Constants",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -1563,11 +1604,18 @@ bool FSOLKeyMenuConstantsTest::RunTest(const FString& /*parameters*/)
         KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("ICON_IDLE_INTENSITY"), SOL::KeyMenu::ICON_IDLE_INTENSITY, 0.7,
         KEYMENUTEST_FACTOR_TOLERANCE);
-    KeyMenuTestNear(*this, TEXT("ICON_HOVER_FILL (proposed)"), SOL::KeyMenu::ICON_HOVER_FILL, 0.12,
+    // (61c look check: low fills, as the line halo already tints the face, with open clearly above hover; the "?" at
+    // full Primary; the connector reaching the card's top edge)
+    KeyMenuTestNear(*this, TEXT("ICON_HOVER_FILL (61c look check)"), SOL::KeyMenu::ICON_HOVER_FILL, 0.05,
         KEYMENUTEST_FACTOR_TOLERANCE);
-    KeyMenuTestNear(*this, TEXT("ICON_OPEN_FILL (proposed)"), SOL::KeyMenu::ICON_OPEN_FILL, 0.25,
+    KeyMenuTestNear(*this, TEXT("ICON_OPEN_FILL (61c look check)"), SOL::KeyMenu::ICON_OPEN_FILL, 0.15,
         KEYMENUTEST_FACTOR_TOLERANCE);
-    KeyMenuTestNear(*this, TEXT("CONNECTOR_PX"), SOL::KeyMenu::CONNECTOR_PX, 3.0, KEYMENUTEST_EXACT);
+    TestTrue(TEXT("the open fill is brighter than the hover fill"),
+        SOL::KeyMenu::ICON_OPEN_FILL > SOL::KeyMenu::ICON_HOVER_FILL);
+    KeyMenuTestNear(*this, TEXT("ICON_GLYPH_INTENSITY (61c look check)"), SOL::KeyMenu::ICON_GLYPH_INTENSITY, 1.0,
+        KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("CONNECTOR_PX = ICON_GAP_PX (61c look check)"), SOL::KeyMenu::CONNECTOR_PX, 6.0,
+        KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("TITLE_ROW_PX (mockup figure, D16)"), SOL::KeyMenu::TITLE_ROW_PX, 21.0,
         KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("ROW_PX"), SOL::KeyMenu::ROW_PX, 17.0, KEYMENUTEST_EXACT);
@@ -1575,7 +1623,9 @@ bool FSOLKeyMenuConstantsTest::RunTest(const FString& /*parameters*/)
     KeyMenuTestNear(*this, TEXT("CAP_PAD_PX"), SOL::KeyMenu::CAP_PAD_PX, 4.0, KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("CAP_LABEL_GAP_PX"), SOL::KeyMenu::CAP_LABEL_GAP_PX, 5.0, KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("COLUMN_GAP_PX"), SOL::KeyMenu::COLUMN_GAP_PX, 12.0, KEYMENUTEST_EXACT);
-    KeyMenuTestNear(*this, TEXT("CAP_INTENSITY (proposed)"), SOL::KeyMenu::CAP_INTENSITY, 0.35,
+    KeyMenuTestNear(*this, TEXT("CAP_INTENSITY (61c look check)"), SOL::KeyMenu::CAP_INTENSITY, 0.18,
+        KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("SEPARATOR_INTENSITY (61c look check)"), SOL::KeyMenu::SEPARATOR_INTENSITY, 0.3,
         KEYMENUTEST_FACTOR_TOLERANCE);
 
     // The grid
@@ -1784,6 +1834,166 @@ bool FSOLKeyMenuWideLabelShrinksTest::RunTest(const FString& /*parameters*/)
     TestTrue(TEXT("the cases cover a fit, a shrink above the floor and a clip at the floor"),
         KEYMENUTEST_FITTING_KEY_PX <= cellPx && 1.0 / KEYMENUTEST_SHRINK_RATIO > floorFactor
         && 1.0 / KEYMENUTEST_CLIP_RATIO < floorFactor);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuPickLabelTest, "SOLTest.KeyMenu.PickLabel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (61c, test-after) D6: only the orbit entry follows the orbit lines' state (ON / OFF); every other entry, and an
+// entry out of range, shows its table label in either state
+bool FSOLKeyMenuPickLabelTest::RunTest(const FString& /*parameters*/)
+{
+    using SOL::KeyMenu::ORBIT_ENTRY;
+    TestTrue(TEXT("orbit entry, lines on"), SOLKeyMenu::PickLabel(ORBIT_ENTRY, true) == ESOLKeyMenuLabel::OrbitsOn);
+    TestTrue(TEXT("orbit entry, lines off"), SOLKeyMenu::PickLabel(ORBIT_ENTRY, false) == ESOLKeyMenuLabel::OrbitsOff);
+    for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+    {
+        if (entry == ORBIT_ENTRY)
+        {
+            continue;
+        }
+        TestTrue(FString::Printf(TEXT("entry %d table label (on)"), entry),
+            SOLKeyMenu::PickLabel(entry, true) == ESOLKeyMenuLabel::Table);
+        TestTrue(FString::Printf(TEXT("entry %d table label (off)"), entry),
+            SOLKeyMenu::PickLabel(entry, false) == ESOLKeyMenuLabel::Table);
+    }
+    TestTrue(TEXT("out of range below"), SOLKeyMenu::PickLabel(-1, true) == ESOLKeyMenuLabel::Table);
+    TestTrue(TEXT("out of range above"), SOLKeyMenu::PickLabel(SOL::KeyMenu::ENTRY_COUNT, false)
+        == ESOLKeyMenuLabel::Table);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuKeyTextDrawTest, "SOLTest.KeyMenu.KeyTextDraw",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K14 (61c look check, test-after): the glow text layer's outline draw shift (round(outline x font scale), 0 without
+// an outline or a usable scale); a key text that fits or shrinks is handed over left of KeyTextX by that shift, so its
+// drawn ink (measured width plus the shift on each side) is centred in its cap; a text drawn at its full size is not
+// clipped, a shrunk one is clipped to its key cell widened by the shift on each side, inside its cap (Slate rounds
+// each glyph advance per font size, so a shrunk text can draw wider than its measured width); a key text rebound to a
+// long name that is clipped at the D20 floor keeps KeyTextX (the cell's left) and is clipped to its key cell; default
+// keys get no clip; entries out of range give 0 and no clip
+bool FSOLKeyMenuKeyTextDrawTest::RunTest(const FString& /*parameters*/)
+{
+    // The shift (the literals assume the one-unit glow outline): 720 px 1, 1080 px 2 (1.5 rounds up), 1440 px 2,
+    // 2160 px 3; none without an outline or with a scale that is not finite > 0
+    TestEqual(TEXT("a one-unit glow outline"), SOL::Hologram::HUD_TEXT_GLOW_OUTLINE, 1);
+    const float shiftCases[][2] = { { 1.0f, 1.0f }, { 1.5f, 2.0f }, { 2.0f, 2.0f }, { 3.0f, 3.0f }, { 0.4f, 0.0f } };
+    for (const float* shiftCase : shiftCases)
+    {
+        KeyMenuTestNear(*this, FString::Printf(TEXT("shift at scale %.2f"), shiftCase[0]),
+            SOLHudShapeMath::TextOutlineShiftPx(shiftCase[0], true), shiftCase[1], KEYMENUTEST_EXACT);
+        KeyMenuTestNear(*this, FString::Printf(TEXT("no outline at scale %.2f"), shiftCase[0]),
+            SOLHudShapeMath::TextOutlineShiftPx(shiftCase[0], false), 0.0, KEYMENUTEST_EXACT);
+    }
+    for (const float bad : { 0.0f, -1.5f, std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity() })
+    {
+        KeyMenuTestNear(*this, FString::Printf(TEXT("scale %f: no shift"), bad),
+            SOLHudShapeMath::TextOutlineShiftPx(bad, true), 0.0, KEYMENUTEST_EXACT);
+    }
+
+    // The rebind: Fire on a long key name reaches its entry's key text unchanged
+    const TCHAR* const longKey = TEXT("LongTestKeyName");
+    TArray<FString> keys = SOLKeyBindings::DefaultKeys();
+    keys[static_cast<int32>(SOLKeyBindings::EBinding::Fire)] = longKey;
+    FSOLKeyMenuTexts texts;
+    SOLKeyMenu::BuildEntryTexts(keys, texts);
+    KeyMenuTestText(*this, TEXT("Fire on a long key: entry 10"), texts.Keys[KEYMENUTEST_FIRE_ENTRY], longKey);
+
+    // Its measured width (synthetic: 4 x the column's key cell, so it is clipped at the floor) and a shrunk one, in
+    // the layout at every height with the shift of that height's scale
+    FSOLKeyMenuWidths defaults;
+    KeyMenuTestFillWidths(defaults);
+    const FKeyMenuTestColumns columns = KeyMenuTestColumnsOf(defaults);
+    const float cellPx = static_cast<float>(columns.KeyCellPx[KeyMenuTestColumn(KEYMENUTEST_FIRE_ENTRY)]);
+    for (const float height : KEYMENUTEST_HEIGHTS)
+    {
+        for (const float ratio : { KEYMENUTEST_SHRINK_RATIO, KEYMENUTEST_CLIP_RATIO })
+        {
+            float s = 1.0f;
+            const FBox2D icon = KeyMenuTestIconAt(height, KEYMENUTEST_DATE_BOTTOM_PX, s);
+            FSOLKeyMenuWidths widths = defaults;
+            widths.KeyPx[KEYMENUTEST_FIRE_ENTRY] = ratio * cellPx;
+            FSOLKeyMenuLayout layout;
+            SOLKeyMenu::ComputeLayout(icon, s, widths, layout);
+            for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+            {
+                const FString what = FString::Printf(TEXT("H %.0f ratio %.2f entry %d"), height, ratio, entry);
+                const FSOLKeyMenuTextFit& fit = layout.KeyFit[entry];
+                const float keyScale = s * fit.Scale;
+                const float shift = SOLHudShapeMath::TextOutlineShiftPx(keyScale, true);
+                const double drawX = SOLKeyMenu::KeyTextDrawX(layout, entry, shift);
+                const FBox2D clip = SOLKeyMenu::KeyTextClip(layout, entry, shift);
+                TestTrue(what + TEXT(": clipped only the long rebound key at the floor"),
+                    fit.bClipped == (entry == KEYMENUTEST_FIRE_ENTRY && ratio == KEYMENUTEST_CLIP_RATIO));
+                if (fit.bClipped)
+                {
+                    KeyMenuTestNear(*this, what + TEXT(": clipped text at KeyTextX (the cell's left)"), drawX,
+                        layout.KeyCells[entry].Min.X);
+                    KeyMenuTestBox(*this, what + TEXT(": clipped to its key cell"), clip, layout.KeyCells[entry],
+                        KEYMENUTEST_EXACT);
+                }
+                else
+                {
+                    // A shrunk text (only the rebound key) is clipped to its cell, a full-size one gets no clip state
+                    const bool bShrunk = fit.Scale < 1.0f;
+                    TestTrue(what + TEXT(": shrunk only the long rebound key"),
+                        bShrunk == (entry == KEYMENUTEST_FIRE_ENTRY && ratio == KEYMENUTEST_SHRINK_RATIO));
+                    if (bShrunk)
+                    {
+                        // The key cell widened by the shift on each side: the outline ink kept, inside the cap
+                        const FBox2D& cell = layout.KeyCells[entry];
+                        const FBox2D widened(FVector2D(cell.Min.X - shift, cell.Min.Y),
+                            FVector2D(cell.Max.X + shift, cell.Max.Y));
+                        KeyMenuTestBox(*this, what + TEXT(": shrunk text clipped to its key cell plus the shift"),
+                            clip, widened, KEYMENUTEST_EXACT);
+                        TestTrue(what + TEXT(": shrunk text's clip inside its cap"),
+                            clip.Min.X >= layout.Caps[entry].Min.X && clip.Max.X <= layout.Caps[entry].Max.X);
+                        KeyMenuTestBox(*this, what + TEXT(": no shift: the key cell"),
+                            SOLKeyMenu::KeyTextClip(layout, entry, 0.0f), cell, KEYMENUTEST_EXACT);
+                    }
+                    else
+                    {
+                        TestFalse(what + TEXT(": no clip"), clip.bIsValid != 0);
+                    }
+                    KeyMenuTestNear(*this, what + TEXT(": handed over the shift left of KeyTextX"), drawX,
+                        layout.KeyTextX[entry] - shift);
+                    // The ink: the core drawn the shift right of drawX, the outline the shift around the core
+                    const double drawnInkPx = widths.KeyPx[entry] * static_cast<double>(keyScale) + 2.0 * shift;
+                    KeyMenuTestNear(*this, what + TEXT(": drawn ink centred in its cap"), drawX + 0.5 * drawnInkPx,
+                        layout.Caps[entry].GetCenter().X);
+                    TestTrue(what + TEXT(": drawn ink inside its cap"), drawX >= layout.Caps[entry].Min.X
+                        && drawX + drawnInkPx <= layout.Caps[entry].Max.X + KEYMENUTEST_TOLERANCE_PX);
+                }
+            }
+        }
+    }
+
+    // No shift (Canvas fallback, glow off) hands over KeyTextX itself; a shift that is not finite > 0 counts as none
+    FSOLKeyMenuLayout reference;
+    float s = 1.0f;
+    SOLKeyMenu::ComputeLayout(KeyMenuTestIconAt(KEYMENUTEST_HEIGHTS[0], KEYMENUTEST_DATE_BOTTOM_PX, s), s, defaults,
+        reference);
+    for (const float badShift : { 0.0f, -2.0f, std::numeric_limits<float>::quiet_NaN() })
+    {
+        KeyMenuTestNear(*this, FString::Printf(TEXT("shift %f: KeyTextX"), badShift),
+            SOLKeyMenu::KeyTextDrawX(reference, 0, badShift), reference.KeyTextX[0], KEYMENUTEST_EXACT);
+    }
+
+    // Entries out of range
+    for (const int32 bad : { -1, SOL::KeyMenu::ENTRY_COUNT })
+    {
+        KeyMenuTestNear(*this, FString::Printf(TEXT("entry %d: x 0"), bad), SOLKeyMenu::KeyTextDrawX(reference, bad,
+            1.0f), 0.0, KEYMENUTEST_EXACT);
+        TestFalse(FString::Printf(TEXT("entry %d: no clip"), bad), SOLKeyMenu::KeyTextClip(reference, bad,
+            1.0f).bIsValid != 0);
+    }
     return true;
 }
 

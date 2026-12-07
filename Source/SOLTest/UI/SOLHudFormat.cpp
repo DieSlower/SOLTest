@@ -256,26 +256,6 @@ namespace
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Returns the flight HUD's key hint line from the ship's keys
-FString SOLHudFormat::FormatFlightKeyHints(const TArray<FString>& keys, const bool bOrbitLinesOn)
-{
-    using SOLKeyBindings::EBinding;
-    using namespace SOLMenuText;
-    FString hints = FString::Format(bOrbitLinesOn ? HUD_HINT_ORBITS_ON_FORMAT : HUD_HINT_ORBITS_OFF_FORMAT,
-        { HudKeyLabel(keys, EBinding::ToggleOrbitLines) });
-    hints += FString::Format(HUD_HINT_KEYS_FORMAT, { HudKeyLabel(keys, EBinding::SpeedPanel),
-        HudKeyLabel(keys, EBinding::OpenMap), HudKeyLabel(keys, EBinding::SelectTarget),
-        HudKeyLabel(keys, EBinding::NextTarget), HudKeyLabel(keys, EBinding::PreviousTarget),
-        HudKeyLabel(keys, EBinding::ClearTarget), HudKeyLabel(keys, EBinding::MatchLock),
-        HudKeyLabel(keys, EBinding::SurfaceLock), HudKeyLabel(keys, EBinding::WarpDown),
-        HudKeyLabel(keys, EBinding::WarpUp), HudKeyLabel(keys, EBinding::RadarZoomIn),
-        HudKeyLabel(keys, EBinding::RadarZoomOut), HudKeyLabel(keys, EBinding::RadarAuto),
-        HudKeyLabel(keys, EBinding::Fire), HudKeyLabel(keys, EBinding::DropTarget),
-        HudKeyLabel(keys, EBinding::ToggleRouteOverlay), HudKeyLabel(keys, EBinding::Resume) });
-    return hints;
-}
-
-//////////////////////////////////////////////////////////////////////////
 // Returns the jump map's first hint line
 FString SOLHudFormat::FormatMapKeyHints(const TArray<FString>& keys)
 {

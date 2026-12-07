@@ -60,6 +60,7 @@ enum class ESOLHudSymbol : uint8
     ListFrame,
     HoloCursor,
     WarpStreaks,
+    KeyMenuIcon,
     Count,
 };
 
@@ -310,4 +311,8 @@ namespace SOLHudSymbols
     // a uiScale that is not finite and > 0 or a non-finite topLeft)
     SOLTEST_API int32 AppendKeyMenuIcon(const FVector2D& topLeft, float uiScale, ESOLKeyMenuIconState state,
         FSOLHudSymbolPrims& out);
+
+    // Returns where a Text primitive's text of a drawn size starts: A minus its alignment B times the size ((0, 0) =
+    // A is the top-left, (0.5, 0.5) = A is the centre); the HUD's and the glossary's Text paths place glyphs with it
+    SOLTEST_API FVector2f TextTopLeft(const FSOLHudSymbolPrim& prim, const FVector2f& sizePx);
 }

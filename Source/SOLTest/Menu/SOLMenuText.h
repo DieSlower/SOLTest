@@ -168,12 +168,8 @@ namespace SOLMenuText
     inline constexpr const TCHAR* KEY_UNBOUND = TEXT("Unbound");
 
     // Flight HUD and speed panel texts that name a key. '{<BindingId>}' is that SOLKeyBindings action's current key
-    // (SOLKeyBindings::FormatKeyText); the hint formats' '{N}' are filled by SOLHudFormat in the order it lists
-    inline constexpr const TCHAR* HUD_HINT_ORBITS_ON_FORMAT = TEXT("ORBITS ON ({0})");
-    inline constexpr const TCHAR* HUD_HINT_ORBITS_OFF_FORMAT = TEXT("ORBITS OFF ({0})");
-    inline constexpr const TCHAR* HUD_HINT_KEYS_FORMAT = TEXT("   {0} speed panel   {1} map   {2}/{3}/{4}/{5} "
-        "target   {6} match frame   {7} surface-lock   {8} {9} warp   {10} {11} radar zoom   {12} radar auto   {13} fire"
-        "   {14} drop target   {15} routes   {16} resume");
+    // (SOLKeyBindings::FormatKeyText); the map hint format's '{0}' is filled by SOLHudFormat (the flight key-hint line
+    // is gone, issue #61: its keys are on the key card, KEY_MENU_ENTRIES)
     inline constexpr const TCHAR* HUD_HINT_MAP_FORMAT = TEXT("MAP   J jump   M move   P patrol   right drag orbit   "
         "middle or Shift+right drag pan   wheel zoom   {0} / Esc close");
     inline constexpr const TCHAR* HUD_SURFACE_LOCK_HINT_FORMAT = TEXT("{SurfaceLock} to surface-lock  ");
@@ -605,10 +601,16 @@ namespace SOLMenuText
             TEXT("Top left: the simulated date and the time-warp factor, the anchor (the body the world is centred "
                 "on) and the nearest body, and the surface-lock state. Surface-lock ({SurfaceLock}) keeps the ship "
                 "upright over the nearest body when you are close enough.") },
+        { TEXT("Flight HUD"), TEXT("KeyMenuIcon"), TEXT(""), TEXT("Key card"),
+            TEXT("A small keycap with a question mark sits under the date card. Click it with the free cursor to open "
+                "a card of 24 key bindings, and click it again to close it. The card shows the keys you have set, so "
+                "it follows your rebinds, and its orbit lines entry reads ON or OFF to match ({ToggleOrbitLines}). "
+                "A long key name shrinks to fit its keycap, cut off at the smallest size. The card is closed every "
+                "time you start; a click on the icon or the open card never fires your weapon.") },
         { TEXT("Flight HUD"), TEXT(""), HUD_STEER_HINT_FORMAT, TEXT("Key hints and notices"),
-            TEXT("The hint lines at the screen edge remind you which keys do what right now. The steer hint appears "
-                "until you first steer with the mouse, and a one-time notice appears after an update changed your "
-                "default controls. Rebind keys in Settings and the hints follow.") },
+            TEXT("Short hints appear when they can help. The steer hint shows under the reticle until you first "
+                "steer with the mouse, and a one-time notice appears after an update changed your default controls. "
+                "The map shows its own lines of keys at the top. For the keys of flight, open the key card.") },
         { TEXT("Flight HUD"), TEXT(""), TEXT("AUTOPILOT > MARS"), TEXT("Autopilot marker"),
             TEXT("At the top centre while the autopilot flies you: its target, the time to arrive and the distance. "
                 "While it holds a traffic lane at the traffic speed the marker ends with LANE (a chase marker too). "

@@ -56,6 +56,12 @@ namespace SOLHudShapeMath
     // Returns the glow text's outline alpha at a glow scale: clamp(HUD_TEXT_GLOW_ALPHA x g, 0, 1) (0: no outline)
     SOLTEST_API float TextGlowAlpha(float glowScale);
 
+    // Returns how far right of its position the glow text layer draws a line at a font scale, in canvas px: Slate moves
+    // an outlined line's glyphs right by round(outline x font scale) (ElementBatcher, AddTextElement) while the
+    // measured width (FSlateFontMeasure) holds no outline, so the drawn ink is that much wider on each side of the
+    // measured width; 0 when the outline is not drawn (text glow off or outline alpha 0) or the scale is not finite > 0
+    SOLTEST_API float TextOutlineShiftPx(float fontScale, bool bIsOutlineDrawn);
+
     // Signed distance to a capsule centred on the origin along local X (half length, half width)
     SOLTEST_API float LineDistancePx(const FVector2f& local, float halfLengthPx, float halfWidthPx);
 

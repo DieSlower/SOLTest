@@ -99,6 +99,17 @@ float SOLHudShapeMath::TextGlowAlpha(const float glowScale)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns the outline's draw shift of a glow text line at a font scale (Slate rounds it to whole pixels)
+float SOLHudShapeMath::TextOutlineShiftPx(const float fontScale, const bool bIsOutlineDrawn)
+{
+    if (!bIsOutlineDrawn || !FMath::IsFinite(fontScale) || fontScale <= 0.0f)
+    {
+        return 0.0f;
+    }
+    return FMath::RoundToFloat(static_cast<float>(SOL::Hologram::HUD_TEXT_GLOW_OUTLINE) * fontScale);
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Maps a HUD glow setting to its glow scale; true when the scale changed since the last update (or there was none)
 bool FSOLGlowScaleFeed::Update(const float hudGlowSetting)
 {

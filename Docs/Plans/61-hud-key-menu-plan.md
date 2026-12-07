@@ -208,7 +208,9 @@ Agent: `opus`, high.
    step (+1 on open, +0 on close, hover and map return); **map hide rule (D18)**: no icon or card with the map open, a
    press at its place does nothing, the card returns as left after the map closes; **stays-drawn (D15)**: while
    steering with a hidden cursor the icon is still drawn in its idle look and the open state is unchanged; card size
-   re-measured against the real font (D16, within 1 UI px); a rebound wide key text shrinks within its key cell inside the fixed
+   re-measured against the real font (D16, within 1 UI px; 61c review N6: at each size judge the drawn card width
+   against the width measured at that size, within 1 UI px of the layout computed from those widths, since Slate
+   rounds the font per size and the native widths differ between sizes); a rebound wide key text shrinks within its key cell inside the fixed
    card (D20). **Real-press toggle (61b review):** assert that `ASOLFlightHud::IsKeyMenuOpen()` flips after a real
    Fire press at the icon (scripted cursor, the press through `HandleFire`, not a bus command sent by the smoke) and
    does not flip after a press elsewhere: until this smoke the toggle case in `HandleHudCommand`, the clears in
@@ -245,6 +247,91 @@ Agent: `opus`, high.
 - Commit coupling of enum values, glossary rows and the guide (61c), and the #56 timing above.
 
 ## Notes
+
+- 2026-12-07 (61c review fixes, not committed): fresh adversarial review, no blocker. Fixed: (S1a) `STAT_SOL_HudKeyMenu`
+  (`SOL_HudKeyMenu`, `STATGROUP_SOLHud`) around `DrawKeyMenu`; (S2) a shrunk key text (`KeyFit.Scale < 1`) is clipped
+  too, to its key cell widened by the outline shift (`KeyTextClip(layout, entry, shift)`), K14 updated, the profile
+  smoke's P7 asserts zero clipped key texts at the default keys (`m-key-unclipped`); (S3) `GAME_MECHANICS.md` key card
+  row (click in the card swallowed, shrink then clip, `ICON_GLYPH_INTENSITY` 1.0, `CONNECTOR_PX` 6, `CAP_INTENSITY`
+  0.18, `SEPARATOR_INTENSITY` 0.3, `ICON_HIT_SLACK_PX` 6) and "Five blocks", the glossary row text shortened into two
+  sentences, guide regenerated (`-NoCrops`, page count unchanged); (S4) `-SOLSmokeInteract` asserts the real press:
+  `s-key-press-opens` (+1 cue), `t-key-press-closes` (second real press on the icon, +0), `u-key-press-elsewhere` (no
+  toggle, +0), the setter no longer used there; (N1) widths and `ComputeLayout` only while the card is open or
+  animating; (N2) the cue arm moves to `mIsKeyMenuCueDue` at each `DrawHUD` start (dropped by any hidden path) and the
+  cue needs a continuous card (pure `IsCardContinuous`, `ShouldPlayOpenCue`, K15 `SOLTest.KeyMenu.OpenCue`); (N4)
+  fixed, not recorded as debt: `USOLHudSymbolView::SetGlowScale` marks the view for a rebuild when the text outline
+  turns on or off, and the Help page gives the glow scale before `UpdateBatch`; (N7) stale texts; (N8) K9 pins the
+  glyph intensity in all three states; (N9) comments and 120-column wraps. Accepted as is: N3, N5, N6 (instruction
+  added to 61e), N10.
+  - **S1 measured** (profile, P7 vs P0, medians; table in SDD 61 section 7):
+    - CPU at 1920x1080, two figures, and which one the 0.02 ms gate uses is the user's call:
+      - The scoped `STAT_SOL_HudKeyMenu` gives +0.016 ms (0.005 closed, 0.021 open), under the gate.
+      - The whole `HUD Time` paired delta gives +0.027 ms (five runs, +0.005 to +0.053), over the gate.
+    - gpu_ui delta, five runs at 1920x1080: +0.043 ms, under the 0.05 GPU gate.
+    - gpu_ui delta at other sizes:
+      - 1280x720: +0.028
+      - 2560x1440: +0.071
+      - 3840x2160: +0.118 (three runs)
+      - 3840x3744, XR-4 one eye: +0.321 (two runs)
+      - 7680x3744, XR-4 two eyes side by side, the `2eyes` configuration of `VR_PERFORMANCE_TARGETS.md`: +0.294 (one run)
+    - 51 UI draws open vs 45 closed.
+    - No key text clipped at any size.
+  - **Open finding: the profile FAILs at 1280x720.** The three runs fail against the pre-#42 baseline, and the cause
+    is not isolated:
+    - The verdicts were 1 PASS / 4 FAIL, 1 / 4 and 1 / 4.
+    - P1-P3 went over the 0.1 ms CPU budget in all three runs (+0.10 to +0.33 ms). P0 failed once and P4 passed once.
+      P4 `cpu_hud` was 1.18 ms in one run, an outlier (0.78 and 0.74 in the others).
+    - The GPU deltas stayed under budget (+0.03 to +0.05).
+    - The #56 plan recorded 5 PASS at 720, so it has got worse since then.
+    - The key card is not the cause: `STAT_SOL_HudKeyMenu` reads 0.005-0.007 ms in P1-P3, the same as P0.
+    - At 1920x1080, P1-P4 match the 61c look-fix runs from before the review (P1 `cpu_total` 0.364-0.413 then,
+      0.384-0.415 now; GPU unchanged).
+    - A 720 baseline at HEAD was not taken, because it would need the dirty tree switched.
+  - The 7680 run gave P1-P4 `valid=no` with info_lines=0. Its frames took 50-100 ms, so the 10 s info card lapsed
+    between the smoke's re-pins.
+- **Tuned look values, awaiting the user's look (S5; not changed by the review):** `ICON_HOVER_FILL` 0.05 (proposed
+  0.12), `ICON_OPEN_FILL` 0.15 (proposed 0.25), `ICON_GLYPH_INTENSITY` 1.0 (new; the "?" used the line intensity, 0.7
+  idle), `CONNECTOR_PX` 6 = the whole `ICON_GAP_PX` gap (proposed 3), `CAP_INTENSITY` 0.18 (proposed 0.35),
+  `SEPARATOR_INTENSITY` 0.3 (new; the title line used `CAP_INTENSITY` 0.35, at `TITLE_ROW_PX - CAP_PAD_PX`, now midway
+  between the title's line and the first caps). The main session shows the user the screenshots.
+
+- 2026-12-06 (61c look fixes, not committed): root cause of the "HUD text draws 2-3 px right": Slate shifts an
+  outlined text's glyphs right by round(outline x font scale) and `FSlateFontMeasure`'s width holds no outline (SDD 61
+  4.11). Fixed key-menu locally (`SOLHudShapeMath::TextOutlineShiftPx`, `SOLKeyMenu::KeyTextDrawX`, the "?" in
+  `DrawGlyph` and the glossary view); no existing HUD text moved. Clip only at the D20 floor, to the key cell
+  (`SOLKeyMenu::KeyTextClip`). Look constants tuned (SDD 61 4.10, K11 pins), separator midway, new K14
+  `SOLTest.KeyMenu.KeyTextDraw`. Card still 460.33 x 173.00 UI px. Measured at 1920x1080 (interact smoke screenshot):
+  "Space" ink 6 / 5 px from its cap lines, "Home" 23 / 23 px, centred vertically within 1 px. Profile (three runs,
+  medians, P7 vs P0; five runs): gpu_ui 0.154 vs 0.111 (**+0.043 ms, gate 0.05 met**), UI draws 51 vs 45 (was 123);
+  cpu_hud 0.173 vs 0.153 (+0.020, at the 0.02 gate; P0 itself spread 0.148-0.179, the per-run paired deltas -0.011
+  to +0.025, median +0.010). Smokes: interact 18/18, `-SOLSmokeHud` 45/45, zoom HUD 1080 49/49, profile 15/15 x 5,
+  `-SOLSmokeHoloMenu` 87/87 (two earlier runs failed 15 and 4 mouse-hover checks while the real cursor sat over the
+  game window's screen; parked on another monitor it passed). Remaining for 61c: items 10-12 (text, guide, docs),
+  review, commit.
+
+- 2026-12-06 (61c code, items 1-9 done, not committed; items 10-12 text / guide / docs are the next agent's): the
+  flight hint line, `FormatFlightKeyHints`, `GetFlightKeyHints` and the `HUD_HINT_ORBITS_*` / `HUD_HINT_KEYS_FORMAT`
+  texts are gone (`HudFormatTest` `KeyHints` became `MapKeyHints`, the map line's coverage kept); the icon, the card,
+  the rect hand-over (every drawn frame, only with a player ship) and the D19 cue (armed by the opening toggle) are
+  live; `INFO_CARD_TOP_PX` 75 with its `PanelClearance` rows (48 / 72 / 95 / 143 px) and an 8 s pin, and an
+  info-under-TARGET check in the zoom HUD smoke's Layout step. As built and deviations: SDD 61 4.11 (key texts clipped
+  to their keycap, not the key cell; widths re-measured on a UI scale change; Box fill kept; glossary keycap corners
+  floored). Look check: 1920x1080 screenshots from `-SOLSmokeInteract` (new look-only steps KeyHover / KeyOpen
+  through `SetKeyMenuOpenForVerification`, no new check); the drawn card measures 460.33 x 173.00 UI px (D16: within
+  1 UI px of 461 x 173); proposed constants kept as proposed, pending the user's look. A real Fire press on the icon
+  opened the card, open cue +1 on open and +0 on close, 107 menu-layer shapes and 49 texts with the card open, nothing
+  dropped (interact smoke log lines). The profile smoke now has 8 passes (P7 added). Profile (`-SOLSmokeHoloMenuProfile` at 1920x1080, new pass
+  P7 = P0 with the key card open; three runs, medians): baseline at HEAD `ac3d719` P0 cpu_hud 0.146 ms, cpu_total
+  0.293, gpu_ui 0.117, 45 UI draws; 61c P0 (icon closed) cpu_hud 0.146 (+0.000, within noise), cpu_total 0.285,
+  gpu_ui 0.111, 45 draws; P7 (card open) cpu_hud 0.157 (open minus closed **+0.011 ms**, gate 0.02 met), cpu_total
+  0.344 (+0.059 with Slate), gpu_ui 0.173 (**+0.062 ms, over the proposed 0.05 GPU gate**), 123 UI draws (+78: each
+  clipped key text, shadow and text, is its own Slate clip state). The GPU miss goes to the user (options: clip only
+  a key text that overflows its cap, or accept). Tests: full suite 2315 with only `SOLTest.Glossary.CoversHudCards`
+  failing (expected until the "Key card" glossary row exists). Smokes: zoom HUD 49/49 at 720 / 1080 / 1440 / 2160,
+  `-SOLSmokeHud` 45/45, `-SOLSmokeRouteOverlay` 29/29 at 1080 and 720 (non-vacuous marker check), `-SOLSmokeHoloMenu`
+  87/87 (the "all cards" checks count the four scripted cards), `-SOLSmokeInteract` 18/18, `-SOLMenuSmoke=all` 47/50
+  (the 3 known stale checks of `TECH_DEBT.md`; the rewritten key card Fire check passes), profile 15/15 x 3; settings
+  MD5s restored after every run.
 
 - 2026-12-06 (61b, review fixes): fresh adversarial review, no blocker; fixes applied. (1) Key menu rects stamped with
   `GFrameCounter` in `SetKeyMenuRects` (`mKeyMenuRectsFrame`); `UpdateHover` and `ClassifyKeyMenuPress` treat them as
@@ -300,14 +387,28 @@ Agent: `opus`, high.
   rejected placements P2-P7 are not carried over. Open questions (a)-(c) deferred by the user, (d)-(g) added while
   drafting. `STATUS.md`: #61 added to To do.
 
-## Resume state (2026-12-06, written at a context pause)
+## Resume state (2026-12-07, written while 61c awaits one verdict)
 
-- **Done:** grill-me finished (D1-D13), GitHub issue #61 created, SDD 61 and this plan written and committed. Parts
-  56g, 56g-2a and 56g-2b of #56 are committed (HEAD at the pause: the commit that adds these docs; 56g-2b is
-  `58ee5b6`). No #61 code exists yet.
+- **Done:** grill-me (D1-D20), issue #61, SDD and plan. Part **61a committed** (`1b9e356`), part **61b committed**
+  (`ac3d719`). Part **61c is committed** (the commit after `ac3d719`, see `git log`: code, tests, glossary row, docs,
+  regenerated guide; full suite 2317/2317 and the 61c smokes passed per the fix agent's report).
+- **Resolved 2026-12-07 before the 61c commit:** the HUD profile smoke at 1280x720 fails P1-P3 (dcpu +0.10 to +0.16 ms
+  against the 0.1 ms budget) on the 61c tree AND on HEAD `ac3d719` (three quiet runs each, worktree build): the 2026-11-04
+  baseline is stale, not a 61c regression; recorded in `Docs/TECH_DEBT.md` (the holo profile entry). The CPU gate for the open card at 1080 is accepted on the key card's own scoped cost (+0.016 ms against 0.02;
+  the whole-DrawHUD paired delta +0.027 is within noise); GPU open-vs-closed +0.043 ms at 1080, +0.118 at 2160, +0.321 at
+  XR-4 one eye (record only, VR work is deferred).
+- **61c commit rules (user answers 2026-12-07):** stage the part's own files plus `Docs/PLAYER_GUIDE.md` and ONLY the
+  regenerated `Docs/Images/33-help-glossary-flight-hud*.png` pages (base, -2 to -7); every other `33-help-*.png` stays
+  unstaged. `PLAYER_GUIDE_TAB_PAGES` is now `{ 2, 7, 3, 6, 3 }` (the user approved this edit). Refresh `STATUS.md`
+  (#61 row) and run `Tools\UpdateMetrics.bat` before the commit; commit message `Issue #61: Part 61c - ...`, no AI
+  attribution. Show the user the idle, hover and open icon looks (tuned values awaiting their look: `ICON_GLYPH_INTENSITY`
+  1.0, connector the whole 6 UI px gap, fills 0.05 / 0.15, `CAP_INTENSITY` 0.18, `SEPARATOR_INTENSITY` 0.3); the
+  crops were sent once on 2026-12-07 and the user has not commented.
 - **Next step:**
-  1. Done on 2026-12-06: answers recorded as D14-D20; next: run 61a tests-first (spec-only author) then continue per
-     the plan.
+  1. (done) 720 profile verdict resolved, 61c committed and pushed.
+  2. 61d (zoom panel gap back to 16, `sonnet` medium), then 61e (`-SOLSmokeKeyMenu`, opus high, with the instructions in
+     the plan notes: asserted real-press checks, card width judged per size against the width measured at that size),
+     then 61f (whole-ticket review, 2-3 gallery shots, close).
 - **Standing rules from this session:** tickets are created by Claude without asking (project rule added
   2026-12-06); every user question goes through the question tool; subagents never commit, the main session reviews
   (fresh opus xhigh), commits and pushes; pixel-LOD rule; no AI attribution in commits; settings MD5s

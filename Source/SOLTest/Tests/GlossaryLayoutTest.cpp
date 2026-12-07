@@ -58,8 +58,8 @@ namespace
     constexpr float GLOSSARYLAYOUTTEST_MIN_SCALE = 0.75f;
 
     // Today's GLOSSARY_ENTRIES art counts (cross-checks of the table-derived expectations)
-    constexpr int32 GLOSSARYLAYOUTTEST_ROWS = 46;
-    constexpr int32 GLOSSARYLAYOUTTEST_SYMBOL_ROWS = 33;
+    constexpr int32 GLOSSARYLAYOUTTEST_ROWS = 47;
+    constexpr int32 GLOSSARYLAYOUTTEST_SYMBOL_ROWS = 34;
     constexpr int32 GLOSSARYLAYOUTTEST_SAMPLE_ROWS = 6;
     constexpr int32 GLOSSARYLAYOUTTEST_CROP_ROWS = 5;           // The five D39 map rows (33e-ii)
     constexpr int32 GLOSSARYLAYOUTTEST_NONE_ROWS = 2;           // Space dust, Lane traffic readout (50c)
@@ -320,7 +320,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLGlossaryLayoutEntryArtTest, "SOLTest.Glossa
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 // Each row's art follows its table cells (Symbols, else a resolving Crop, else Sample, else None, 33e-ii); today
-// 33 / 5 / 6 / 2 of 46; an index outside the table is None
+// 34 / 5 / 6 / 2 of 47; an index outside the table is None
 bool FSOLGlossaryLayoutEntryArtTest::RunTest(const FString& /*parameters*/)
 {
     int32 counts[GLOSSARYLAYOUTTEST_ART_KINDS] = {};
@@ -334,8 +334,8 @@ bool FSOLGlossaryLayoutEntryArtTest::RunTest(const FString& /*parameters*/)
     }
 
     // Today's table
-    TestEqual(TEXT("46 rows"), GlossaryLayoutTestRowCount(), GLOSSARYLAYOUTTEST_ROWS);
-    TestEqual(TEXT("33 Symbols rows"), counts[static_cast<int32>(ESOLGlossaryArt::Symbols)],
+    TestEqual(TEXT("47 rows"), GlossaryLayoutTestRowCount(), GLOSSARYLAYOUTTEST_ROWS);
+    TestEqual(TEXT("34 Symbols rows"), counts[static_cast<int32>(ESOLGlossaryArt::Symbols)],
         GLOSSARYLAYOUTTEST_SYMBOL_ROWS);
     TestEqual(TEXT("5 Crop rows"), counts[static_cast<int32>(ESOLGlossaryArt::Crop)], GLOSSARYLAYOUTTEST_CROP_ROWS);
     TestEqual(TEXT("6 Sample rows"), counts[static_cast<int32>(ESOLGlossaryArt::Sample)],
@@ -420,7 +420,7 @@ bool FSOLGlossaryLayoutArtByNameTest::RunTest(const FString& /*parameters*/)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLGlossaryLayoutArtPerTabTest, "SOLTest.GlossaryLayout.ArtPerTab",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
-// Per tab (EntriesOfTab): Flight HUD 13 = 9 Symbols + 4 Sample; Targets and radar 7 Symbols; Overlays and route 17 =
+// Per tab (EntriesOfTab): Flight HUD 14 = 10 Symbols + 4 Sample; Targets and radar 7 Symbols; Overlays and route 17 =
 // 10 Symbols + 2 Sample + 3 Crop + 2 None; Menus and map 9 = 7 Symbols + 2 Crop (33e-ii); Keyboard has no rows
 bool FSOLGlossaryLayoutArtPerTabTest::RunTest(const FString& /*parameters*/)
 {
@@ -434,7 +434,7 @@ bool FSOLGlossaryLayoutArtPerTabTest::RunTest(const FString& /*parameters*/)
         int32 None;
     };
     const FTabArt tabs[] = {
-        { ESOLHelpTab::FlightHud, TEXT("Flight HUD"), 9, 4, 0, 0 },
+        { ESOLHelpTab::FlightHud, TEXT("Flight HUD"), 10, 4, 0, 0 },
         { ESOLHelpTab::TargetsRadar, TEXT("Targets and radar"), 7, 0, 0, 0 },
         { ESOLHelpTab::OverlaysRoute, TEXT("Overlays and route"), 10, 2, 3, 2 },
         { ESOLHelpTab::MenusMap, TEXT("Menus and map"), 7, 0, 2, 0 },

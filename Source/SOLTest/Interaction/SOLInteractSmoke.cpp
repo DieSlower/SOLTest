@@ -16,6 +16,7 @@
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "UI/SOLActionListWidget.h"
 #include "UI/SOLFlightHud.h"
+#include "UI/SOLHoloMenuSubsystem.h"
 #include "Universe/SOLAnchorSubsystem.h"
 #include "Universe/SOLBodyRegistrySubsystem.h"
 
@@ -43,6 +44,12 @@ namespace
         FireOffIcon,        // Fire away from every icon: the trigger holds
         FireRelease,        // ... released
         Info,               // Radial Info: the card shows
+        KeyHover,           // (61c look check, no check) the cursor on the key menu icon
+        KeyHoverShot,       // ... its hover look, with the info and TARGET cards: a screenshot
+        KeyOpen,            // A real Fire press on the key menu icon: the key card opens, one open cue
+        KeyOpenShot,        // ... drawn in: a screenshot
+        KeyClose,           // A second real press on the icon: the card closes, no cue
+        KeyElsewhere,       // A real press away from the icon and the card: no toggle, no cue
         MoveTo,             // Radial Move To: autopilot to the body
         Follow,             // Radial Follow / Orbit: station-keeping order
         Match,              // Radial Match speed: frame locked
@@ -107,7 +114,8 @@ bool FSOLInteractSmoke::Update(ASOLShipPawn& pawn, const float realDeltaSeconds)
     const double durationS = step == EInteractStep::Setup ? INTERACTSMOKE_SETUP_S
         : step == EInteractStep::JumpWait ? SOL::WARP_DURATION_S + 1.5
         : step == EInteractStep::DragTarget || step == EInteractStep::Info || step == EInteractStep::ListOpen
-            || step == EInteractStep::Attack || step == EInteractStep::MapOpen ? INTERACTSMOKE_SHOT_S
+            || step == EInteractStep::Attack || step == EInteractStep::MapOpen || step == EInteractStep::KeyHoverShot
+            || step == EInteractStep::KeyOpenShot ? INTERACTSMOKE_SHOT_S
         : step == EInteractStep::Quit ? INTERACTSMOKE_QUIT_S : INTERACTSMOKE_STEP_S;
     if (mStepTimeS < durationS || mStepFrames < INTERACTSMOKE_MIN_FRAMES)
     {
@@ -263,6 +271,77 @@ void FSOLInteractSmoke::EnterStep(const int32 step, ASOLShipPawn& pawn)
         radialAction(mBody, ESOLAction::Info);
         TakeUiShot(TEXT("Info"));
         break;
+    case EInteractStep::KeyHover:
+        // The 61c look check (SDD 61 4.3, 4.4): the key menu icon hovered, then its card open, as screenshots only
+        // (the key menu smoke, part 61e, judges them)
+        if (mHud.IsValid() && mHud->WasKeyMenuIconDrawn())
+        {
+            pawn.HandleFlightCursorMoved(mHud->GetLastKeyMenuIconRect().GetCenter());
+            mInteraction->UpdateHover(pawn.GetFlightCursorPx(), true);
+        }
+        break;
+    case EInteractStep::KeyHoverShot:
+        TakeUiShot(TEXT("KeyHover"));
+        break;
+    case EInteractStep::KeyOpen:
+    case EInteractStep::KeyClose:
+    {
+        // A real Fire press on the hovered icon (through HandleFire, as PressOnIcon): it opens the card, then closes
+        // it (checked at the step's exit, with the open cue count)
+        const USOLHoloMenuSubsystem* holo = world->GetSubsystem<USOLHoloMenuSubsystem>();
+        mKeyCuesBefore = holo != nullptr ? holo->GetCueRequestCount(ESOLHoloCue::Open) : -1;
+        mWasKeyMenuOpenBefore = mHud.IsValid() && mHud->IsKeyMenuOpen();
+        mWasKeyMenuIconHovered = false;
+        if (mHud.IsValid() && mHud->WasKeyMenuIconDrawn())
+        {
+            pawn.HandleFlightCursorMoved(mHud->GetLastKeyMenuIconRect().GetCenter());
+            mInteraction->UpdateHover(pawn.GetFlightCursorPx(), true);
+            mWasKeyMenuIconHovered = mInteraction->IsKeyMenuIconHovered();
+            pawn.HandleFire(true);
+            pawn.HandleFire(false);
+        }
+        break;
+    }
+    case EInteractStep::KeyElsewhere:
+    {
+        // A real Fire press away from the icon and the card (the bottom middle): the card stays as it was
+        const USOLHoloMenuSubsystem* holo = world->GetSubsystem<USOLHoloMenuSubsystem>();
+        mKeyCuesBefore = holo != nullptr ? holo->GetCueRequestCount(ESOLHoloCue::Open) : -1;
+        mWasKeyMenuOpenBefore = mHud.IsValid() && mHud->IsKeyMenuOpen();
+        int32 width = 0;
+        int32 height = 0;
+        mController->GetViewportSize(width, height);
+        pawn.HandleFlightCursorMoved(FVector2D(width * 0.5, height * 0.9));
+        mInteraction->UpdateHover(pawn.GetFlightCursorPx(), true);
+        mWasKeyMenuIconHovered = mInteraction->IsKeyMenuIconHovered();
+        pawn.HandleFire(true);
+        pawn.HandleFire(false);
+        break;
+    }
+    case EInteractStep::KeyOpenShot:
+        TakeUiShot(TEXT("KeyOpen"));
+        if (mHud.IsValid())
+        {
+            // The drawn card's size against SDD 61's 461 x 173 UI px (logged only; part 61e judges it)
+            const FBox2D card = mHud->GetKeyMenuLayout().Card;
+            const float s = mHud->GetUiScale();
+            UE_LOG(LogSOL, Log, TEXT("SmokeInteract: key card %.2f x %.2f UI px at s %.3f (rect %s), key font %.2f px"),
+                card.GetSize().X / s, card.GetSize().Y / s, s, *card.ToString(), mHud->GetKeyMenuWidths().KeyFontPx);
+            const ASOLFlightHud::FSOLHudCardStats& stats = mHud->GetLastCard(ESOLHudCard::KeyMenu);
+            const FSOLHudShapeBatch* menuBatch = mHud->GetMenuLayerBatch();
+            const FSOLHudTextList* menuTexts = mHud->GetMenuLayerTexts();
+            const USOLHoloMenuSubsystem* holo = world->GetSubsystem<USOLHoloMenuSubsystem>();
+            UE_LOG(LogSOL, Log, TEXT("SmokeInteract: key card drawn %d, frame shapes %d, content shapes %d, "
+                "content texts %d; menu layer %d shapes %d texts, dropped %d shapes %d texts; HUD shapes %d texts %d; "
+                "open cues +%d"),
+                stats.bDrawn ? 1 : 0, stats.Shapes, stats.ContentShapes, stats.ContentTexts,
+                mHud->GetLastMenuShapeCount(), menuTexts != nullptr ? menuTexts->Num() : -1,
+                menuBatch != nullptr ? menuBatch->GetDroppedCount() : -1,
+                menuTexts != nullptr ? menuTexts->GetDroppedCount() : -1, mHud->GetLastShapeCount(),
+                mHud->GetLastTextCount(),
+                holo != nullptr ? holo->GetCueRequestCount(ESOLHoloCue::Open) - mKeyCuesBefore : -1);
+        }
+        break;
     case EInteractStep::MoveTo:
         radialAction(mBody, ESOLAction::MoveTo);
         break;
@@ -406,6 +485,29 @@ void FSOLInteractSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
             && hud->GetLastInfoCardLineCount() >= 3, FString::Printf(TEXT("info card for %d, %d lines"),
             mInteraction->GetInfoObject().Index, hud != nullptr ? hud->GetLastInfoCardLineCount() : 0));
         break;
+    case EInteractStep::KeyOpen:
+    case EInteractStep::KeyClose:
+    case EInteractStep::KeyElsewhere:
+    {
+        // SDD 61 9 / 61b review: the real press toggles IsKeyMenuOpen only on the icon, with one open cue on the open
+        // only (D19)
+        const USOLHoloMenuSubsystem* holo = world->GetSubsystem<USOLHoloMenuSubsystem>();
+        const int32 cues = holo != nullptr && mKeyCuesBefore >= 0
+            ? holo->GetCueRequestCount(ESOLHoloCue::Open) - mKeyCuesBefore : -1;
+        const bool bOpen = hud != nullptr && hud->IsKeyMenuOpen();
+        const EInteractStep keyStep = static_cast<EInteractStep>(step);
+        const bool bWantOpen = keyStep == EInteractStep::KeyOpen
+            || (keyStep == EInteractStep::KeyElsewhere && mWasKeyMenuOpenBefore);
+        const bool bIconStep = keyStep != EInteractStep::KeyElsewhere;
+        const TCHAR* label = keyStep == EInteractStep::KeyOpen ? TEXT("s-key-press-opens")
+            : keyStep == EInteractStep::KeyClose ? TEXT("t-key-press-closes") : TEXT("u-key-press-elsewhere");
+        Check(label, hud != nullptr && bOpen == bWantOpen && (!bIconStep || mWasKeyMenuOpenBefore != bWantOpen)
+            && mWasKeyMenuIconHovered == bIconStep && cues == (keyStep == EInteractStep::KeyOpen ? 1 : 0),
+            FString::Printf(TEXT("card %s -> %s (want %s), icon hovered at the press %d, open cues +%d"),
+            mWasKeyMenuOpenBefore ? TEXT("open") : TEXT("closed"), bOpen ? TEXT("open") : TEXT("closed"),
+            bWantOpen ? TEXT("open") : TEXT("closed"), mWasKeyMenuIconHovered ? 1 : 0, cues));
+        break;
+    }
     case EInteractStep::MoveTo:
         Check(TEXT("j-move-to"), ships != nullptr && ships->GetFlightMode() == ESOLFlightMode::Auto
             && ships->GetAutopilotBodyIndex() == mBody.Index && !ships->IsAutopilotPointOrder(),

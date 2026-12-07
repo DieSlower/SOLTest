@@ -161,6 +161,10 @@ private:
     // Adds the sample's lines, laid out in the art area
     void BuildSample(float pxPerUnit, const FSOLHudSymbolPalette& palette);
 
+    // Adds a built symbol's Text primitives (the key menu icon's "?", SDD 61 4.3) to the layer's text list in the HUD's
+    // Small font, placed by their alignment (SOLHudSymbols::TextTopLeft) on Slate's measure with the glow outline
+    void AddSymbolTexts(const FSOLHudSymbolPrims& prims, const FSOLHudSymbolPalette& palette);
+
     TSharedPtr<SSOLHudShapeLayer> mLayer;
     ESOLHudSymbol mSymbols[SOL::Help::GLOSSARY_MAX_SYMBOLS_PER_ENTRY];
     int32 mSymbolCount = 0;
@@ -170,7 +174,8 @@ private:
     bool mIsBatchSized = false;                     // The batch was sized for the current symbols
     FSOLGlossaryViewStamp mStamp;
     FSOLGlossarySampleLayout mSampleLayout;         // The last build's lines (capacity kept)
-    TArray<FText> mSampleTexts;                     // The lines' texts, made at build, never in paint
+    TArray<FText> mSampleTexts;                     // The lines' (or the symbols' glyphs') texts, made at build, never
+                                                    // in paint
     FBox2f mArtArea = FBox2f(ForceInit);
     FBox2f mSampleBounds = FBox2f(ForceInit);       // The last build's sample lines as measured (view pixels)
     FVector2f mNominalSize = FVector2f(SOL::Help::GLOSSARY_VIEW_SIZE);  // Units, the size before the first layout

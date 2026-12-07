@@ -65,6 +65,9 @@ private:
 
     TWeakObjectPtr<APlayerController> mController;
     TWeakObjectPtr<ASOLFlightHud> mHud;
+    int32 mKeyCuesBefore = 0;                       // Open cue requests at a key menu press step's start
+    bool mWasKeyMenuOpenBefore = false;             // The key card's state at that step's start
+    bool mWasKeyMenuIconHovered = false;            // The key icon was hovered at that step's press
     TWeakObjectPtr<USOLInteractionSubsystem> mInteraction;
     FSOLObjectRef mBody;                                    // The body icon the script works on
     FSOLObjectRef mTarget;                                  // The dropped target's icon

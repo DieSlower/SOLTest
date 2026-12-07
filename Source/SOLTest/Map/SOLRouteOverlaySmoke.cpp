@@ -33,6 +33,9 @@ namespace
     // A drawn marker must lie within this many pixels of the engine's projection of its waypoint
     constexpr double OVERLAY_SMOKE_TOLERANCE_PX = 2.0;
 
+    // The route marker's top must lie within this many pixels of its no-hint place (SDD 61 section 8)
+    constexpr double OVERLAY_SMOKE_MARKER_TOP_TOLERANCE_PX = 0.5;
+
     // Waypoints in front of the camera (render cm in camera axes: forward, right, up), all within 1,000,000 km so
     // the render placement is uncompressed
     const FVector OVERLAY_SMOKE_OFFSETS_CM[] =
@@ -152,12 +155,23 @@ bool FSOLRouteOverlaySmoke::Update(ASOLShipPawn& pawn, const float realDeltaSeco
             const FString& line = hud->GetLastRouteLineText();
             Check(TEXT("HUD route marker"), line.Contains(TEXT("PAUSED")) && line.Contains(TEXT("PATROL LOOP")),
                 FString::Printf(TEXT("\"%s\""), *line));
+            // In flight the map hint lines are gone (SDD 61 4.2): the marker sits at its no-hint place, under the
+            // autopilot block or at the autopilot marker's top, clear of the key menu icon and the date card
             const FBox2D& lineRect = hud->GetLastRouteLineRect();
             const FBox2D& hintsRect = hud->GetLastHintsRect();
-            Check(TEXT("route marker clear of the key hints"), lineRect.bIsValid
-                && !(hintsRect.bIsValid && lineRect.Intersect(hintsRect)), FString::Printf(
-                TEXT("marker %s, hints %s at %.0f x %.0f"), *lineRect.ToString(), *hintsRect.ToString(), mViewportPx.X,
-                mViewportPx.Y));
+            const FBox2D& iconRect = hud->GetLastKeyMenuIconRect();
+            const FBox2f dateRect = hud->GetLastCard(ESOLHudCard::DateAnchor).Rect;
+            const float blockBottom = hud->GetLastAutopilotBlockBottomY();
+            const double expectedTop = blockBottom > 0.0f ? blockBottom
+                : ASOLFlightHud::GetAutopilotTopPx() * hud->GetUiScale();
+            const bool bClearOfDate = !dateRect.bIsValid || !lineRect.Intersect(FBox2D(FVector2D(dateRect.Min),
+                FVector2D(dateRect.Max)));
+            Check(TEXT("route marker at its no-hint place, clear of the key icon and date card"), lineRect.bIsValid
+                && !hintsRect.bIsValid && hud->WasKeyMenuIconDrawn() && !lineRect.Intersect(iconRect) && bClearOfDate
+                && FMath::Abs(lineRect.Min.Y - expectedTop) <= OVERLAY_SMOKE_MARKER_TOP_TOLERANCE_PX,
+                FString::Printf(TEXT("marker %s (top expected %.1f), hints %s, icon %s, date %s at %.0f x %.0f"),
+                *lineRect.ToString(), expectedTop, *hintsRect.ToString(), *iconRect.ToString(), *dateRect.ToString(),
+                mViewportPx.X, mViewportPx.Y));
             UE_LOG(LogSOL, Log, TEXT("SmokeRouteOverlay: screenshot (flight view, paused route)"));
             gameMode->CaptureScreenshot();
             NextStep();

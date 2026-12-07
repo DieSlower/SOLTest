@@ -59,7 +59,7 @@ class USOLTargetingSubsystem;
  * body is within manual range; SDD 4 decision 6), sim UTC date and warp, the selected target's
  * bracket (or an edge arrow when off-screen), prograde/retrograde markers, a 3D spherical radar (AUTO range by target
  * state, or MANUAL power-of-ten zoom down to 1 km with '-' / '=' and Home back to AUTO) and, toggled by O, every body's
- * orbit ellipse. While the jump map is open the pilot aids are hidden, the hint line shows the map's keys and every
+ * orbit ellipse. While the jump map is open the pilot aids are hidden, the hint lines show the map's keys and every
  * body too small on screen gets a colored icon and name label (FSOLMapBodyOverlay), with the destination pick's disc,
  * height guide line and marker drawn over them (FSOLMapPickOverlay); the orbit ellipses and target
  * bracket project through whichever camera is active. Every number is read from the universe, ship and targeting
@@ -158,11 +158,15 @@ public:
     // Returns the route marker line's screen rectangle of the last frame (verification)
     const FBox2D& GetLastRouteLineRect() const { return mLastRouteLineRect; }
 
-    // Returns the key-hint lines' screen rectangle of the last frame (verification)
+    // Returns the map hint lines' screen rectangle of the last frame (invalid in flight; verification)
     const FBox2D& GetLastHintsRect() const { return mLastHintsRect; }
 
-    // Returns the flight key hint line as drawn with the orbit lines off (verification)
-    const FString& GetFlightKeyHints() const { return mFlightHintsOrbitsOff; }
+    // Returns the autopilot marker block's bottom this frame, 0 when none was drawn (the route marker starts there,
+    // else at the autopilot marker's top; verification)
+    float GetLastAutopilotBlockBottomY() const { return mAutopilotBlockBottomY; }
+
+    // Returns the autopilot marker's top below the top edge, UI px at the 720 px canvas (verification)
+    static float GetAutopilotTopPx();
 
     // Returns the HUD texts that name a key, as drawn (verification)
     const SOLHudFormat::FHudKeyTexts& GetKeyTexts() const { return mKeyTexts; }
@@ -275,6 +279,32 @@ public:
 
     // Returns whether the key card is open (SDD 61; toggled by ESOLHudCommand::ToggleKeyMenu; verification)
     bool IsKeyMenuOpen() const { return mKeyMenuState.IsOpen(); }
+
+    // Returns whether the last frame drew the key menu icon (SDD 61 4.3; verification)
+    bool WasKeyMenuIconDrawn() const { return mWasKeyMenuIconDrawn; }
+
+    // Returns the key menu icon's rect as the last frame drew it, invalid when not drawn (verification)
+    const FBox2D& GetLastKeyMenuIconRect() const { return mLastKeyMenuIconRect; }
+
+    // Returns the look the last frame drew the key menu icon in (verification)
+    ESOLKeyMenuIconState GetLastKeyMenuIconState() const { return mLastKeyMenuIconState; }
+
+    // Returns the key card's layout, computed only while the card is open or animating (SDD 61 4.4; verification)
+    const FSOLKeyMenuLayout& GetKeyMenuLayout() const { return mKeyMenuLayout; }
+
+    // Returns the native text widths the key card's layout was computed from (SDD 61 4.4; verification)
+    const FSOLKeyMenuWidths& GetKeyMenuWidths() const { return mKeyMenuWidths; }
+
+    // Returns the key card's texts as built from the applied bindings (SDD 61 4.4; verification)
+    const FSOLKeyMenuTexts& GetKeyMenuTexts() const { return mKeyMenuStrings; }
+
+    // Returns the key card's anim (verification)
+    const FSOLHoloMenuAnim& GetKeyMenuAnim() const { return mKeyMenuAnim; }
+
+#if !UE_BUILD_SHIPPING
+    // Opens or closes the key card as a ToggleKeyMenu command would (its open cue included), for the smokes
+    void SetKeyMenuOpenForVerification(bool bOpen);
+#endif
 
     // Returns the material the menu layer draws with, or null (verification: the hologram menu subsystem's MID)
     UObject* GetMenuLayerMaterial() const;
@@ -435,10 +465,52 @@ private:
     // Draws a fill bar: a faint track, the filled part (clamped to [0, 1]) in a palette role and an end tick
     void DrawBar(float x, float y, double fill01, ESOLHudPaletteRole fillRole);
 
-    // Replays symbol primitives in the HUD palette through the Glow* helpers and MenuArc in order (ShapeOnly ones only
-    // with the shape renderer; a primitive's PadPx > 0 replaces the Glow* pad); returns the primitives drawn (an Arc
-    // counts only when MenuArc took it)
-    int32 ReplaySymbolPrims(const FSOLHudSymbolPrims& prims);
+    // Where a replay sends Arc primitives: the menu layer (MenuArc: the radial menu) or the HUD layer (GlowArc: a HUD
+    // mark such as the key menu icon, SDD 61 4.3)
+    enum class ESOLReplayArcs : uint8
+    {
+        MenuLayer,
+        HudLayer,
+    };
+
+    // Replays symbol primitives in the HUD palette through the Glow* helpers, MenuArc or GlowArc (arcs) and DrawGlyph
+    // (text) in order (ShapeOnly ones only with the shape renderer; a primitive's PadPx > 0 replaces the Glow* pad);
+    // returns the primitives drawn (an Arc counts only when its layer took it)
+    int32 ReplaySymbolPrims(const FSOLHudSymbolPrims& prims, ESOLReplayArcs arcs = ESOLReplayArcs::MenuLayer);
+
+    // Draws a glow arc on the HUD batch, or Canvas line segments; false when the batch dropped it
+    bool GlowArc(const FVector2f& center, float radiusPx, float halfWidthPx, float midAngleRad, float halfApertureRad,
+        const FLinearColor& color, float intensity);
+
+    // Draws a Text primitive's glyph on the current text list (HUD glow text) or Canvas: its text cached as an FText
+    // and measured once per UI scale, placed by its alignment, Small font, colour alpha = its intensity; false when
+    // the glyph cache is full or the text is empty
+    bool DrawGlyph(const FSOLHudSymbolPrim& prim, const FLinearColor& color);
+
+    // Returns a text's size in native px (canvas px / scale) as the glow-text layer measures it at a font scale:
+    // Slate's measure of the font with the glow outline (Canvas StrLen reads narrower, and Slate rounds a scaled font
+    // to whole pixel sizes). The height holds the outline, the width does not: the drawn ink is TextOutlineShift wider
+    // on each side. Canvas StrLen without Slate. Never per frame: on a rebind or a UI scale change only
+    FVector2D MeasureNativeText(const FString& text, ESOLHudFont font, float scale) const;
+
+    // Returns how far right of its position the glow text layer draws a line at a font scale this frame (canvas px;
+    // 0 on the Canvas fallback, with text glow off or at HUD glow 0: no outline drawn)
+    float TextOutlineShift(float fontScale) const;
+
+    // Draws a cached FText at a top-left and scale on the current text list (clipped to clip when valid) or Canvas
+    // (unclipped); returns its rect from a native size
+    FBox2D DrawCachedText(const FText& text, const FVector2D& nativeSize, const FLinearColor& color, float x, float y,
+        float scale, ESOLHudFont font, const FBox2D& clip = FBox2D(ForceInit));
+
+    // Draws the key menu icon under the date card rect and, while its anim shows, the key card; hands the rects to
+    // the interaction subsystem with a player ship (SDD 61 4.3-4.5; flight with the map closed only)
+    void DrawKeyMenu(const FBox2D& dateCardRect);
+
+    // Draws the open (or closing) key card's content and its frameless card at a look (SDD 61 4.4)
+    void DrawKeyMenuCard(const FSOLHoloMenuLook& look);
+
+    // Measures the key card's texts at the current UI scale when a rebind or a scale change made the widths stale
+    void UpdateKeyMenuWidths();
 
     // Queues a hologram panel (glow shape and dark backing) around a content rectangle (shape renderer only); the
     // backing's darkness is scaled by backingOpacity (0-1), for a panel that fades out
@@ -476,7 +548,8 @@ private:
     // Draws the overlay profile tag centred under the controls-notice line while its fade lasts (behind the HUD gates)
     void DrawOverlayProfileTag(double realTimeS);
 
-    // Rebuilds the cached key hint lines from the applied key bindings (at begin play and after a rebind)
+    // Rebuilds the map hint line, the key-naming texts and the key card's texts (at begin play and after a
+    // rebind)
     void RebuildKeyHints();
 
     // Draws the center reticle (glow shapes while the shape renderer is active, else Canvas lines; SDD 21 proof element)
@@ -552,7 +625,8 @@ private:
     // Draws the virtual-joystick circle, dead zone and the current stick offset
     void DrawJoystick(const FVector2D& center, const FSOLHudPilotSnapshot& pilot);
 
-    // Draws the sim date and warp, anchor, nearest body and altitude, and the key hints (top left)
+    // Draws the sim date and warp, anchor, nearest body and altitude, then the map hint lines or the key menu (top
+    // left)
     void DrawInfoBlock();
 
     // Draws the relative and absolute speed, the cap and its fill bar, assist and boost (bottom left)
@@ -571,8 +645,8 @@ private:
     // Fills the hologram overlay's inputs from the map camera and the routes and draws the grid and stems (map only)
     void DrawHologramOverlay(const FSOLMapOverlayView& overlayView);
 
-    // Draws the route marker (state, progress, total ETA) below the autopilot marker, moved below the key hints if it
-    // would overlap them (top centre)
+    // Draws the route marker (state, progress, total ETA) below the autopilot marker, moved below the map hint lines if
+    // it would overlap them (top centre)
     void DrawRouteMarker();
 
     // Draws the mouse-steer icon centred on a point: Free (an open cursor arrow), Held (a reticle), Locked (a reticle
@@ -739,7 +813,7 @@ private:
     FSOLMapHologramOverlay mHologramOverlay;        // Map grid plane and stems (SDD 20 hologram look)
     FString mLastRouteLineText;                     // Route marker drawn last frame (verification)
     FBox2D mLastRouteLineRect = FBox2D(ForceInit);  // Its screen rectangle
-    FBox2D mLastHintsRect = FBox2D(ForceInit);      // Key-hint lines' screen rectangle of the last frame
+    FBox2D mLastHintsRect = FBox2D(ForceInit);      // Map hint lines' screen rectangle of the last frame
     float mAutopilotBlockBottomY = 0.0f;            // Bottom of the autopilot marker block this frame, 0 if none
     const TCHAR* mLastSunSafetyLine = TEXT("");     // The Sun safety line drawn this frame (static text), else empty
     int32 mLastViaBody = INDEX_NONE;                // The body the VIA line named this frame, else INDEX_NONE
@@ -754,8 +828,6 @@ private:
     double mLastRadarRangeM = SOLRadar::AUTO_RANGE_M;  // Radar range of the last frame (AUTO before the first draw)
     FBox2D mLastRadarAvoidBox = FBox2D(ForceInit);  // The radar's avoid box of the last frame (verification)
     double mManualRadarRangeM = 0.0;                // Radar range in MANUAL, set only by a zoom press (SDD 36)
-    FString mFlightHintsOrbitsOn;                   // Key hint line with the orbit lines on (rebuilt on rebinds)
-    FString mFlightHintsOrbitsOff;                  // ...and off
     FString mMapHints;                              // The jump map's first hint line
     SOLHudFormat::FHudKeyTexts mKeyTexts;           // Key-naming HUD texts, incl. the controls notice (rebinds)
     FDelegateHandle mKeyBindingsHandle;             // Binding to the settings' OnKeyBindingsChanged
@@ -824,6 +896,45 @@ private:
     bool mWasFlightHudDrawn = false;                // The last frame drew the flight HUD (not hidden by a warp)
     bool mIsRadarManual = false;                    // Radar range mode: false = AUTO (starts here), true = MANUAL
     FSOLKeyMenuState mKeyMenuState;                 // Key card open or closed (closed at construction, SDD 61 D7)
+
+    // The key menu (SDD 61): its texts (built on rebinds, the FTexts made once there, never per frame), the native
+    // widths measured from them at mKeyMenuWidthsScale (-1 = stale: a rebind or a new UI scale), the layout and the
+    // inputs it was computed for (both only while the card is open or animating), the card's anim and the frame it
+    // last ran (a gap: not continuous), the open cue armed by a toggle that opened it (D19) and due for the next
+    // DrawHUD only, and what the last frame drew (verification)
+    FSOLKeyMenuTexts mKeyMenuStrings;
+    FString mKeyMenuDefaultKeys[SOL::KeyMenu::ENTRY_COUNT];
+    FText mKeyMenuKeyTexts[SOL::KeyMenu::ENTRY_COUNT];
+    FText mKeyMenuLabelTexts[SOL::KeyMenu::ENTRY_COUNT];
+    FText mKeyMenuOrbitsOnText;
+    FText mKeyMenuOrbitsOffText;
+    FText mKeyMenuTitleText;
+    FSOLKeyMenuWidths mKeyMenuWidths;
+    float mKeyMenuOrbitsOffPx = 0.0f;               // Native width of the OFF label (LabelPx holds the wider)
+    float mKeyMenuTitlePx = 0.0f;                   // Native width of the title
+    float mKeyMenuLineHeightPx = 0.0f;              // Native height of a Small line (labels and title)
+    float mKeyMenuWidthsScale = -1.0f;
+    FSOLKeyMenuLayout mKeyMenuLayout;               // About 3.3 KB: a member, recomputed only when its inputs change
+    FBox2D mKeyMenuLayoutIcon = FBox2D(ForceInit);
+    float mKeyMenuLayoutScale = -1.0f;
+    FSOLHoloMenuAnim mKeyMenuAnim;
+    uint64 mKeyMenuFrame = 0;
+    bool mIsKeyMenuCueArmed = false;
+    bool mIsKeyMenuCueDue = false;
+    bool mWasKeyMenuIconDrawn = false;
+    FBox2D mLastKeyMenuIconRect = FBox2D(ForceInit);
+    ESOLKeyMenuIconState mLastKeyMenuIconState = ESOLKeyMenuIconState::Idle;
+
+    // Text primitives' glyphs (the key menu icon's "?"): the source text, its FText (made at the first draw) and its
+    // native size at the scale it was measured at; a fixed table, no per-frame allocation
+    struct FSOLHudGlyph
+    {
+        const TCHAR* Source = nullptr;
+        FText Text;
+        FVector2D NativeSize = FVector2D::ZeroVector;
+        float MeasuredScale = -1.0f;
+    };
+    FSOLHudGlyph mGlyphs[SOL::HudGeometry::HUD_GLYPH_CACHE_SIZE];
 
     // One lane's wall label (SDD 49 section 4.9): its body names, its full and compact texts (each line reformatted
     // and measured only when it reads differently, the distances at most every NPC_TUNNEL_LABEL_TEXT_REFRESH_S; the

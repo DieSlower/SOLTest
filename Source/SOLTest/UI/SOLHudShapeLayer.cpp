@@ -282,6 +282,18 @@ void SSOLHudShapeLayer::PaintTexts(const FGeometry& allottedGeometry, FSlateWind
         }
         ++mLastPaintedTextCount;
 
+        // A clipped line (SDD 61 D20): its rect in canvas pixels -> widget local units -> window space, around both the
+        // shadow and the text
+        const bool bIsClipped = item.Clip.bIsValid != 0;
+        if (bIsClipped)
+        {
+            const FSlateRenderTransform& toWindow = allottedGeometry.GetAccumulatedRenderTransform();
+            const FVector2f clipMin = toWindow.TransformPoint(item.Clip.Min * inverseScale);
+            const FVector2f clipMax = toWindow.TransformPoint(item.Clip.Max * inverseScale);
+            outDrawElements.PushClip(FSlateClippingZone(FSlateRect(FVector2f::Min(clipMin, clipMax),
+                FVector2f::Max(clipMin, clipMax))));
+        }
+
         // The line's font units -> canvas pixels (item scale) -> widget local units
         const float localScale = item.Scale * inverseScale;
         const FVector2f origin = item.Position * inverseScale;
@@ -299,18 +311,24 @@ void SSOLHudShapeLayer::PaintTexts(const FGeometry& allottedGeometry, FSlateWind
         {
             FSlateDrawElement::MakeText(outDrawElements, layerId + 1, textGeometry, item.Text, baseFont,
                 ESlateDrawEffect::None, item.Color);
-            continue;
         }
-        // (the line's own outline alpha if it has one, e.g. a card readout, else the layer's; 0, HUD glow 0%, drops
-        // the outline: SDD 37 D9 and section 4.6)
-        const float glowAlpha = item.GlowAlpha >= 0.0f ? item.GlowAlpha : mTextGlowAlpha;
-        FSlateFontInfo glowFont = baseFont;
-        glowFont.OutlineSettings.OutlineSize = glowAlpha > 0.0f ? HUD_TEXT_GLOW_OUTLINE : 0;
-        glowFont.OutlineSettings.OutlineColor = FLinearColor(item.Color.R, item.Color.G, item.Color.B, glowAlpha);
-        FLinearColor core = FMath::Lerp(item.Color, FLinearColor::White, HUD_TEXT_CORE_WHITEN);
-        core.A = item.Color.A;
-        FSlateDrawElement::MakeText(outDrawElements, layerId + 1, textGeometry, item.Text, glowFont,
-            ESlateDrawEffect::None, core);
+        else
+        {
+            // (the line's own outline alpha if it has one, e.g. a card readout, else the layer's; 0, HUD glow 0%,
+            // drops the outline: SDD 37 D9 and section 4.6)
+            const float glowAlpha = item.GlowAlpha >= 0.0f ? item.GlowAlpha : mTextGlowAlpha;
+            FSlateFontInfo glowFont = baseFont;
+            glowFont.OutlineSettings.OutlineSize = glowAlpha > 0.0f ? HUD_TEXT_GLOW_OUTLINE : 0;
+            glowFont.OutlineSettings.OutlineColor = FLinearColor(item.Color.R, item.Color.G, item.Color.B, glowAlpha);
+            FLinearColor core = FMath::Lerp(item.Color, FLinearColor::White, HUD_TEXT_CORE_WHITEN);
+            core.A = item.Color.A;
+            FSlateDrawElement::MakeText(outDrawElements, layerId + 1, textGeometry, item.Text, glowFont,
+                ESlateDrawEffect::None, core);
+        }
+        if (bIsClipped)
+        {
+            outDrawElements.PopClip();
+        }
     }
 }
 

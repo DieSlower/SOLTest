@@ -50,6 +50,8 @@
 #include "Engine/Font.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -58,12 +60,15 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
+#include "Rendering/SlateRenderer.h"
 
 // Game-thread cost of the lane tunnel wall labels (stat dumpave in -SOLSmokeNpcTunnelProfile, SDD 49 section 4.8)
 DECLARE_STATS_GROUP(TEXT("SOLHud"), STATGROUP_SOLHud, STATCAT_Advanced);
 DECLARE_CYCLE_STAT(TEXT("SOL_HudLaneLabels"), STAT_SOL_HudLaneLabels, STATGROUP_SOLHud);
 // ...and of the lane traffic readout (SDD 50 section 8 item 6: at most 0.01 ms)
 DECLARE_CYCLE_STAT(TEXT("SOL_HudLaneReadout"), STAT_SOL_HudLaneReadout, STATGROUP_SOLHud);
+// ...and of the key menu icon and card (SDD 61 section 7: open minus closed at most 0.02 ms of HUD CPU)
+DECLARE_CYCLE_STAT(TEXT("SOL_HudKeyMenu"), STAT_SOL_HudKeyMenu, STATGROUP_SOLHud);
 
 namespace
 {
@@ -102,12 +107,12 @@ namespace
     const FLinearColor& HUD_SECONDARY = SOL::HudPalette::SECONDARY;   // Warnings, the target, the locked frame
     const FLinearColor& HUD_BAD = SOL::HudPalette::BAD;               // G critical / blackout / lethal (SDD 18)
     constexpr float HUD_TEXT_DIM_ALPHA = 0.7f;                          // Dim text lines (hints, absolute speed)
-    constexpr float HUD_PANEL_GAP_PX = 8.0f;                            // Info panel to the key hints below it
+    constexpr float HUD_PANEL_GAP_PX = 8.0f;                            // Info panel to the map hints below it
     const FLinearColor HUD_BAR_BACK_COLOR(0.0f, 0.0f, 0.0f, 0.45f);
     constexpr float HUD_G_BLOCK_GAP_PX = 8.0f;                              // Gap between the G meter and speed block
     constexpr float HUD_G_WARNING_Y_FRACTION = 0.62f;                       // G warning: this far down the screen
     constexpr float HUD_AUTOPILOT_TOP_PX = 64.0f;                           // Autopilot marker below the top edge
-    constexpr float HUD_ROUTE_HINT_GAP_PX = 2.0f;                           // Route marker gap below the key hints
+    constexpr float HUD_ROUTE_HINT_GAP_PX = 2.0f;                           // Route marker gap below the map hints
     constexpr float HUD_STEER_ICON_GAP_PX = 10.0f;                          // Gap between the mode line and the icon
     constexpr double HUD_CONTROLS_NOTICE_S = 15.0;                          // One-time controls notice duration
     constexpr float HUD_CONTROLS_NOTICE_Y_FRACTION = 0.2f;                  // Controls notice: this far down
@@ -335,7 +340,17 @@ void ASOLFlightHud::BeginPlay()
     }
     CreateShapeLayer();
 
-    // Key hints follow the player's bindings: built now and again after each applied rebind, never per frame
+    // Key hints and the key card follow the player's bindings: built now and again after each applied rebind, never
+    // per frame; the card's title and default key texts (they size its caps, SDD 61 D20) are fixed, made once here
+    mKeyMenuTitleText = FText::FromString(SOLMenuText::KEY_MENU_TITLE);
+    {
+        FSOLKeyMenuTexts defaults;
+        SOLKeyMenu::BuildEntryTexts(SOLKeyBindings::DefaultKeys(), defaults);
+        for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+        {
+            mKeyMenuDefaultKeys[entry] = defaults.Keys[entry];
+        }
+    }
     RebuildKeyHints();
     if (Settings != nullptr)
     {
@@ -422,8 +437,10 @@ void ASOLFlightHud::HandleHudCommand(const ESOLHudCommand command)
         NotifyOverlayProfileShown(Settings != nullptr ? Settings->GetOverlayPrefs().ActiveProfile : 0);
         break;
     case ESOLHudCommand::ToggleKeyMenu:
-        // The card's anim and cue follow at the next draw (SDD 61 section 4.5 step 5; nothing draws it before 61c)
+        // The card's anim follows at the next draw (SDD 61 section 4.5 step 5); a toggle that opens it arms the open
+        // cue, played when that draw reports the open (D19: never on close, hover or a return from the map)
         mKeyMenuState.Toggle();
+        mIsKeyMenuCueArmed = mKeyMenuState.IsOpen();
         break;
     }
 }
@@ -1151,9 +1168,9 @@ void ASOLFlightHud::DrawBar(const float x, const float y, const double fill01, c
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Replays symbol primitives through the Glow* helpers and MenuArc in order (ShapeOnly ones only with the shape
-// renderer); returns the primitives drawn (an Arc counts only when MenuArc took it)
-int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims)
+// Replays symbol primitives through the Glow* helpers, MenuArc or GlowArc and DrawGlyph in order (ShapeOnly ones only
+// with the shape renderer); returns the primitives drawn (an Arc or Text counts only when its layer took it)
+int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims, const ESOLReplayArcs arcs)
 {
     // Every HUD builder call fits the capacity (SOL::Help::MAX_PRIMS_PER_SYMBOL); a drop is a builder bug
     ensure(prims.DroppedCount == 0);
@@ -1168,8 +1185,10 @@ int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims)
         const FLinearColor& color = HudRoleColor(prim.Role);
 
         // A primitive's own pad replaces the Glow* helpers' pad for this primitive (MenuArc takes PadPx itself)
+        // (a HUD-layer arc takes it through GlowArc too)
         TGuardValue<float> padGuard(mGlowPadPx,
-            prim.Kind != ESOLHudPrimKind::Arc && prim.PadPx > 0.0f ? prim.PadPx : mGlowPadPx);
+            (prim.Kind != ESOLHudPrimKind::Arc || arcs == ESOLReplayArcs::HudLayer) && prim.PadPx > 0.0f ? prim.PadPx
+            : mGlowPadPx);
         switch (prim.Kind)
         {
         case ESOLHudPrimKind::Line:
@@ -1191,14 +1210,27 @@ int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims)
             GlowDot(FVector2D(prim.A), prim.RadiusPx, color, prim.Intensity);
             break;
         case ESOLHudPrimKind::Arc:
-            if (!MenuArc(prim.A, prim.RadiusPx, prim.HalfWidthPx, prim.MidAngleRad, prim.HalfApertureRad, color,
-                prim.Intensity, prim.PadPx))
+        {
+            // The radial menu's arcs go to the menu layer, a HUD mark's (the key menu icon's corners) to the HUD layer
+            const bool bDrawn = arcs == ESOLReplayArcs::HudLayer
+                ? GlowArc(prim.A, prim.RadiusPx, prim.HalfWidthPx, prim.MidAngleRad, prim.HalfApertureRad, color,
+                    prim.Intensity)
+                : MenuArc(prim.A, prim.RadiusPx, prim.HalfWidthPx, prim.MidAngleRad, prim.HalfApertureRad, color,
+                    prim.Intensity, prim.PadPx);
+            if (!bDrawn)
+            {
+                continue;
+            }
+            break;
+        }
+        case ESOLHudPrimKind::Text:
+            if (!DrawGlyph(prim, color))
             {
                 continue;
             }
             break;
         default:
-            // Panels, icons, cards, frames and text come from the glossary's Build, never from a HUD builder
+            // Panels, icons, cards and frames come from the glossary's Build, never from a HUD builder
             ensureMsgf(false, TEXT("ReplaySymbolPrims: primitive kind %d is not a HUD primitive"),
                 static_cast<int32>(prim.Kind));
             continue;
@@ -1207,6 +1239,326 @@ int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims)
     }
     return drawn;
 }
+
+//////////////////////////////////////////////////////////////////////////
+// Draws a glow arc on the HUD batch with the Glow* pad, or (Canvas fallback) its curve as line segments
+bool ASOLFlightHud::GlowArc(const FVector2f& center, const float radiusPx, const float halfWidthPx,
+    const float midAngleRad, const float halfApertureRad, const FLinearColor& color, const float intensity)
+{
+    if (mBatch != nullptr)
+    {
+        const float halfWidth = halfWidthPx > 0.0f ? halfWidthPx : SOL::Hologram::HUD_LINE_HALF_WIDTH_PX;
+        return mBatch->AddArc(center, radiusPx, halfWidth, midAngleRad, halfApertureRad, color, intensity,
+            mGlowPadPx);
+    }
+    if (Canvas == nullptr || !(radiusPx > 0.0f))
+    {
+        return false;
+    }
+    // Segments in proportion to the aperture (CANVAS_ARC_SEGMENTS_PER_QUARTER per 90 degrees, at least one)
+    const double aperture = 2.0 * FMath::Abs(halfApertureRad);
+    const int32 segments = FMath::Max(1, FMath::CeilToInt32(aperture / (0.5 * UE_DOUBLE_PI)
+        * SOL::HudGeometry::CANVAS_ARC_SEGMENTS_PER_QUARTER));
+    const double start = midAngleRad - FMath::Abs(halfApertureRad);
+    const FLinearColor scaled = HudScaled(color, intensity);
+    FVector2D previous(center.X + radiusPx * FMath::Cos(start), center.Y + radiusPx * FMath::Sin(start));
+    for (int32 segment = 1; segment <= segments; ++segment)
+    {
+        const double angle = start + aperture * segment / segments;
+        const FVector2D next(center.X + radiusPx * FMath::Cos(angle), center.Y + radiusPx * FMath::Sin(angle));
+        DrawLine(previous.X, previous.Y, next.X, next.Y, scaled, SOL::HudGeometry::CANVAS_LINE_PX);
+        previous = next;
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Draws a Text primitive's glyph: its FText made and measured at the first draw (again only on a new UI scale), placed
+// by its alignment, in the Small font at its UI scale, its intensity as the colour's alpha
+bool ASOLFlightHud::DrawGlyph(const FSOLHudSymbolPrim& prim, const FLinearColor& color)
+{
+    if (prim.Text == nullptr || prim.Text[0] == TEXT('\0') || !(prim.UiScale > 0.0f))
+    {
+        return false;
+    }
+    // The glyph's cache slot: the one already holding this text (matched by its static string's address), else the
+    // first free one; every slot taken by other texts draws nothing
+    FSOLHudGlyph* glyph = nullptr;
+    for (FSOLHudGlyph& candidate : mGlyphs)
+    {
+        if (candidate.Source == prim.Text || candidate.Source == nullptr)
+        {
+            glyph = &candidate;
+            break;
+        }
+    }
+    if (glyph == nullptr)
+    {
+        return false;
+    }
+    if (glyph->Source == nullptr)
+    {
+        // First draw of this text: the FText is made once (the builders' texts are static strings)
+        glyph->Source = prim.Text;
+        glyph->Text = FText::FromString(prim.Text);
+    }
+    if (glyph->MeasuredScale != prim.UiScale)
+    {
+        glyph->NativeSize = MeasureNativeText(prim.Text, ESOLHudFont::Small, prim.UiScale);
+        glyph->MeasuredScale = prim.UiScale;
+    }
+    // Placed by its drawn ink: the measured width plus the outline's draw shift on each side (the text layer moves the
+    // glyphs right by that shift)
+    const FVector2f measured(glyph->NativeSize * prim.UiScale);
+    const float shift = TextOutlineShift(prim.UiScale);
+    const FVector2f topLeft = SOLHudSymbols::TextTopLeft(prim, FVector2f(measured.X + 2.0f * shift, measured.Y));
+    const FLinearColor glyphColor(color.R, color.G, color.B, color.A * FMath::Clamp(prim.Intensity, 0.0f, 1.0f));
+    DrawCachedText(glyph->Text, glyph->NativeSize, glyphColor, topLeft.X, topLeft.Y, prim.UiScale,
+        ESOLHudFont::Small);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the glow text layer's outline draw shift at a font scale this frame (no outline on the Canvas fallback, with
+// text glow off or at an outline alpha of 0; the HUD layer and the card readouts share TextGlowAlpha of the HUD glow)
+float ASOLFlightHud::TextOutlineShift(const float fontScale) const
+{
+    const bool bIsOutlineDrawn = mTextList != nullptr && CVarHudTextGlow.GetValueOnGameThread() != 0
+        && SOLHudShapeMath::TextGlowAlpha(mHudGlowScale) > 0.0f;
+    return SOLHudShapeMath::TextOutlineShiftPx(fontScale, bIsOutlineDrawn);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns a text's native size as the glow-text layer measures it at a font scale (Slate's measure with the glow
+// outline, divided by the scale: the outline is in the height, not the width); Canvas StrLen without Slate
+FVector2D ASOLFlightHud::MeasureNativeText(const FString& text, const ESOLHudFont font, const float scale) const
+{
+    const UFont* engineFont = GetHudFont(font);
+    const float measureScale = scale > 0.0f && FMath::IsFinite(scale) ? scale : 1.0f;
+    if (engineFont == nullptr)
+    {
+        return FVector2D::ZeroVector;
+    }
+    if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer() != nullptr)
+    {
+        FSlateFontInfo fontInfo = engineFont->GetLegacySlateFontInfo();
+        fontInfo.OutlineSettings.OutlineSize = SOL::Hologram::HUD_TEXT_GLOW_OUTLINE;
+        const TSharedRef<FSlateFontMeasure> measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+        const FVector2D size = measure->Measure(text, fontInfo, measureScale);
+        return FVector2D(size.X, static_cast<double>(measure->GetMaxCharacterHeight(fontInfo, measureScale)))
+            / measureScale;
+    }
+    float width = 0.0f;
+    float height = 0.0f;
+    if (Canvas != nullptr)
+    {
+        Canvas->StrLen(engineFont, text, width, height);
+    }
+    return FVector2D(width, height);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Draws a cached FText on the current glow-text list (clipped when clip is valid) or with Canvas (unclipped: the
+// fallback has no clip); returns its rect from its native size
+FBox2D ASOLFlightHud::DrawCachedText(const FText& text, const FVector2D& nativeSize, const FLinearColor& color,
+    const float x, const float y, const float scale, const ESOLHudFont font, const FBox2D& clip)
+{
+    const FBox2D rect(FVector2D(x, y), FVector2D(x, y) + nativeSize * scale);
+    if (mTextList != nullptr)
+    {
+        mTextList->Add(text, FVector2f(x, y), scale, color, font, clip.bIsValid
+            ? FBox2f(FVector2f(clip.Min), FVector2f(clip.Max)) : FBox2f(ForceInit));
+        return rect;
+    }
+    if (Canvas != nullptr)
+    {
+        FCanvasTextItem item(FVector2D(x, y), text, GetHudFont(font), color);
+        item.Scale = FVector2D(scale, scale);
+        item.EnableShadow(FLinearColor::Black);
+        Canvas->DrawItem(item);
+    }
+    return rect;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Measures the key card's 24 default and 24 current key texts, 24 labels (the orbit row's the wider of ON / OFF), the
+// title and a Small line's height at the current UI scale, only when a rebind or a scale change made them stale (the
+// caller asks only while the card is open or animating)
+void ASOLFlightHud::UpdateKeyMenuWidths()
+{
+    if (mKeyMenuWidthsScale == mUiScale)
+    {
+        return;
+    }
+    using namespace SOL::KeyMenu;
+
+    // Per entry: the default key (sizes its cap), the current key (fitted into the cap) and the label (the orbit row
+    // the ON label here, the wider of ON / OFF after the loop)
+    for (int32 entry = 0; entry < ENTRY_COUNT; ++entry)
+    {
+        mKeyMenuWidths.DefaultKeyPx[entry] = static_cast<float>(MeasureNativeText(mKeyMenuDefaultKeys[entry],
+            ESOLHudFont::Small, mUiScale).X);
+        mKeyMenuWidths.KeyPx[entry] = static_cast<float>(MeasureNativeText(mKeyMenuStrings.Keys[entry],
+            ESOLHudFont::Small, mUiScale).X);
+        mKeyMenuWidths.LabelPx[entry] = static_cast<float>(MeasureNativeText(entry == ORBIT_ENTRY
+            ? mKeyMenuStrings.OrbitsOn : mKeyMenuStrings.Labels[entry], ESOLHudFont::Small, mUiScale).X);
+    }
+    mKeyMenuOrbitsOffPx = static_cast<float>(MeasureNativeText(mKeyMenuStrings.OrbitsOff, ESOLHudFont::Small,
+        mUiScale).X);
+    mKeyMenuWidths.LabelPx[ORBIT_ENTRY] = FMath::Max(mKeyMenuWidths.LabelPx[ORBIT_ENTRY], mKeyMenuOrbitsOffPx);
+    const FVector2D title = MeasureNativeText(SOLMenuText::KEY_MENU_TITLE, ESOLHudFont::Small, mUiScale);
+    mKeyMenuTitlePx = static_cast<float>(title.X);
+    mKeyMenuLineHeightPx = static_cast<float>(title.Y);
+    mKeyMenuWidths.KeyFontPx = mKeyMenuLineHeightPx;
+    mKeyMenuWidthsScale = mUiScale;
+    mKeyMenuLayoutScale = -1.0f;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Draws the key menu icon under the date card in its look (hover only with a player ship: the pawn's hover flag
+// freezes without one), runs the card's anim (the open cue on an open a toggle armed), draws the card while it shows
+// and hands the rects over every drawn frame with a player ship (SDD 61 4.5, 8)
+void ASOLFlightHud::DrawKeyMenu(const FBox2D& dateCardRect)
+{
+    SCOPE_CYCLE_COUNTER(STAT_SOL_HudKeyMenu);
+    const bool bIsCueDue = mIsKeyMenuCueDue;
+    mIsKeyMenuCueDue = false;
+    const FBox2D icon = SOLKeyMenu::IconRect(dateCardRect, mUiScale);
+    if (!icon.bIsValid)
+    {
+        return;
+    }
+    const bool bHasShip = Ships != nullptr && Ships->HasPlayerShip();
+    const bool bOpen = mKeyMenuState.IsOpen();
+    const bool bHovered = bHasShip && Interaction != nullptr && Interaction->IsKeyMenuIconHovered();
+    const FSOLKeyMenuIconLook iconLook = SOLKeyMenu::IconLook(bHovered, bOpen);
+    mWasKeyMenuIconDrawn = true;
+    mLastKeyMenuIconRect = icon;
+    mLastKeyMenuIconState = iconLook.State;
+    AddHudAvoidBox(icon);
+    mSymbolScratch.Reset();
+    SOLHudSymbols::AppendKeyMenuIcon(icon.Min, mUiScale, iconLook.State, mSymbolScratch);
+    ReplaySymbolPrims(mSymbolScratch, ESOLReplayArcs::HudLayer);
+
+    // The card's anim: a frame gap (map, menu, hidden HUD) keeps an open card open with no draw-in replay and no cue;
+    // the cue only for an open that a toggle since this DrawHUD's start armed
+    const bool bContinuous = SOLKeyMenu::IsCardContinuous(mKeyMenuFrame, GFrameCounter);
+    mKeyMenuFrame = GFrameCounter;
+    const bool bOpened = HudCardUpdate(mKeyMenuAnim, bOpen, false, bContinuous, mCardNowS, mCardStrength);
+    if (SOLKeyMenu::ShouldPlayOpenCue(bOpened, bIsCueDue, bContinuous) && HoloMenu != nullptr)
+    {
+        HoloMenu->PlayCue(ESOLHoloCue::Open, mCardNowS);
+    }
+    const FSOLHoloMenuLook cardLook = CardLook(mKeyMenuAnim, bOpen);
+
+    // The card's widths (stale after a rebind or a new scale) and layout (a new icon rect or scale) only while it is
+    // open or animating: a closed, idle card measures nothing, and an opening toggle measures before its first draw
+    if (bOpen || cardLook.bVisible)
+    {
+        UpdateKeyMenuWidths();
+        if (mKeyMenuLayoutScale != mUiScale || !(mKeyMenuLayoutIcon == icon))
+        {
+            SOLKeyMenu::ComputeLayout(icon, mUiScale, mKeyMenuWidths, mKeyMenuLayout);
+            mKeyMenuLayoutIcon = icon;
+            mKeyMenuLayoutScale = mUiScale;
+        }
+    }
+    if (cardLook.bVisible)
+    {
+        DrawKeyMenuCard(cardLook);
+    }
+
+    // The click rects as drawn (canvas px), the card's only while open (C7: a closing card takes no click)
+    if (bHasShip && Interaction != nullptr)
+    {
+        FSOLKeyMenuRects rects;
+        rects.Icon = icon;
+        rects.Card = bOpen ? mKeyMenuLayout.Card : FBox2D(ForceInit);
+        rects.UiScale = mUiScale;
+        Interaction->SetKeyMenuRects(rects);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Draws the key card: the title and its separator, the keys (dim, fitted to their key cells, clipped only when shrunk
+// or at the D20 floor) and the labels (the orbit row's live ON / OFF) in the HUD glow, the flat keycap outlines, then
+// the frameless card
+void ASOLFlightHud::DrawKeyMenuCard(const FSOLHoloMenuLook& look)
+{
+    using namespace SOL::KeyMenu;
+    const FSOLKeyMenuLayout& layout = mKeyMenuLayout;
+    if (!layout.Content.bIsValid)
+    {
+        return;
+    }
+    const float s = mUiScale;
+    const FLinearColor primary = SOLHoloRadial::Faded(HUD_PRIMARY, look.FillAlpha);
+    const FLinearColor dim = SOLHoloRadial::Faded(HudDimText(HUD_PRIMARY), look.FillAlpha);
+    const bool bIsCardContent = BeginCardContent(ESOLHudCard::KeyMenu);
+    const FVector2D lineSize(0.0, mKeyMenuLineHeightPx);
+
+    // The title and a faint separator under it, midway between the title's line and the first row's caps
+    DrawCachedText(mKeyMenuTitleText, FVector2D(mKeyMenuTitlePx, mKeyMenuLineHeightPx), primary,
+        static_cast<float>(layout.Content.Min.X), static_cast<float>(layout.Content.Min.Y), s, ESOLHudFont::Small);
+    const double separatorY = 0.5 * (layout.Content.Min.Y + mKeyMenuLineHeightPx * s + layout.Caps[0].Min.Y);
+    GlowLine(FVector2D(layout.Content.Min.X, separatorY), FVector2D(layout.Content.Max.X, separatorY), primary,
+        SEPARATOR_INTENSITY, SOL::HudGeometry::CANVAS_LINE_THIN_PX);
+
+    // Each entry: its key centred in its cap at its fit by its drawn ink (the outline's draw shift taken off), clipped
+    // to its key cell only when shrunk or still too wide at the D20 floor (a clip state per such rebound key only, the
+    // default keys fit at full size); its label left in its cell; both centred on the row
+    const bool bOrbitsOn = AreOrbitLinesVisible();
+    for (int32 entry = 0; entry < ENTRY_COUNT; ++entry)
+    {
+        const FSOLKeyMenuTextFit& fit = layout.KeyFit[entry];
+        const FBox2D& cell = layout.KeyCells[entry];
+        const FBox2D& labelCell = layout.LabelCells[entry];
+        const float keyScale = s * fit.Scale;
+        const float keyShift = TextOutlineShift(keyScale);
+        const double keyY = cell.GetCenter().Y - 0.5 * mKeyMenuLineHeightPx * keyScale;
+        DrawCachedText(mKeyMenuKeyTexts[entry], FVector2D(mKeyMenuWidths.KeyPx[entry], mKeyMenuLineHeightPx), dim,
+            static_cast<float>(SOLKeyMenu::KeyTextDrawX(layout, entry, keyShift)), static_cast<float>(keyY), keyScale,
+            ESOLHudFont::Small, SOLKeyMenu::KeyTextClip(layout, entry, keyShift));
+        const ESOLKeyMenuLabel pick = SOLKeyMenu::PickLabel(entry, bOrbitsOn);
+        const FText& label = pick == ESOLKeyMenuLabel::Table ? mKeyMenuLabelTexts[entry]
+            : (pick == ESOLKeyMenuLabel::OrbitsOn ? mKeyMenuOrbitsOnText : mKeyMenuOrbitsOffText);
+        DrawCachedText(label, lineSize, primary, static_cast<float>(labelCell.Min.X),
+            static_cast<float>(labelCell.GetCenter().Y - 0.5 * mKeyMenuLineHeightPx * s), s, ESOLHudFont::Small);
+    }
+
+    // The keycap outlines: faint, flat (the frame pad, no HUD glow override), four thin lines each
+    EndReadoutGlow();
+    {
+        TGuardValue<float> padGuard(mGlowPadPx, SOL::HoloMenu::FRAME_FLAT_PAD_PX);
+        for (int32 entry = 0; entry < ENTRY_COUNT; ++entry)
+        {
+            const FBox2D& cap = layout.Caps[entry];
+            const FVector2D topRight(cap.Max.X, cap.Min.Y);
+            const FVector2D bottomLeft(cap.Min.X, cap.Max.Y);
+            GlowLine(cap.Min, topRight, primary, CAP_INTENSITY, SOL::HudGeometry::CANVAS_LINE_THIN_PX);
+            GlowLine(topRight, cap.Max, primary, CAP_INTENSITY, SOL::HudGeometry::CANVAS_LINE_THIN_PX);
+            GlowLine(cap.Max, bottomLeft, primary, CAP_INTENSITY, SOL::HudGeometry::CANVAS_LINE_THIN_PX);
+            GlowLine(bottomLeft, cap.Min, primary, CAP_INTENSITY, SOL::HudGeometry::CANVAS_LINE_THIN_PX);
+        }
+    }
+    if (bIsCardContent)
+    {
+        EndCardContent();
+    }
+    DrawCard(ESOLHudCard::KeyMenu, layout.Content, look);
+}
+
+#if !UE_BUILD_SHIPPING
+//////////////////////////////////////////////////////////////////////////
+// Opens or closes the key card as a ToggleKeyMenu command would (no change when it is already in that state)
+void ASOLFlightHud::SetKeyMenuOpenForVerification(const bool bOpen)
+{
+    if (mKeyMenuState.IsOpen() != bOpen)
+    {
+        HandleHudCommand(ESOLHudCommand::ToggleKeyMenu);
+    }
+}
+#endif
 
 //////////////////////////////////////////////////////////////////////////
 // Queues a hologram panel (glow shape and dark backing, scaled by backingOpacity) around a content rectangle
@@ -1235,14 +1587,29 @@ void ASOLFlightHud::AddHoloPanel(const FBox2D& content, const FLinearColor& colo
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Rebuilds the cached key hint lines from the applied key bindings
+// Rebuilds the cached map hint line, the key-naming texts and the key card's texts (their FTexts made here, once per
+// rebind) from the applied key bindings; the card's widths are measured again at the next draw
 void ASOLFlightHud::RebuildKeyHints()
 {
     const TArray<FString> keys = Settings != nullptr ? Settings->GetAppliedKeys() : SOLKeyBindings::DefaultKeys();
-    mFlightHintsOrbitsOn = SOLHudFormat::FormatFlightKeyHints(keys, true);
-    mFlightHintsOrbitsOff = SOLHudFormat::FormatFlightKeyHints(keys, false);
     mMapHints = SOLHudFormat::FormatMapKeyHints(keys);
     mKeyTexts = SOLHudFormat::FormatHudKeyTexts(keys);
+    SOLKeyMenu::BuildEntryTexts(keys, mKeyMenuStrings);
+    for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+    {
+        mKeyMenuKeyTexts[entry] = FText::FromString(mKeyMenuStrings.Keys[entry]);
+        mKeyMenuLabelTexts[entry] = FText::FromString(mKeyMenuStrings.Labels[entry]);
+    }
+    mKeyMenuOrbitsOnText = FText::FromString(mKeyMenuStrings.OrbitsOn);
+    mKeyMenuOrbitsOffText = FText::FromString(mKeyMenuStrings.OrbitsOff);
+    mKeyMenuWidthsScale = -1.0f;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the autopilot marker's top below the top edge (UI px at the 720 px canvas)
+float ASOLFlightHud::GetAutopilotTopPx()
+{
+    return HUD_AUTOPILOT_TOP_PX;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1319,6 +1686,10 @@ void ASOLFlightHud::DrawHUD()
     mLastRouteLineText.Reset();
     mLastRouteLineRect = FBox2D(ForceInit);
     mLastHintsRect = FBox2D(ForceInit);
+    mWasKeyMenuIconDrawn = false;
+    mLastKeyMenuIconRect = FBox2D(ForceInit);
+    mIsKeyMenuCueDue = mIsKeyMenuCueArmed;              // Only this draw may play the cue: a hidden path drops it
+    mIsKeyMenuCueArmed = false;
     mAutopilotBlockBottomY = 0.0f;
     mLastSunSafetyLine = TEXT("");
     mLastViaBody = INDEX_NONE;
@@ -1723,7 +2094,8 @@ void ASOLFlightHud::DrawJoystick(const FVector2D& center, const FSOLHudPilotSnap
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Draws the sim date and warp, anchor, nearest body and altitude in a panel, and the key hints (top left)
+// Draws the sim date and warp, anchor, nearest body and altitude in a panel, then the jump map's hint lines or, in
+// flight, the key menu icon and card (top left)
 void ASOLFlightHud::DrawInfoBlock()
 {
     const FSOLBodyRegistry& registry = BodyRegistry->GetRegistry();
@@ -1816,7 +2188,7 @@ void ASOLFlightHud::DrawInfoBlock()
     }
     DrawCard(ESOLHudCard::DateAnchor, panel, mAlwaysOnCardLook);
 
-    // Overlay state and key hints (the jump map's own keys while it is open), below the panel
+    // The jump map's own hint lines while it is open, below the panel (no key menu there, SDD 61 D18)
     y += HUD_PANEL_GAP_PX * mUiScale;
     mText.Reset();
     if (IsMapOpen())
@@ -1833,8 +2205,9 @@ void ASOLFlightHud::DrawInfoBlock()
         mLastHintsRect += DrawBuffer(ESOLHudLine::MapPickHints, HUD_PRIMARY, x, y, ESOLHudFont::Small);
         return;
     }
-    mText.Append(AreOrbitLinesVisible() ? mFlightHintsOrbitsOn : mFlightHintsOrbitsOff);
-    mLastHintsRect += DrawBuffer(ESOLHudLine::Hints, HudDimText(HUD_PRIMARY), x, y, ESOLHudFont::Small);
+
+    // Flight: the key menu icon under the drawn date card rect (content + padding, as DrawCard builds it) and the card
+    DrawKeyMenu(panel.bIsValid ? panel.ExpandBy(SOL::Hologram::HUD_PANEL_PADDING_PX * mUiScale) : FBox2D(ForceInit));
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -2005,7 +2378,7 @@ void ASOLFlightHud::DrawPilotBlock(const FSOLShipControl& control)
     if (!bChase && !bLostNote && autopilotBody == INDEX_NONE)
     {
         // No order: only the Sun safety override line, at the marker's place (SDD 53 6.5: shown at all times), below
-        // the key-hint lines where it would overlap them; the route lines start below it
+        // the map hint lines where it would overlap them; the route lines start below it
         const float lineCenterX = Canvas->ClipX * 0.5f;
         float lineTop = HUD_AUTOPILOT_TOP_PX * mUiScale;
         if (mLastHintsRect.bIsValid && mLastHintsRect.Min.X < lineCenterX && mLastHintsRect.Max.X > lineCenterX
@@ -2051,7 +2424,7 @@ void ASOLFlightHud::DrawPilotBlock(const FSOLShipControl& control)
     }
     const float textWidth = static_cast<float>(MeasureLine(ESOLHudLine::Autopilot, ESOLHudFont::Medium).X);
 
-    // The block sits below the top edge, or below the key-hint lines where it would overlap them (long hint lines at
+    // The block sits below the top edge, or below the map hint lines where it would overlap them (long hint lines at
     // 1280x720); its height counts the marker, the activity, cancel, VIA and Sun lines it will draw
     const float centerX = Canvas->ClipX * 0.5f;
     float top = HUD_AUTOPILOT_TOP_PX * mUiScale;
@@ -2219,8 +2592,8 @@ void ASOLFlightHud::DrawRouteOverlay(const FSOLMapOverlayView& overlayView)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Draws the route marker (state, progress, total ETA) below the autopilot marker, moved below the key hints if it
-// would overlap them (top centre)
+// Draws the route marker (state, progress, total ETA) below the autopilot marker, moved below the map hint lines if
+// it would overlap them (top centre)
 void ASOLFlightHud::DrawRouteMarker()
 {
     if (Routes == nullptr || Routes->GetState() == ESOLRouteState::None)
@@ -2266,7 +2639,7 @@ void ASOLFlightHud::DrawRouteMarker()
         break;
     }
 
-    // Below the autopilot block (or where it would be), and below the key hints if it would overlap them
+    // Below the autopilot block (or where it would be), and below the map hint lines if it would overlap them
     const FVector2D textSize = MeasureLine(ESOLHudLine::Route, ESOLHudFont::Medium);
     const float textWidth = static_cast<float>(textSize.X);
     const float textHeight = static_cast<float>(textSize.Y);

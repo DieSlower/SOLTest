@@ -198,10 +198,18 @@ namespace
             return TEXT("speed");
         case ESOLHudCard::DateAnchor:
             return TEXT("date-and-anchor");
+        case ESOLHudCard::KeyMenu:
+            return TEXT("key");
         default:
             return TEXT("?");
         }
     }
+
+    // The cards this smoke opens and judges: every card before the key card, which opens only on a click (SDD 61; the
+    // key menu smoke judges it), so the "all cards" checks count these
+    constexpr int32 HOLOSMOKE_SCRIPTED_CARDS = static_cast<int32>(ESOLHudCard::KeyMenu);
+    static_assert(HOLOSMOKE_SCRIPTED_CARDS + 1 == static_cast<int32>(ESOLHudCard::Count),
+        "a new HUD card: decide whether the hologram smoke opens it");
 
     //////////////////////////////////////////////////////////////////////////
     // Returns how many of the HUD's cards the last frame drew
@@ -2218,7 +2226,7 @@ void FSOLHoloMenuSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
         // All four cards at once: each frameless on the menu layer, one backing each and no other menu backing
         int32 frameless = 0;
         FString detail;
-        for (int32 card = 0; card < static_cast<int32>(ESOLHudCard::Count); ++card)
+        for (int32 card = 0; card < HOLOSMOKE_SCRIPTED_CARDS; ++card)
         {
             const ESOLHudCard id = static_cast<ESOLHudCard>(card);
             const ASOLFlightHud::FSOLHudCardStats stats = hud != nullptr ? hud->GetLastCard(id)
@@ -2227,7 +2235,7 @@ void FSOLHoloMenuSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
             detail += FString::Printf(TEXT("%s: %s; "), HoloSmokeCardName(id), *HoloSmokeCardText(stats));
         }
         const int32 backings = hud != nullptr ? hud->GetLastMenuBackingCount() : -1;
-        Check(TEXT("c-cards-four"), frameless == static_cast<int32>(ESOLHudCard::Count)
+        Check(TEXT("c-cards-four"), frameless == HOLOSMOKE_SCRIPTED_CARDS
             && backings == frameless, FString::Printf(TEXT("%d frameless cards, %d menu layer backings: %s"),
                 frameless, backings, *detail));
         break;
@@ -2266,7 +2274,7 @@ void FSOLHoloMenuSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
                 mFirstFlatFill, mCardTargetMidFraction, opens));
         int32 flat = 0;
         FString detail;
-        for (int32 card = 0; card < static_cast<int32>(ESOLHudCard::Count); ++card)
+        for (int32 card = 0; card < HOLOSMOKE_SCRIPTED_CARDS; ++card)
         {
             // The always-on cards' content lines (bars, steer icon, G meter) go flat with the ticks (D18)
             const ASOLFlightHud::FSOLHudCardStats& stats = mFlatCardStats[card];
@@ -2278,7 +2286,7 @@ void FSOLHoloMenuSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
             detail += FString::Printf(TEXT("%s: %s; "), HoloSmokeCardName(static_cast<ESOLHudCard>(
                 card)), *HoloSmokeCardText(stats));
         }
-        Check(TEXT("c-strength0-flat"), flat == static_cast<int32>(ESOLHudCard::Count)
+        Check(TEXT("c-strength0-flat"), flat == HOLOSMOKE_SCRIPTED_CARDS
             && mFlatInfoLines >= 3 && mFlatMenuTexts > 0 && mIsFlatClosedAtOnce, FString::Printf(TEXT("%d flat "
                 "cards, %d info lines, %d menu layer texts painted, cleared: %s; %s"), flat, mFlatInfoLines,
                 mFlatMenuTexts, mIsFlatClosedAtOnce ? TEXT("both gone at once") : TEXT("STILL DRAWN"), *detail));
@@ -2288,7 +2296,7 @@ void FSOLHoloMenuSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
     {
         int32 strong = 0;
         FString detail;
-        for (int32 card = 0; card < static_cast<int32>(ESOLHudCard::Count); ++card)
+        for (int32 card = 0; card < HOLOSMOKE_SCRIPTED_CARDS; ++card)
         {
             const ESOLHudCard id = static_cast<ESOLHudCard>(card);
             const ASOLFlightHud::FSOLHudCardStats stats = hud != nullptr ? hud->GetLastCard(id)
@@ -2301,7 +2309,7 @@ void FSOLHoloMenuSmoke::ExitStep(const int32 step, ASOLShipPawn& pawn)
                 && FMath::IsNearlyEqual(stats.BackingAlpha, 2.0f * BACKDROP_ALPHA_PER_UNIT) ? 1 : 0;
             detail += FString::Printf(TEXT("%s: %s; "), HoloSmokeCardName(id), *HoloSmokeCardText(stats));
         }
-        Check(TEXT("c-strength2"), mIsCardExecuted && strong == static_cast<int32>(ESOLHudCard::Count),
+        Check(TEXT("c-strength2"), mIsCardExecuted && strong == HOLOSMOKE_SCRIPTED_CARDS,
             FString::Printf(TEXT("%d cards with the strength-2 look: %s"), strong, *detail));
         if (USOLTargetingSubsystem* targeting = pawn.GetWorld()->GetSubsystem<USOLTargetingSubsystem>())
         {

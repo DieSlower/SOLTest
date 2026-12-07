@@ -94,6 +94,7 @@ namespace
         { TEXT("Date and anchor card"), GlossaryCoverLine(GlossaryLine::Nearest) },
         { TEXT("Date and anchor card"), GlossaryCoverLine(GlossaryLine::SurfaceLock) },
         { TEXT("Date and anchor card"), GlossaryCoverCard(GlossaryCard::DateAnchor) },
+        { TEXT("Key card"), GlossaryCoverCard(GlossaryCard::KeyMenu) },
         { TEXT("Key hints and notices"), GlossaryCoverLine(GlossaryLine::Hints) },
         { TEXT("Key hints and notices"), GlossaryCoverLine(GlossaryLine::SteerHint) },
         { TEXT("Key hints and notices"), GlossaryCoverLine(GlossaryLine::ControlsNotice) },

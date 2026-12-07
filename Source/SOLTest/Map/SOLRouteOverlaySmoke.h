@@ -23,7 +23,7 @@ class USOLShipSubsystem;
  * so nothing moves), then checks in the flight view: three legs (one dashed closing leg), arrows, three markers each
  * within 2 px of the engine's own projection of the waypoint (PlayerController
  * ProjectWorldLocationToScreen), the above/below-plane flags, the ship leg, the PAUSED tag and the HUD route marker
- * (not overlapping the key hints). P (the overlay flag) off must hide everything and on must bring it back. Then it
+ * (not overlapping the key menu icon). P (the overlay flag) off must hide everything and on must bring it back. Then it
  * opens the map, aims its camera at the route and repeats the projection checks there, and plans a draft of two
  * waypoints with scripted picks, checking the Secondary cursor segment while each pick drags and the draft markers
  * after. Screenshots in flight, map and with the draft. Issue #37: the overlay draws with the HUD's glow scale, and a

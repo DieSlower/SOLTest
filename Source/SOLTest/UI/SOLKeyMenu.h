@@ -25,6 +25,14 @@ enum class ESOLKeyMenuIconState : uint8
     Open,
 };
 
+// Which text an entry's label shows: its table label, or (the orbit entry, D6) the live ON / OFF label
+enum class ESOLKeyMenuLabel : uint8
+{
+    Table,
+    OrbitsOn,
+    OrbitsOff,
+};
+
 // The key menu's screen rects in canvas px (= viewport px), as the HUD drew them: the icon, the card (invalid while the
 // card is closed) and the UI scale
 struct FSOLKeyMenuRects
@@ -44,7 +52,8 @@ struct FSOLKeyMenuIconLook
     bool bConnector = false;
 };
 
-// How a key text fits its cell: the factor it is drawn at and whether it is clipped to the cell
+// How a key text fits its cell: the factor it is drawn at and whether it is still too wide at the D20 floor (clipped
+// to the cell there; a shrunk text is clipped too, see SOLKeyMenu::KeyTextClip)
 struct FSOLKeyMenuTextFit
 {
     float Scale = 1.0f;
@@ -133,6 +142,19 @@ namespace SOLKeyMenu
     // max(fit, floor) and whether fit < floor (clipped)
     SOLTEST_API FSOLKeyMenuTextFit FitTextToCell(float textWidthPx, float cellWidthPx, float nativeFontPx);
 
+    // Returns the X to hand the glow text layer for an entry's key text: KeyTextX, minus the outline's draw shift
+    // (SOLHudShapeMath::TextOutlineShiftPx at the key's drawn scale) for a centred text so its drawn ink is centred in
+    // the cap; a clipped text keeps KeyTextX (its ink starts at the cell's left); 0 for an entry out of range
+    SOLTEST_API double KeyTextDrawX(const FSOLKeyMenuLayout& layout, int32 entry, float outlineShiftPx);
+
+    // Returns the rect an entry's key text is clipped to: its key cell when clipped at the D20 floor; when shrunk
+    // (Scale < 1: Slate rounds each glyph advance per font size, so a shrunk text can draw wider than its measured
+    // width) the key cell widened by outlineShiftPx (the outline's draw shift at the key's drawn scale; not finite > 0
+    // counts as 0) on each side, so its outline ink is kept and stays inside its cap (CAP_PAD_PX s > the shift); else
+    // FBox2D(ForceInit) (no clip: a text at full size fits and needs no clip state); invalid for an entry out of
+    // range
+    SOLTEST_API FBox2D KeyTextClip(const FSOLKeyMenuLayout& layout, int32 entry, float outlineShiftPx);
+
     // Returns whether the cursor is inside or on the icon's hit rect (false for an invalid icon rect or a non-finite
     // cursor)
     SOLTEST_API bool IsInIconHit(const FSOLKeyMenuRects& rects, const FVector2D& cursorPx);
@@ -152,4 +174,18 @@ namespace SOLKeyMenu
     // stampFrame of 0 or 1, unsigned, so a wrap of the counter stays fresh and a stamp ahead of now is stale). DrawHUD
     // stamps them in frame F after the world tick; input and the pawn tick read them in F + 1
     SOLTEST_API bool AreRectsFresh(uint64 stampFrame, uint64 nowFrame);
+
+    // Returns whether the key card, last drawn at lastDrawFrame (0 = never drawn), runs on at nowFrame: drawn in this
+    // frame or the one before. A gap (the map, a menu, warp, a hidden HUD, no DrawHUD) breaks it: an open card is then
+    // shown open with no draw-in replay
+    SOLTEST_API bool IsCardContinuous(uint64 lastDrawFrame, uint64 nowFrame);
+
+    // Returns whether the key card's open cue plays (D19): its anim reported an open, a toggle that opened it armed the
+    // cue since the last DrawHUD start, and the card was drawn without a frame gap (a toggle in a frame that also opens
+    // the map or a menu, or with the HUD not drawn, never plays a stray cue later)
+    SOLTEST_API bool ShouldPlayOpenCue(bool bOpened, bool bArmed, bool bContinuous);
+
+    // Returns which label an entry shows: Table for every entry but ORBIT_ENTRY, which shows OrbitsOn or OrbitsOff by
+    // the orbit lines' live state (D6; an entry out of range is Table)
+    SOLTEST_API ESOLKeyMenuLabel PickLabel(int32 entry, bool bOrbitLinesOn);
 }

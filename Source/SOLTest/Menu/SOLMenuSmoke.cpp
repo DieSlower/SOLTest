@@ -964,10 +964,19 @@ void FSOLMenuSmoke::ExitSettingsPhase(const EPhase phase, USOLMenuSubsystem& men
         const bool bRead = settings->ReadSlotForVerification(reloaded, keys);
         Check(TEXT("the new fire key fires bolts"), bolts > mBoltsBefore, FString::Printf(TEXT("bolts %d -> %d"),
             mBoltsBefore, bolts));
+        // The key card's Fire entry (SDD 61 4.4; the flight key-hint line is gone) reads the rebound key
         const ASOLFlightHud* hud = mController.IsValid() ? Cast<ASOLFlightHud>(mController->GetHUD()) : nullptr;
-        Check(TEXT("the HUD hint line shows the rebound fire key"), hud != nullptr
-            && hud->GetFlightKeyHints().Contains(TEXT("   K fire   ")), hud != nullptr ? hud->GetFlightKeyHints()
-            : FString());
+        int32 fireEntry = INDEX_NONE;
+        for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+        {
+            if (FCString::Strcmp(SOLMenuText::KEY_MENU_ENTRIES[entry].BindingIds[0], TEXT("Fire")) == 0)
+            {
+                fireEntry = entry;
+            }
+        }
+        const FString fireKey = hud != nullptr && fireEntry != INDEX_NONE ? hud->GetKeyMenuTexts().Keys[fireEntry]
+            : FString();
+        Check(TEXT("the HUD key card shows the rebound fire key"), fireKey == TEXT("K"), fireKey);
         Check(TEXT("the slot holds the rebind"), bRead && keys[static_cast<int32>(EBinding::Fire)] == TEXT("K"),
             bRead ? keys[static_cast<int32>(EBinding::Fire)] : FString());
         break;

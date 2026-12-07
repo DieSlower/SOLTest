@@ -31,9 +31,9 @@ void FSOLHudTextList::SetGlowAlphaOverride(const float alpha)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Appends a line; false (and counted as dropped) when the list is full
+// Appends a line with its clip rect (invalid = not clipped); false (and counted as dropped) when the list is full
 bool FSOLHudTextList::Add(const FText& text, const FVector2f& position, const float scale, const FLinearColor& color,
-    const ESOLHudFont font)
+    const ESOLHudFont font, const FBox2f& clip)
 {
     if (mItems.Num() >= mMaxItems)
     {
@@ -47,5 +47,6 @@ bool FSOLHudTextList::Add(const FText& text, const FVector2f& position, const fl
     item.Color = color;
     item.Font = font;
     item.GlowAlpha = mGlowAlpha;
+    item.Clip = clip;
     return true;
 }

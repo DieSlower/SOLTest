@@ -11,6 +11,7 @@
 #include "UI/SOLHoloRadial.h"
 #include "UI/SOLHudShapeBatch.h"
 #include "UI/SOLHudSymbols.h"
+#include "UI/SOLKeyMenu.h"
 #include "UI/SOLOverlayIcons.h"
 #include "UI/SOLRadarLayout.h"
 
@@ -56,7 +57,8 @@ namespace
         ESOLHudSymbol::IconTarget, ESOLHudSymbol::IconEdgeArrow, ESOLHudSymbol::RadarScope,
         ESOLHudSymbol::RadarContactAbove, ESOLHudSymbol::RadarContactBelow, ESOLHudSymbol::RadarSelected,
         ESOLHudSymbol::GMeter, ESOLHudSymbol::SpeedCapBar, ESOLHudSymbol::Card, ESOLHudSymbol::MapBodyIcon,
-        ESOLHudSymbol::RadialMenu, ESOLHudSymbol::ListFrame, ESOLHudSymbol::HoloCursor, ESOLHudSymbol::WarpStreaks };
+        ESOLHudSymbol::RadialMenu, ESOLHudSymbol::ListFrame, ESOLHudSymbol::HoloCursor, ESOLHudSymbol::WarpStreaks,
+        ESOLHudSymbol::KeyMenuIcon };
     static_assert(UE_ARRAY_COUNT(HUDSYMBOLSTEST_BUILT) + UE_ARRAY_COUNT(HUDSYMBOLSTEST_UNBUILT)
         == static_cast<int32>(ESOLHudSymbol::Count), "every symbol is built or left without a picture");
 
@@ -2210,6 +2212,102 @@ bool FSOLHudSymbolsGoldenValuesTest::RunTest(const FString& /*parameters*/)
         HudSymbolsTestCheckRing(*this, TEXT("selected highlight"), prims.Prims[3], primary, 0.45,
             FVector2D(100.0, 170.0), 6.5, 1.0, 12);
     }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudSymbolsTextTopLeftTest, "SOLTest.HudSymbols.TextTopLeft",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (61c, test-after) A Text primitive's text starts at A less its alignment B times the drawn size: B (0, 0) puts A at
+// the top-left, (0.5, 0.5) at the centre (the key menu icon's "?"), (1, 1) at the bottom-right
+bool FSOLHudSymbolsTextTopLeftTest::RunTest(const FString& /*parameters*/)
+{
+    FSOLHudSymbolPrim prim;
+    prim.Kind = ESOLHudPrimKind::Text;
+    prim.A = FVector2f(100.5f, 40.25f);
+    const FVector2f size(12.0f, 22.0f);
+    prim.B = FVector2f::ZeroVector;
+    TestTrue(TEXT("top-left alignment"), SOLHudSymbols::TextTopLeft(prim, size).Equals(prim.A,
+        HUDSYMBOLSTEST_TOLERANCE));
+    prim.B = FVector2f(0.5f, 0.5f);
+    TestTrue(TEXT("centred alignment"), SOLHudSymbols::TextTopLeft(prim, size).Equals(FVector2f(94.5f, 29.25f),
+        HUDSYMBOLSTEST_TOLERANCE));
+    prim.B = FVector2f(1.0f, 1.0f);
+    TestTrue(TEXT("bottom-right alignment"), SOLHudSymbols::TextTopLeft(prim, size).Equals(FVector2f(88.5f, 18.25f),
+        HUDSYMBOLSTEST_TOLERANCE));
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudSymbolsKeyMenuIconGlossaryTest, "SOLTest.HudSymbols.KeyMenuIconGlossary",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (61c, test-after; SDD 61 4.3 trap 5) The glossary's keycap is the HUD's idle icon with every corner arc at least the
+// glossary floor: at scales where the face's 1 UI px corner is below the floor the arcs are not grown about their
+// centres, so each corner arc still ends where its two lines end (the outline stays closed); at a scale above the
+// floor it is the HUD's own idle icon
+bool FSOLHudSymbolsKeyMenuIconGlossaryTest::RunTest(const FString& /*parameters*/)
+{
+    using namespace SOL::KeyMenu;
+    FSOLHudSymbolPrims built;
+    const float scales[] = { 0.5f, 1.0f, 1.5f, 3.0f };
+    for (const float scale : scales)
+    {
+        const FString what = FString::Printf(TEXT("scale %.2f"), scale);
+        const int32 count = SOLHudSymbols::Build(ESOLHudSymbol::KeyMenuIcon, FVector2f(200.0f, 100.0f), scale, built);
+        TestEqual(what + TEXT(": 8 lines, 8 arcs and the glyph"), count, 17);
+        if (count != 17)
+        {
+            continue;
+        }
+        // Each rounded square: 4 lines (top, right, bottom, left) then its 4 corner arcs (top-left, top-right,
+        // bottom-right, bottom-left); an arc's end points are its centre plus the radius along its aperture edges
+        for (int32 square = 0; square < 2; ++square)
+        {
+            const FSOLHudSymbolPrim* lines = &built.Prims[square * 8];
+            const FSOLHudSymbolPrim* arcs = &built.Prims[square * 8 + 4];
+            for (int32 corner = 0; corner < 4; ++corner)
+            {
+                const FSOLHudSymbolPrim& arc = arcs[corner];
+                TestTrue(FString::Printf(TEXT("%s: square %d corner %d is an arc at or above the floor"), *what,
+                    square, corner), arc.Kind == ESOLHudPrimKind::Arc
+                    && arc.RadiusPx >= SOL::Help::GLOSSARY_MIN_FEATURE_PX - HUDSYMBOLSTEST_TOLERANCE);
+                const float a0 = arc.MidAngleRad - arc.HalfApertureRad;
+                const float a1 = arc.MidAngleRad + arc.HalfApertureRad;
+                const FVector2f end0 = arc.A + arc.RadiusPx * FVector2f(FMath::Cos(a0), FMath::Sin(a0));
+                const FVector2f end1 = arc.A + arc.RadiusPx * FVector2f(FMath::Cos(a1), FMath::Sin(a1));
+                // The lines meeting at this corner: corner k joins line (k + 3) % 4's end and line k's start
+                const FVector2f before = lines[(corner + 3) % 4].B;
+                const FVector2f after = lines[corner].A;
+                const float tolerance = 1.0e-2f;
+                const bool bJoined = (end0.Equals(before, tolerance) && end1.Equals(after, tolerance))
+                    || (end0.Equals(after, tolerance) && end1.Equals(before, tolerance));
+                TestTrue(FString::Printf(TEXT("%s: square %d corner %d meets its lines"), *what, square, corner),
+                    bJoined);
+            }
+        }
+        TestTrue(what + TEXT(": the glyph is centred text"), built.Prims[16].Kind == ESOLHudPrimKind::Text
+            && built.Prims[16].B.Equals(FVector2f(0.5f, 0.5f)));
+    }
+
+    // Above the floor (face corner (ICON_CORNER_PX - ICON_FACE_INSET_PX) x scale >= the floor) Build is the HUD's icon
+    const float bigScale = 2.0f * SOL::Help::GLOSSARY_MIN_FEATURE_PX / FMath::Max(ICON_CORNER_PX - ICON_FACE_INSET_PX,
+        0.25f);
+    SOLHudSymbols::Build(ESOLHudSymbol::KeyMenuIcon, FVector2f::ZeroVector, bigScale, built);
+    FSOLHudSymbolPrims hud;
+    const double half = 0.5 * ICON_SIZE_PX * bigScale;
+    SOLHudSymbols::AppendKeyMenuIcon(FVector2D(-half, -half), bigScale, ESOLKeyMenuIconState::Idle, hud);
+    bool bSame = built.Count == hud.Count;
+    for (int32 index = 0; bSame && index < hud.Count; ++index)
+    {
+        bSame = built.Prims[index].A.Equals(hud.Prims[index].A, HUDSYMBOLSTEST_TOLERANCE)
+            && built.Prims[index].B.Equals(hud.Prims[index].B, HUDSYMBOLSTEST_TOLERANCE)
+            && FMath::IsNearlyEqual(built.Prims[index].RadiusPx, hud.Prims[index].RadiusPx, HUDSYMBOLSTEST_TOLERANCE);
+    }
+    TestTrue(TEXT("above the floor the glossary keycap is the HUD's idle icon"), bSame);
     return true;
 }
 

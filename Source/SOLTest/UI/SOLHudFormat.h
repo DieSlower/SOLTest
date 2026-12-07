@@ -66,11 +66,6 @@ namespace SOLHudFormat
     SOLTEST_API void AppendChaseActivity(FString& outText, ESOLChaseActivity activity, double limitG,
         double resumeMeter);
 
-    // Returns the flight HUD's key hint line from the ship's keys (SOLKeyBindings order, shown through
-    // SOLBindingLabel), with the orbit-lines state; with the default keys it reads "ORBITS OFF (O)   F3 speed panel
-    // ...   LMB fire   G drop target"
-    SOLTEST_API FString FormatFlightKeyHints(const TArray<FString>& keys, bool bOrbitLinesOn);
-
     // Returns the jump map's first hint line, whose close key is the (rebindable) map toggle
     SOLTEST_API FString FormatMapKeyHints(const TArray<FString>& keys);
 

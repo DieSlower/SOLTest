@@ -756,7 +756,42 @@ bool FSOLHudPanelsTextListAddTest::RunTest(const FString& /*parameters*/)
         TestEqual(label + TEXT(": scale"), item.Scale, scales[i]);
         TestTrue(label + TEXT(": colour"), item.Color == colors[i]);
         TestTrue(label + TEXT(": font"), item.Font == fonts[i]);
+        TestFalse(label + TEXT(": no clip rect by default"), item.Clip.bIsValid != 0);
     }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudPanelsTextListClipTest, "SOLTest.HudPanels.TextListClip",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (SDD 61 D20) A line added with a clip rect keeps exactly that rect, one without it (or with an invalid rect) keeps
+// none, lines do not share it, and Reset leaves the next line unclipped
+bool FSOLHudPanelsTextListClipTest::RunTest(const FString& /*parameters*/)
+{
+    FSOLHudTextList list;
+    list.Initialize(HUDPANELS_SMALL_CAPACITY);
+    const FText text = FText::FromString(TEXT("RShift+O"));
+    const FBox2f clip(FVector2f(24.5f, 120.0f), FVector2f(61.25f, 137.0f));
+    TestTrue(TEXT("clipped line added"), list.Add(text, FVector2f(20.0f, 121.0f), 1.5f, FLinearColor::White,
+        ESOLHudFont::Small, clip));
+    TestTrue(TEXT("unclipped line added"), list.Add(text, FVector2f(80.0f, 121.0f), 1.5f, FLinearColor::White,
+        ESOLHudFont::Small));
+    TestTrue(TEXT("invalid clip line added"), list.Add(text, FVector2f(90.0f, 121.0f), 1.5f, FLinearColor::White,
+        ESOLHudFont::Small, FBox2f(ForceInit)));
+    const TConstArrayView<FSOLHudTextItem> items = list.GetItems();
+    if (!TestEqual(TEXT("three lines"), items.Num(), 3))
+    {
+        return false;
+    }
+    TestTrue(TEXT("the clip rect is kept"), items[0].Clip.bIsValid != 0 && items[0].Clip.Min == clip.Min
+        && items[0].Clip.Max == clip.Max);
+    TestFalse(TEXT("a line without a clip is not clipped"), items[1].Clip.bIsValid != 0);
+    TestFalse(TEXT("an invalid clip rect clips nothing"), items[2].Clip.bIsValid != 0);
+    list.Reset();
+    list.Add(text, FVector2f::ZeroVector, 1.0f, FLinearColor::White, ESOLHudFont::Small);
+    TestFalse(TEXT("after Reset a new line is unclipped"), list.GetItems()[0].Clip.bIsValid != 0);
     return true;
 }
 

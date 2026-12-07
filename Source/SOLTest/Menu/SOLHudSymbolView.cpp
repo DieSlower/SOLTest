@@ -205,12 +205,19 @@ bool USOLHudSymbolView::UpdateBatch(const float strength, FSOLHudSymbolScratch& 
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Gives the sample's glow text the outline alpha of a HUD glow scale (the layer repaints only when it changes)
+// Gives the sample's glow text the outline alpha of a HUD glow scale (the layer repaints only when it changes); an
+// outline that turns on or off (HUD glow to or from 0) rebuilds at the next update, since the glyphs' placement
+// holds the outline's draw shift
 void USOLHudSymbolView::SetGlowScale(const float glowScale)
 {
     if (mLayer.IsValid())
     {
-        mLayer->SetTextGlowAlpha(SOLHudShapeMath::TextGlowAlpha(glowScale));
+        const float alpha = SOLHudShapeMath::TextGlowAlpha(glowScale);
+        if ((alpha > 0.0f) != (mLayer->GetTextGlowAlpha() > 0.0f))
+        {
+            mStamp.bBuilt = false;
+        }
+        mLayer->SetTextGlowAlpha(alpha);
     }
 }
 
@@ -240,6 +247,7 @@ void USOLHudSymbolView::Rebuild(const FIntPoint& sizePx, const float pxPerUnit, 
         SizeBatch(pxPerUnit, palette, scratch);
     }
     mLayer->ResetFrame();
+    mSampleTexts.Reset();
     mShapeCount = 0;
     mDroppedCount = 0;
     mFitScale = 0.0f;
@@ -260,6 +268,8 @@ void USOLHudSymbolView::Rebuild(const FIntPoint& sizePx, const float pxPerUnit, 
             batch.Initialize(GLOSSARY_MAX_SHAPES);
             mDroppedCount = 0;
             mFitScale = 0.0f;
+            mLayer->GetTexts().Reset();
+            mSampleTexts.Reset();
             BuildSymbols(pxPerUnit, palette, scratch, batch);
         }
     }
@@ -316,7 +326,48 @@ void USOLHudSymbolView::BuildSymbols(const float pxPerUnit, const FSOLHudSymbolP
         SOLHudSymbols::Build(symbol, centre, scale, scratch.Prims);
         mDroppedCount += scratch.Prims.DroppedCount;
         SOLHudSymbols::AddToBatch(scratch.Prims, batch, palette, padPx, scratch.Frame);
+        if (&batch == &mLayer->GetBatch())
+        {
+            // Text primitives are not shapes: the real build (not the dry sizing build) adds them as lines
+            AddSymbolTexts(scratch.Prims, palette);
+        }
         mFitScale = mFitScale > 0.0f ? FMath::Min(mFitScale, scale) : scale;
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Adds a built symbol's Text primitives to the layer's lines: Small font, measured by Slate at the primitive's UI
+// scale (plus the outline's draw shift on each side), placed by its alignment, in its role's colour at its intensity
+// (a build-time FText, as the sample's lines)
+void USOLHudSymbolView::AddSymbolTexts(const FSOLHudSymbolPrims& prims, const FSOLHudSymbolPalette& palette)
+{
+    const UFont* font = HudSymbolViewFont(ESOLHudFont::Small);
+    if (font == nullptr || !FSlateApplication::IsInitialized())
+    {
+        return;
+    }
+    FSlateFontInfo fontInfo = font->GetLegacySlateFontInfo();
+    fontInfo.OutlineSettings.OutlineSize = SOL::Hologram::HUD_TEXT_GLOW_OUTLINE;
+    const TSharedRef<FSlateFontMeasure> measureService = FSlateApplication::Get().GetRenderer()
+        ->GetFontMeasureService();
+    FSOLHudTextList& texts = mLayer->GetTexts();
+    const int32 count = FMath::Clamp(prims.Count, 0, SOL::Help::MAX_PRIMS_PER_SYMBOL);
+    for (int32 index = 0; index < count; ++index)
+    {
+        const FSOLHudSymbolPrim& prim = prims.Prims[index];
+        if (prim.Kind != ESOLHudPrimKind::Text || prim.Text == nullptr || !(prim.UiScale > 0.0f))
+        {
+            continue;
+        }
+        // Placed by its drawn ink: the measured width plus the outline's draw shift on each side
+        FVector2f size(measureService->Measure(prim.Text, fontInfo, prim.UiScale));
+        size.X += 2.0f * SOLHudShapeMath::TextOutlineShiftPx(prim.UiScale, mLayer->GetTextGlowAlpha() > 0.0f);
+        const FText& text = mSampleTexts.Add_GetRef(FText::FromString(prim.Text));
+        const int32 role = FMath::Clamp(static_cast<int32>(prim.Role), 0,
+            static_cast<int32>(ESOLHudPaletteRole::Count) - 1);
+        FLinearColor color = palette.Colors[role];
+        color.A *= FMath::Clamp(prim.Intensity, 0.0f, 1.0f);
+        texts.Add(text, SOLHudSymbols::TextTopLeft(prim, size), prim.UiScale, color, ESOLHudFont::Small);
     }
 }
 

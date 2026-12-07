@@ -293,7 +293,8 @@ void USOLReadOnlyPageWidget::FitDiagram()
 void USOLReadOnlyPageWidget::UpdateShownSymbolViews(const float strength, const float layoutScale,
     const float glowScale)
 {
-    // The size is taken at the page's current layout scale; the HUD glow scale is issue #37, D11
+    // The size is taken at the page's current layout scale; the HUD glow scale is issue #37, D11, given first so a
+    // glow turning on or off (the glyphs' outline shift) is built in the same update
     if (!mSymbolScratch.IsValid())
     {
         return;
@@ -302,8 +303,8 @@ void USOLReadOnlyPageWidget::UpdateShownSymbolViews(const float strength, const 
     {
         if (row.Tab == mTab && row.View != nullptr)
         {
-            row.View->UpdateBatch(strength, *mSymbolScratch, layoutScale);
             row.View->SetGlowScale(glowScale);
+            row.View->UpdateBatch(strength, *mSymbolScratch, layoutScale);
         }
     }
 }

@@ -16,8 +16,9 @@ enum class ESOLHudFont : uint8
     Count = 3,
 };
 
-// One HUD text line in canvas pixels: its text, top-left position, scale on the font's size, colour, font and glow-text
-// outline alpha (-1 = the layer's, SSOLHudShapeLayer::SetTextGlowAlpha; SDD 37 section 4.6)
+// One HUD text line in canvas pixels: its text, top-left position, scale on the font's size, colour, font, glow-text
+// outline alpha (-1 = the layer's, SSOLHudShapeLayer::SetTextGlowAlpha; SDD 37 section 4.6) and the rect it is clipped
+// to (invalid = not clipped; the key card's key texts, SDD 61 D20)
 struct FSOLHudTextItem
 {
     FText Text;
@@ -26,6 +27,7 @@ struct FSOLHudTextItem
     FLinearColor Color = FLinearColor::White;
     ESOLHudFont Font = ESOLHudFont::Small;
     float GlowAlpha = -1.0f;
+    FBox2f Clip = FBox2f(ForceInit);
 };
 
 /**
@@ -48,8 +50,10 @@ struct SOLTEST_API FSOLHudTextList
     // Lets the lines added from now on use the layer's glow-text outline alpha again
     void ClearGlowAlphaOverride() { mGlowAlpha = -1.0f; }
 
-    // Appends a line; false (and counted as dropped) when the list is full
-    bool Add(const FText& text, const FVector2f& position, float scale, const FLinearColor& color, ESOLHudFont font);
+    // Appends a line, clipped to clip when that rect is valid (canvas pixels); false (and counted as dropped) when the
+    // list is full
+    bool Add(const FText& text, const FVector2f& position, float scale, const FLinearColor& color, ESOLHudFont font,
+        const FBox2f& clip = FBox2f(ForceInit));
 
     // Returns the lines added since the last Reset, in the order they were added
     TConstArrayView<FSOLHudTextItem> GetItems() const { return mItems; }

@@ -16,6 +16,7 @@
 #include "Targeting/SOLTargetingSubsystem.h"
 #include "UI/SOLFlightHud.h"
 #include "UI/SOLHudShapeMath.h"
+#include "UI/SOLKeyMenu.h"
 #include "Universe/SOLAnchorSubsystem.h"
 #include "Universe/SOLBodyRegistrySubsystem.h"
 #include "Universe/SOLSimClockSubsystem.h"
@@ -47,6 +48,9 @@ namespace
         GlowDouble,         // A pending HUD glow of 200%
         Pass6,              // P6: P0 at HUD glow 200%
         GlowRevert,         // Revert: the saved HUD glow back
+        KeyOpen,            // Issue #61: the key card opened (the HUD's verification setter)
+        Pass7,              // P7: P0 with the key card open
+        KeyClose,           // ... closed again
         PrepTarget,         // Radial Target on the body: the target card shows
         PrepInfo,           // Radial Info on the body: the info card shows
         RadialOpen,         // Fire press on the body's icon, held, the cursor on a sector
@@ -67,7 +71,7 @@ namespace
         Count,              // Number of steps
     };
 
-    constexpr int32 PROFILE_PASS_COUNT = 7;
+    constexpr int32 PROFILE_PASS_COUNT = 8;
     constexpr int32 PROFILE_SHOT_FRAMES = 15;                   // Frames after the screenshot request
     constexpr int32 PROFILE_MIN_FRAMES = 5;
     constexpr double PROFILE_SETUP_S = 3.0;
@@ -96,7 +100,7 @@ namespace
     // The pass names, in the log line
     const TCHAR* const PROFILE_PASS_NAMES[PROFILE_PASS_COUNT] = {
         TEXT("flight"), TEXT("radial"), TEXT("overlay-menu"), TEXT("speed-panel"), TEXT("map-list"),
-        TEXT("flight-glow-0"), TEXT("flight-glow-200") };
+        TEXT("flight-glow-0"), TEXT("flight-glow-200"), TEXT("flight-keys") };
 
     // The pending HUD glow of the glow steps (SDD 37 section 8): P5 at 0%, P6 at 200%; P0 has the saved (default) 100%
     constexpr float PROFILE_GLOW_ZERO = SOL::Settings::HUD_GLOW_MIN;
@@ -107,9 +111,12 @@ namespace
     // Children Time) and gpu_ui (the game window's SlateUI pass), ms, the mean of the two baseline runs at commit
     // 49949c0 plus the 42a files (no rendering change), PROFILE_SIM_JD 2461348.5 with Neptune as the body, on an
     // i9-9960X / RTX 2080 Ti with the Development editor binary in -game. Zero means no baseline: the verdict is NOBASE
-    // (the glow passes P5 and P6, issue #37, are compared with the same run's P0 by hand)
-    constexpr double PROFILE_BASELINE_CPU_MS[PROFILE_PASS_COUNT] = { 0.2365, 0.285, 0.4015, 0.4275, 0.927, 0.0, 0.0 };
-    constexpr double PROFILE_BASELINE_GPU_MS[PROFILE_PASS_COUNT] = { 0.0785, 0.1075, 0.114, 0.127, 0.0785, 0.0, 0.0 };
+    // (the glow passes P5 and P6, issue #37, and the key card pass P7, issue #61, are compared with the same run's P0
+    // by hand)
+    constexpr double PROFILE_BASELINE_CPU_MS[PROFILE_PASS_COUNT] = { 0.2365, 0.285, 0.4015, 0.4275, 0.927, 0.0, 0.0,
+        0.0 };
+    constexpr double PROFILE_BASELINE_GPU_MS[PROFILE_PASS_COUNT] = { 0.0785, 0.1075, 0.114, 0.127, 0.0785, 0.0, 0.0,
+        0.0 };
 
     // The game-thread stats, one stat dumpave window each: HUD Time, Draw Window And Children Time, Game UI Paint
     const TCHAR* const PROFILE_CPU_ROOT_STATS[] = {
@@ -137,6 +144,8 @@ namespace
             return 5;
         case EProfileStep::Pass6:
             return 6;
+        case EProfileStep::Pass7:
+            return 7;
         default:
             return INDEX_NONE;
         }
@@ -305,6 +314,16 @@ void FSOLHoloMenuProfileSmoke::EnterStep(const int32 step, ASOLShipPawn& pawn)
         {
             settings->RevertPending();
         }
+        break;
+    case EProfileStep::KeyOpen:
+    case EProfileStep::KeyClose:
+#if !UE_BUILD_SHIPPING
+        // SDD 61 section 7: the key card's cost, open against P0 closed
+        if (mHud.IsValid())
+        {
+            mHud->SetKeyMenuOpenForVerification(current == EProfileStep::KeyOpen);
+        }
+#endif
         break;
     case EProfileStep::PrepTarget:
         RadialAction(pawn, ESOLAction::Target);
@@ -555,6 +574,20 @@ bool FSOLHoloMenuProfileSmoke::TickPass(const int32 pass, ASOLShipPawn& pawn, co
         if (mPhaseTimeS >= PROFILE_SETTLE_S)
         {
             TakeUiShot(*FString::Printf(TEXT("P%d"), pass));
+            if (pass == 7 && mHud.IsValid())
+            {
+                // SDD 61 4.11: at the default keys no key text is shrunk or clipped, so the open card pays no clip
+                // state (a clip state is a Slate draw of its own: the UI draw count shows it)
+                const FSOLKeyMenuLayout& layout = mHud->GetKeyMenuLayout();
+                int32 clipped = 0;
+                for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+                {
+                    clipped += SOLKeyMenu::KeyTextClip(layout, entry, 0.0f).bIsValid ? 1 : 0;
+                }
+                Check(TEXT("m-key-unclipped"), layout.Card.bIsValid && clipped == 0, FString::Printf(TEXT("key card "
+                    "%s, %d of %d key texts clipped at s %.3f"), layout.Card.bIsValid ? TEXT("laid out") : TEXT("NOT "
+                    "laid out"), clipped, SOL::KeyMenu::ENTRY_COUNT, mHud->GetUiScale()));
+            }
             nextPhase(EPassPhase::Shot);
         }
         return false;
@@ -599,8 +632,10 @@ bool FSOLHoloMenuProfileSmoke::IsPassMenuOpen(const int32 pass, const ASOLShipPa
     case 0:
     case 5:
     case 6:
+    case 7:
+        // (P7 with the key card open, the others with it closed)
         return !mInteraction->IsRadialOpen() && !pawn.IsOverlayMenuOpen() && !pawn.IsSpeedPanelOpen()
-            && !pawn.IsMapOpen();
+            && !pawn.IsMapOpen() && mHud.IsValid() && mHud->IsKeyMenuOpen() == (pass == 7);
     case 1:
         return mInteraction->IsRadialOpen();
     case 2:

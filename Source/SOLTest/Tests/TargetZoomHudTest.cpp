@@ -267,10 +267,11 @@ bool FSOLTargetZoomHudRectClearanceTest::RunTest(const FString& /*parameters*/)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// (Part 56g-2b, written before PanelRect moved.) The panel directly above the radar clears every HUD card at the four
-// supported canvases at s = H / 720, the five-line info card by at least 2 UI px. The cards' rects are content plus
-// HUD_PANEL_PADDING_PX 8 s around text lines at the HUD's line pitches (Medium 20 s, Small HUD_LINE_SMALL_PX 16 s)
-// whose last line is the engine small font's Canvas StrLen height as the zoom HUD smoke measured it (15 px at s = 1).
+// (Part 56g-2b, written before PanelRect moved; the info card rows updated by #61 part 61c, SDD 61 D8.) The panel
+// directly above the radar clears every HUD card at the four supported canvases at s = H / 720, the five-line info
+// card by at least 2 UI px, and the info card's rect starts 8 UI px under the TARGET card's. The cards' rects are
+// content plus HUD_PANEL_PADDING_PX 8 s around text lines at the HUD's line pitches (Medium 20 s, Small
+// HUD_LINE_SMALL_PX 16 s) whose last line is the engine small font's Canvas StrLen height as the zoom HUD smoke measured it (15 px at s = 1).
 // Still re-typed here because the HUD keeps them file-local (UI/SOLFlightHud.cpp) or measures them: that font height,
 // the Medium pitch (HUD_LINE_MEDIUM_PX) and the target card's width (HUD_TARGET_PANEL_WIDTH_PX 250). Only the smoke
 // pins those to the real drawing; the x ranges here are the widest the cards can take
@@ -282,20 +283,22 @@ bool FSOLTargetZoomHudPanelClearanceTest::RunTest(const FString& /*parameters*/)
     constexpr double mediumPitchPx = 20.0;    // The HUD's file-local HUD_LINE_MEDIUM_PX
     constexpr double targetWidthPx = 250.0;   // The HUD's file-local HUD_TARGET_PANEL_WIDTH_PX
     constexpr double smallPitchPx = static_cast<double>(SOL::HudGeometry::HUD_LINE_SMALL_PX);
-    constexpr double minInfoClearanceUiPx = 2.0;   // The user's floor for the info card (part 56g-2b, gap 14)
+    constexpr double minInfoClearanceUiPx = 2.0;   // The floor kept from part 56g-2b, when the info card sat at 120
+                                                   // and nearly met the panel; at 75 (SDD 61 D8) it clears by 46+ s,
+                                                   // so the floor only guards a later move of either
     constexpr double padPx = static_cast<double>(SOL::Hologram::HUD_PANEL_PADDING_PX);
     constexpr double marginPx = static_cast<double>(SOL::HudGeometry::HUD_MARGIN_PX);
-    // Canvas and the five-line info card's clearance in device px: the card ends at 227 s, the unsnapped panel top at
-    // 229.5 s (2.5 s), then rounded down the screen to a whole pixel (229.5 / 344.25 / 459 / 688.5 to 230 / 345 /
-    // 459 / 689)
+    // Canvas and the five-line info card's clearance in device px: the card ends at 182 s (content top 91 s, SDD 61
+    // D8), the unsnapped panel top at 229.5 s, rounded down the screen to a whole pixel (229.5 / 344.25 / 459 / 688.5
+    // to 230 / 345 / 459 / 689): 48 / 72 / 95 / 143 px
     struct FZoomHudCanvasRow
     {
         double WidthPx;
         double HeightPx;
         double InfoClearancePx;
     };
-    const FZoomHudCanvasRow rows[] = { { 1280.0, 720.0, 3.0 }, { 1920.0, 1080.0, 4.5 }, { 2560.0, 1440.0, 5.0 },
-        { 3840.0, 2160.0, 8.0 } };
+    const FZoomHudCanvasRow rows[] = { { 1280.0, 720.0, 48.0 }, { 1920.0, 1080.0, 72.0 }, { 2560.0, 1440.0, 95.0 },
+        { 3840.0, 2160.0, 143.0 } };
     for (const FZoomHudCanvasRow& row : rows)
     {
         const double w = row.WidthPx;
@@ -320,7 +323,7 @@ bool FSOLTargetZoomHudPanelClearanceTest::RunTest(const FString& /*parameters*/)
         TestTrue(label + TEXT(": target card clearance at least 154.5 s (the unrounded top 229.5 s less 75 s)"),
             SOLTargetZoom::RectClearancePx(panel, target) >= 154.5 * s - ZOOM_HUD_PX_TOL);
 
-        // The info card with five lines (title Medium, four Small): x from W - (16 + 230) s, top (16 + 120) s
+        // The info card with five lines (title Medium, four Small): x from W - (16 + 230) s, content top (16 + 75) s
         const double infoTopPx = marginPx + static_cast<double>(SOL::Interact::INFO_CARD_TOP_PX);
         const FBox2D info(FVector2D(w - (marginPx + static_cast<double>(SOL::Interact::INFO_CARD_WIDTH_PX) + padPx) * s,
             (infoTopPx - padPx) * s), FVector2D(w - marginPx * s,
@@ -330,6 +333,13 @@ bool FSOLTargetZoomHudPanelClearanceTest::RunTest(const FString& /*parameters*/)
             infoClearancePx / s), infoClearancePx >= minInfoClearanceUiPx * s - ZOOM_HUD_PX_TOL);
         TestEqual(label + TEXT(": five-line info card clearance"), infoClearancePx, row.InfoClearancePx,
             ZOOM_HUD_PX_TOL);
+
+        // SDD 61 D8: the info card's rect top is 8 UI px under the TARGET card's rect bottom (75 s and 83 s)
+        TestEqual(label + TEXT(": info card 8 s under the TARGET card"), info.Min.Y - target.Max.Y,
+            SOL::Hologram::HUD_PANEL_PADDING_PX * s, ZOOM_HUD_PX_TOL);
+        TestEqual(label + TEXT(": TARGET card rect bottom 75 s"), target.Max.Y, 75.0 * s, ZOOM_HUD_PX_TOL);
+        TestEqual(label + TEXT(": info card rect top 83 s"), info.Min.Y, 83.0 * s, ZOOM_HUD_PX_TOL);
+        TestEqual(label + TEXT(": five-line info card rect bottom 182 s"), info.Max.Y, 182.0 * s, ZOOM_HUD_PX_TOL);
 
         // The speed card at the bottom left, as drawn at 720p scaled: (8 s, H - 174 s)-(264 s, H - 9 s)
         const FBox2D speed(FVector2D(8.0 * s, h - 174.0 * s), FVector2D(264.0 * s, h - 9.0 * s));
