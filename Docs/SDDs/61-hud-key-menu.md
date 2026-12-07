@@ -75,7 +75,7 @@ card up into the freed space.
 | D17 | **Overlap with the top-centre block and the controls notice: accept, measure and report** (open question (d)). **No dodge logic.** `-SOLSmokeKeyMenu` measures the overlap of the open card with the top-centre autopilot / chase / route block and with the one-time "controls changed" notice at the four sizes (especially 1280x720) and reports it in px. If it shows in practice it goes to `Docs/TECH_DEBT.md` | The card is opened on demand and closes with one click | 8, 9 |
 | D18 | **Hide rules** (open question (e)): the icon and the card follow the **flight HUD's own hide rules** (hidden in menus, in a warp, with "Show flight HUD" off) **and are also hidden while the jump map is open** (clicks belong to the map). The open / closed state is **kept in memory** and the card is back as left when returning to flight. **No map-specific key list** | The map owns the screen and its clicks; the state is the player's, not the screen's | 4.5, 9 |
 | D19 | **Sound: reuse the info card's open cue when the card OPENS, no sound on close, no new assets** (open question (f)). The info card plays it in `ASOLFlightHud::DrawInfoCard` (`SOLFlightHud.cpp` ~3379-3383) as `HoloMenu->PlayCue(ESOLHoloCue::Open, mCardNowS)` when `HudCardUpdate` reports an open; the radial plays the same cue at ~3226. The key card plays it from the same place the open comes from: the key card's own `HudCardUpdate` call in the HUD draw (part 61c), when its open is reported (a `ToggleKeyMenu` that opens the card), and never on close, hover or a restore after the map. The cue gate has request and accepted counters (`GetCueRequestCount` / `GetCueAcceptedCount` on `USOLHoloMenuSubsystem`), so the smoke and a test count it | Same card family, same sound, nothing new to author | 4.5, 9, plan 61c |
-| D20 | **A rebound key name too wide for its cell: shrink that label's text to fit** (open question (g)), **never below a readable minimum size, with the card the same size.** The minimum is a pixel size proportional to the screen height at the 1080p reference: **to be fixed by the 61a test author from the SDD sections, default recommendation 10 px at 1080p, i.e. about 6.7 UI px (a recommendation for the user to confirm in the first 61a report)**. A label that would still not fit at the minimum is **clipped to its cell**. The card size does not change with a rebind. This replaces the earlier recommended answer "the column widens"; pinned by unit test K12 | A fixed-size card stays predictable and never grows over other HUD parts | 4.4, 5 |
+| D20 | **A rebound key name too wide for its cell: shrink that label's text to fit** (open question (g)), **never below a readable minimum size, with the card the same size.** The minimum is a pixel size proportional to the screen height at the 1080p reference: **10 px at 1080p, i.e. about 6.7 UI px (`MIN_LABEL_PX_1080`; the 61a test author's proposal, CONFIRMED by the user on 2026-12-06)**. A label that would still not fit at the minimum is **clipped to its cell**. The card size does not change with a rebind. This replaces the earlier recommended answer "the column widens"; pinned by unit test K12 | A fixed-size card stays predictable and never grows over other HUD parts | 4.4, 5 |
 
 ### 3.2 Earlier decisions kept (not re-asked)
 
@@ -101,6 +101,12 @@ card up into the freed space.
 | C7 | The open card's click rect is the **card rect as drawn** (content + padding, `FSOLHudCardStats::Rect`), handed over **only while the card is open**; during the 0.2 s close fade, clicks pass through | The state, not the fade, decides; no click lands on a card that is going away |
 | C8 | **Precedence:** a press is tested against the key icon first, then the open card, then the overlay icons. While the cursor is on the key icon (with slack) or inside the open card, no overlay icon is hovered | A click inside the card must not open a radial on an icon under it |
 | C9 | A new smoke flag **`-SOLSmokeKeyMenu`** (`SOL::CommandLine::SMOKE_KEY_MENU`, started by the pawn like the other smokes, `UI/SOLKeyMenuSmoke.cpp`) with the window size limit lifted (as the zoom HUD smoke `-SOLSmokeTargetZoom -SOLZoomHud`) for the four sizes in one run | The interaction smoke runs at one size; this one needs four |
+| C10 | A clipped key text is anchored at its cell's **left edge**, otherwise centred in the cap (61a test author) | A clipped text must show its start, not its middle |
+| C11 | `KeyFontPx` is the **native pixel height of the key text font** (`FSOLKeyMenuWidths::KeyFontPx`, UI px at s = 1); it decides when clipping starts: floor = min(1, (`MIN_LABEL_PX_1080` x 720 / `MIN_LABEL_REFERENCE_HEIGHT_PX`) / `KeyFontPx`) (1 for a font height that is not finite and > 0), fit = text <= cell ? 1 : cell / text, Scale = max(fit, floor), clipped = fit < floor (61a test author) | One native-unit rule, the UI scale cancels |
+| C12 | A font already below the minimum is **never enlarged**, only clipped (floor capped at 1) (61a test author) | The minimum is a floor for shrinking, not a target size |
+| C13 | A **card hit includes the rect's edge** (`IsInCard`: inside or on the rect, as `IsInIconHit`); the "exclusive outside" wording of 4.5 / section 5 K7 means a point outside the rect misses (61a test author) | A press exactly on the edge is on the card, one pixel out is not |
+| C14 | The pure layer does **no pixel snapping**: every rect is the exact formula value (the HUD draws what it is given) (61a test author) | Keeps the formulas linear in s and testable to 1e-3 px |
+| C15 | The orbit row is sized by the **wider of its ON / OFF labels** (`LabelPx[ORBIT_ENTRY]`), so the card does not change size when the orbit lines toggle; the layout's orbit label cell uses the ON text (the table label) (61a test author) | A fixed-size card (the D20 principle) |
 
 ## 4. Design
 
@@ -154,11 +160,36 @@ text centred on the face; HUD Primary, the HUD glow (HUD layer). States:
 
 | State | Line intensity | Fill (`Box` prim, Primary) | Connector |
 |---|---|---|---|
-| Idle (also while not clickable) | `ICON_IDLE_INTENSITY` 0.7 | none | none |
+| Idle (also while not clickable and the card is closed: "not clickable" only removes the HOVER look) | `ICON_IDLE_INTENSITY` 0.7 | none | none |
 | Hover | 1.0 | `ICON_HOVER_FILL` (faint, proposed 0.12) | none |
 | Open | 1.0 | `ICON_OPEN_FILL` (brighter, proposed 0.25) | a `CONNECTOR_PX` 3 s line from the icon's bottom centre down into the 6 s gap |
 
-Hover while open shows the open look. Shapes: at most 18 per icon plus one text line (bound tested, K9).
+Hover while open shows the open look. "Not clickable" (D15: steering with a hidden cursor, free look) means only that
+the icon gets no HOVER look: it is still drawn, and its look still follows the open state. With the card open and the
+cursor hidden the icon therefore shows the OPEN look (the card is still drawn then and the connector links the two);
+with the card closed it shows idle. Shapes: 8 Line + 8 Arc outline primitives, 16 / 17 / 18 shapes replayed for idle
+/ hover / open, plus one text line (pinned, K9). The "?" is a `Text` primitive centred on the face: its A is the face
+centre (the icon centre moved up by `ICON_FACE_RAISE_PX` s), its B the alignment (0.5, 0.5) (a `Text` primitive's B is
+its alignment, (0, 0) = top-left as before), its `UiScale` the UI scale; the 61c Text paths honour that alignment.
+
+**61c traps found by the 61a review** (the 61c code part handles each and reports how):
+
+1. **The HUD and glossary replays have no path for this icon yet.** `ASOLFlightHud::ReplaySymbolPrims`
+   (`UI/SOLFlightHud.cpp` ~1175-1186) sends `Arc` primitives to `MenuArc`, which draws on the **menu** layer (the
+   Canvas fallback drops arcs), and a `Text` primitive hits the `ensureMsgf` default. The HUD needs an arc path onto
+   the HUD layer and a Text path (or the caller draws the glyph itself). The glossary (`Menu/SOLHudSymbolView.cpp`
+   ~316-318 through `SOLHudSymbols::AddToBatch`, `UI/SOLHudSymbols.cpp` ~408) skips Text primitives, so the "?" needs
+   a Text path there too. The 4.8 shape counts are re-counted for whichever layer the arcs land on.
+2. **D20 clipping needs a clip rect per text item.** `FSOLHudTextItem` (`UI/SOLHudTextList.h`) has none, and nothing
+   in `UI/` calls a clip today. Add one and pass `KeyCells[i]` for every key text, always, not only when `bClipped`.
+3. **Measure with `FSlateFontMeasure`, not `Canvas->StrLen`** (4.4).
+4. **The face fill is a `Box`, replayed as a capsule** (`SOLHudShapeLayer` / `GlowBox`): a round blob rather than a
+   square at fill 0.12 / 0.25, while the Canvas fallback draws a square. The 61c look check decides; a true square
+   needs a `Panel` primitive, which `ReplaySymbolPrims` does not support.
+5. **The face corner radius is below the glossary floor.** `ICON_CORNER_PX - ICON_FACE_INSET_PX` = 1 UI px, below
+   `SOL::Help::GLOSSARY_MIN_FEATURE_PX` 2. In the glossary `HudSymbolsApplyFloor` grows arcs about their centres, so
+   the face's corner arcs stop meeting its lines. The 61c look check or the glossary builder handles it (tune
+   `ICON_FACE_INSET_PX` / `ICON_CORNER_PX`, or accept).
 
 ### 4.4 The key card (D5, D6, C3, C6)
 
@@ -201,15 +232,21 @@ A binding `BindingDisplayName` reports as unbound shows that text unchanged (the
 
 **Texts are cached.** `RebuildKeyHints` (on `OnKeyBindingsChanged`) calls `SOLKeyMenu::BuildEntryTexts(keys, out)`:
 24 key `FString`s, 24 labels, the two orbit labels; the HUD converts them once to `FText` (49 plus the title) and
-marks the widths dirty. The first `DrawHUD` after a rebuild measures each text once with `Canvas->StrLen` at the font's
-native size (49 calls, then never again until the next rebind); per frame the HUD only scales cached widths by s and
-picks one of the two orbit `FText`s by `AreOrbitLinesVisible()`. No string is built per frame.
+marks the widths dirty. The first `DrawHUD` after a rebuild measures the native widths once: **73 measurements** (24
+default key texts, the `FSOLKeyMenuWidths::DefaultKeyPx` that size the caps; 24 current key texts; 24 labels; the
+orbit row's second label, so `LabelPx[ORBIT_ENTRY]` is the wider of ON / OFF), then never again until the next
+rebind. The 24 default key widths and the 24 default label widths never change on a rebind, so measuring them once
+per HUD life cuts a rebind to 25 measurements (an option for 61c). **Measured as drawn (61a review):** with
+`FSlateFontMeasure` on the font's Slate info including the glow outline, as `Menu/SOLHudSymbolView.cpp` ~337-341
+records (`Canvas->StrLen` reads narrower than Slate draws, and Slate rounds a scaled font to whole pixel sizes), not
+with `Canvas->StrLen`. Per frame the HUD only scales cached widths by s and picks one of the two orbit `FText`s by
+`AreOrbitLinesVisible()`. No string is built per frame.
 
 **Layout** (`SOLKeyMenu::ComputeLayout`, pure, takes the measured native widths, so tests need no font). Column-major
 3 x 8. Per column: cap width = the column's widest key text + 2 `CAP_PAD_PX` (every cap in a column the same width,
 key text centred); column width = cap width + `CAP_LABEL_GAP_PX` + the column's widest label **at the default
-labels** (D20: the cell widths are the fixed default widths, a rebound key text never changes them; a label wider than
-its cell is shrunk, then clipped, see below). Content:
+labels** (D20: the cell widths are the fixed default widths, a rebound key text never changes them; a key text wider
+than its key cell is shrunk, then clipped, see below). Content:
 
 ```
 content.Min   = (HUD_MARGIN_PX s, icon.Max.Y + ICON_GAP_PX s + HUD_PANEL_PADDING_PX s)
@@ -222,9 +259,9 @@ card rect     = content grown by HUD_PANEL_PADDING_PX s         (DrawCard)
 
 At the default keys and the measured font this is the approved 461 x 173 UI px card at (8, B + 30)-(469, B + 203) s,
 i.e. about (8, 109)-(469, 282) s, or (8, 129)-(469, 302) s with the surface-lock line. A rebind to a longer key text
-does **not** change the card size (D20): the label whose text is wider than its cell is **shrunk** to fit, never below
-`MIN_LABEL_PX` (to be fixed by the 61a test author, default recommendation 10 px at 1080p = about 6.7 UI px, for the
-user to confirm in the first 61a report); a label still too wide at the minimum is clipped to its cell. The 461 x 173
+does **not** change the card size (D20): a key text wider than its key cell is **shrunk** to fit, never below
+`MIN_LABEL_PX_1080` (10 px at 1080p = about 6.7 UI px, confirmed by the user on 2026-12-06, D20); a key text still too
+wide at the minimum is clipped to its cell. The 461 x 173
 card, `TITLE_ROW_PX` 21 and content height 157 came from the approved mockup; if the mockup counted a line for the
 dropped "click ? to close" note (D16) they are **to be re-measured in 61a / 61e**, not recomputed here.
 
@@ -236,9 +273,10 @@ draw-in / draw-out over `OPEN_S` 0.2 s through the same `HudCardUpdate` anim as 
 "click ? to close" note is **not** drawn (D16), and no layout number includes it.
 
 **Wide key text (D20).** Shrink factor per cell = min(1, cell width / measured text width) applied to the cell's text
-scale, floored at `MIN_LABEL_PX / native font px` (the floor in screen pixels is proportional to the viewport height,
-10 px at the 1080p reference = about 6.7 UI px, recommendation to be confirmed by the user in the first 61a report).
-At the floor a still-wider text is clipped to the cell rect. The card rect never changes.
+scale, floored at (`MIN_LABEL_PX_1080` x 720 / `MIN_LABEL_REFERENCE_HEIGHT_PX` 1080) / native font px, never above 1
+(C11; the floor in screen pixels is proportional to the viewport height, 10 px at the 1080p reference = about 6.7 UI
+px, confirmed by the user on 2026-12-06). At the floor a still-wider key text is clipped to its key cell. The card
+rect never changes.
 
 ### 4.5 Click and hover path (D4, C1, C7, C8)
 
@@ -249,10 +287,11 @@ Per frame:
 
 1. `ASOLFlightHud::DrawHUD` start: `Interaction->ClearKeyMenuRects()` (with `ClearIconHits`).
 2. `DrawInfoBlock` (flight branch) draws the icon at `IconRect(dateCardRect, s)` in the look of
-   `Interaction->IsKeyMenuIconHovered()` and `mIsKeyMenuOpen`; the card is drawn when its anim is visible; then
-   `Interaction->SetKeyMenuRects({icon, mIsKeyMenuOpen ? cardRect : invalid, s})`. Not called when the icon is not
-   drawn (the flight HUD's own hide rules: menus, warp, "Show flight HUD" off, early return, **and the jump map open**,
-   D18), so nothing stale can be clicked. `mIsKeyMenuOpen` is untouched while hidden, so the card is back as left.
+   `Interaction->IsKeyMenuIconHovered()` and `mKeyMenuState.IsOpen()`; the card is drawn when its anim is visible;
+   then `Interaction->SetKeyMenuRects({icon, mKeyMenuState.IsOpen() ? cardRect : invalid, s})`. Not called when the
+   icon is not drawn (the flight HUD's own hide rules: menus, warp, "Show flight HUD" off, early return, **and the
+   jump map open**, D18), so nothing stale can be clicked. `mKeyMenuState` is untouched while hidden, so the card is
+   back as left.
 3. Pawn tick, `UpdateFlightCursor` -> `Interaction->UpdateHover(cursor, bFree)`: `mKeyIconHovered = bFree && !radial
    open && hit(icon grown by slack)`; `mKeyCardHovered = bFree && !radial open && Card contains cursor`; if either,
    no overlay icon is hovered (C8).
@@ -262,7 +301,9 @@ Per frame:
    the cursor; else `None`). `Icon`: `SendHudCommand(ESOLHudCommand::ToggleKeyMenu)`, `mIsFireHeld = false`,
    return. `Card`: `mIsFireHeld = false`, return. `None`: the existing radial / fire path. The release of a consumed
    press finds no radial open, so `ReleasePrimary` returns false and the trigger stays released.
-5. `ASOLFlightHud::HandleHudCommand(ToggleKeyMenu)`: `mIsKeyMenuOpen = !mIsKeyMenuOpen` (the anim follows next draw).
+5. `ASOLFlightHud::HandleHudCommand(ToggleKeyMenu)`: `mKeyMenuState.Toggle()` (the anim follows next draw). The HUD
+   holds the tested pure type `FSOLKeyMenuState mKeyMenuState` (`UI/SOLKeyMenu.h`, closed at construction; `Toggle` /
+   `IsOpen`, test K10) as the member, not a raw bool, so the type the tests cover is the one in use.
    **Sound (D19):** when the toggle opens the card, the HUD plays the existing open cue,
    `HoloMenu->PlayCue(ESOLHoloCue::Open, mCardNowS)`, from the key card's `HudCardUpdate` open report, the same
    pattern as `DrawInfoCard` (`SOLFlightHud.cpp` ~3379-3383). No cue on close, hover or a restore after the map.
@@ -315,7 +356,7 @@ constants table (~45) and Z9 (~294-307); SDD 56 3.1 D1 note, 4.2 text, formula c
 GMeter), TARGET card 3, info card 5, radial menu 13 (title, reason, 11 items) = **31**; the open key card adds
 **49** (48 entries + title) = **80 of 80, zero headroom**, and #56 part 56h's zoom readouts (planned on the panel) would
 push it over, dropping lines silently except for the dropped count. **Settled by C4:** `MENU_LAYER_MAX_TEXTS` = 128
-(reserved once, about 6 KB; 47 lines of headroom). The smoke asserts zero dropped menu-layer texts and shapes with the
+(reserved once, about 6 KB; 128 - 80 = 48 lines of headroom). The smoke asserts zero dropped menu-layer texts and shapes with the
 radial, the info card, the TARGET card and the key card all open.
 
 **Glow text, HUD layer** (`HUD_MAX_TEXTS` 80): the hint line's slot is freed, the icon's "?" takes one: net zero.
@@ -325,7 +366,8 @@ adds 10 (frame) + 96 (24 keycaps x 4 lines) + 1 (separator) = 107. The smoke rec
 count with everything open and fails above 448 (one eighth headroom); if it binds, the keycaps become one faint box
 each (24 shapes).
 
-**Shapes, HUD layer** (`HUD_MAX_SHAPES` 4096): the icon adds at most 18.
+**Shapes, HUD layer** (`HUD_MAX_SHAPES` 4096): the icon adds 16 / 17 / 18 (idle / hover / open), if its arcs land
+on the HUD layer (61c trap 1, 4.3; otherwise its 8 arcs count on the menu layer).
 
 **Backings** (`HUD_MAX_PANELS` 32, per layer): the card adds one on the menu layer.
 
@@ -344,8 +386,8 @@ New namespace `SOL::KeyMenu` (UI px at the 720 px canvas, x s): `ICON_SIZE_PX` 1
 `ICON_IDLE_INTENSITY` 0.7, `ICON_HOVER_FILL` 0.12 (proposed), `ICON_OPEN_FILL` 0.25 (proposed), `CONNECTOR_PX` 3,
 `COLUMNS` 3, `ROWS` 8, `ENTRY_COUNT` 24 (= `COLUMNS x ROWS`, static_assert against the table), `TITLE_ROW_PX` 21,
 `ROW_PX` 17, `CAP_HEIGHT_PX` 14, `CAP_PAD_PX` 4, `CAP_LABEL_GAP_PX` 5, `COLUMN_GAP_PX` 12, `CAP_INTENSITY` 0.35
-(proposed), `MIN_LABEL_PX_1080` 10 (D20, 10 px at 1080p = 6.7 UI px, recommendation, fixed by the 61a test author and
-confirmed by the user). `ORBIT_ENTRY` 19. Changed: `SOL::Interact::INFO_CARD_TOP_PX` 75, `SOL::TargetZoom::PANEL_GAP_PX` 16. New:
+(proposed), `MIN_LABEL_PX_1080` 10 (D20, 10 px at 1080p = 6.7 UI px, proposed by the 61a test author, confirmed by the user on
+2026-12-06) with `MIN_LABEL_REFERENCE_HEIGHT_PX` 1080. `ORBIT_ENTRY` 19. Changed: `SOL::Interact::INFO_CARD_TOP_PX` 75, `SOL::TargetZoom::PANEL_GAP_PX` 16. New:
 `SOL::HoloMenu::MENU_LAYER_MAX_TEXTS` 128. "Proposed" values are tuned in the 61c look check against the mockup and
 reported. Reused: `HUD_MARGIN_PX`, `HUD_PANEL_PADDING_PX`, `SOL::Interact::ICON_HIT_SLACK_PX`.
 
@@ -367,16 +409,27 @@ section (no implementation shown). Supported sizes: 1280x720, 1920x1080, 2560x14
 | K6 | `CardRect` | Card content origin (16 s, icon bottom + 14 s), rect top = icon bottom + 6 s; the card's left rect edge 8 s; at the four sizes the open card does not intersect the speed card rect (8 s, H - 174 s)-(264 s, H - 9 s) and the icon does not intersect the date card rect |
 | K7 | `HitTest` | Icon hit = the icon grown by 6 s: inside, on the edge, 1 px outside the slack; card hit = its rect, exclusive outside; invalid rects never hit; NaN cursor never hits |
 | K8 | `ClassifyPress` | `Icon` only when the icon was hovered at the last update; icon wins over the card; `Card` only with a valid (open) card rect; `None` otherwise; a press in the slack ring between icon and card is `Icon` |
-| K9 | `IconLook` | Idle 0.7 / no fill / no connector; hover 1.0 / hover fill; open 1.0 / open fill / connector (hover while open = open); the symbol builder adds at most 18 shapes and one text |
+| K9 | `IconLook` | Idle 0.7 / no fill / no connector; hover 1.0 / hover fill; open 1.0 / open fill / connector (hover while open = open); the symbol builder adds 8 Line + 8 Arc outline primitives (outer arcs `ICON_CORNER_PX` s, face arcs `ICON_CORNER_PX - ICON_FACE_INSET_PX` s), 16 / 17 / 18 shapes (idle / hover / open) and one "?" text centred on the face (B = (0.5, 0.5), `UiScale` = s); an invalid scale or top-left appends nothing |
 | K10 | `ToggleState` | Default closed; one toggle opens, two close; no other input changes it |
 | K11 | `Constants` | Every `SOL::KeyMenu` value of 4.10 by name, `MENU_LAYER_MAX_TEXTS` >= 31 + 49 + 16 (the 4.8 sum with headroom), the wide-label minimum of D20 |
-| K12 | `WideLabelShrinks` | D20: a label wider than its cell is drawn shrunk so it fits, the shrink never goes below `MIN_LABEL_PX` (10 px at 1080p = about 6.7 UI px, proportional to the viewport height at the six heights), a label that fits is unscaled (factor 1), a label that still does not fit at the minimum is clipped to the cell rect, and the card rect, every cell rect and every other label are identical to the default-label layout (card size unchanged) |
+| K12 | `WideLabelShrinks` | D20: a key text wider than its key cell is drawn shrunk so it fits, the shrink never goes below `MIN_LABEL_PX_1080` (10 px at 1080p = about 6.7 UI px, confirmed, proportional to the viewport height at the six heights), a key text that fits is unscaled (factor 1), one that still does not fit at the minimum is clipped to its key cell, the exact boundary fit == floor is not clipped, and the card rect, every cell rect and every other key are identical to the default layout (card size unchanged) |
+
+**As written by the 61a test author.** The exact signatures, the extra types and the constants are in the contract block
+at the top of `Source/SOLTest/Tests/KeyMenuTest.cpp` (it is the contract the implementation follows). Additions beyond
+4.10: `MIN_LABEL_REFERENCE_HEIGHT_PX` 1080; the `KEY_MENU_*` texts (`KEY_MENU_ENTRIES`, `KEY_MENU_TITLE`,
+`KEY_MENU_ORBITS_ON`, `KEY_MENU_ORBITS_OFF`) and `KEY_MENU_MAX_BINDINGS` 4 in `SOLMenuText.h`; `IsInIconHit` and
+`IsInCard` (the two hit tests `ClassifyPress` is built from); `ESOLKeyMenuIconState` (Idle, Hover, Open);
+`FitTextToCell(textWidthPx, cellWidthPx, nativeFontPx)` with no UI-scale parameter (the scale cancels);
+`ComputeLayout` taking both the default and the current key widths (`FSOLKeyMenuWidths::DefaultKeyPx` size the caps,
+`KeyPx` are the drawn texts), which keeps the card fixed under D20, so the HUD measures 24 more texts on a rebuild: 73
+measurements once per rebind (`FSlateFontMeasure`, 4.4), not per frame. The provisional choices of the author are
+C10-C15 (3.3).
 
 Not unit cases, on purpose: the default card size (461 x 173 UI px) depends on the real font, so `-SOLSmokeKeyMenu`
 checks it within 1 UI px; the info card constant (`INFO_CARD_TOP_PX` 75, the 8 s relation to the TARGET card) is pinned
 by the updated `SOLTest.TargetZoomHud.PanelClearance` rows in the commit that moves the card (D8). K4 and K12 encode decision D20
-(fixed card, shrink then clip), answered on 2026-12-06; the 61a test author fixes `MIN_LABEL_PX` from this SDD (default
-recommendation 10 px at 1080p, about 6.7 UI px) and states it in the first 61a report for the user to confirm.
+(fixed card, shrink then clip), answered on 2026-12-06; the minimum `MIN_LABEL_PX_1080` 10 px at 1080p (about 6.7 UI
+px) was proposed by the 61a test author and confirmed by the user on 2026-12-06.
 `HudFormatTest` `KeyHints` is deleted with `FormatFlightKeyHints`; its rebind coverage moves to K3.
 
 ## 6. Module edges and files
@@ -386,7 +439,9 @@ New: `UI/SOLKeyMenu.{h,cpp}` (pure), `UI/SOLKeyMenuSmoke.{h,cpp}` (C9), `Tests/K
 (`ESOLHudCard::KeyMenu`), `HudEvents/SOLHudBus.h` (`ToggleKeyMenu`), `Interaction/SOLInteractionSubsystem.{h,cpp}`
 (rects, hover, `ClassifyKeyMenuPress`), `Ship/SOLShipPawn.cpp` (`HandleFire`), `Menu/SOLMenuText.h` (entry table,
 glossary rows, deleted hint formats), `Menu/SOLGlossary.cpp`, `SOLConstants.h`, the #56 files of 4.7, the tests and
-smokes of 9. **No new module edge:** UI -> Interaction, Interaction -> UI (`SOLOverlayIcons.h`, `SOLHudFormat.h`),
+smokes of 9. Added by the 61a review (the 61c traps of 4.3): `UI/SOLHudTextList.{h,cpp}` (a clip rect per
+`FSOLHudTextItem`), `UI/SOLHudShapeLayer.{h,cpp}` (the icon's arcs on the HUD layer, the face fill's shape),
+`Menu/SOLHudSymbolView.cpp` (a Text path for the glossary "?"). **No new module edge:** UI -> Interaction, Interaction -> UI (`SOLOverlayIcons.h`, `SOLHudFormat.h`),
 Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do not include each other.
 
 ## 7. Performance
@@ -398,7 +453,8 @@ Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do 
   median); closed vs the old hint line within noise.
 - **GPU:** 49 extra glow-text runs and about 107 quads on the menu layer while open. Proposed gate: HUD + menu layer
   open minus closed <= 0.05 ms at 1920x1080; 3840x2160 and the XR-4 one-eye figure recorded only (VR deferred).
-- **Rebind:** `BuildEntryTexts` and 49 `StrLen` calls once per binding change (off the hot path).
+- **Rebind:** `BuildEntryTexts` and 73 width measurements (`FSlateFontMeasure`, 4.4) once per binding change (off the
+  hot path); 25 if the default key and label widths are measured once per HUD life (61c option).
 
 ## 8. Risks
 
@@ -443,7 +499,7 @@ Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do 
   zero overlap of the icon with the date card and of the open card with the speed card; the steering-ring crossing,
   the top-centre block and controls-notice overlaps reported in px (D17, measured and reported, no dodge);
   the card size re-measured against the real font (D16: mockup figures, no "click ? to close" line);
-  a rebound wide key text shrinks its label within the fixed card (D20); the open cue requested exactly once per open
+  a rebound wide key text shrinks within its key cell and the fixed card (D20); the open cue requested exactly once per open
   and not on close, hover or the return from the map (D19: `GetCueRequestCount(ESOLHoloCue::Open)` before and after
   each step); the info card rect 8 UI px (within 1 px) under the
   TARGET card rect; zero dropped texts and shapes with radial, info, TARGET and key card open, with the menu layer's
@@ -457,7 +513,7 @@ Ship -> Interaction, Ship -> HudEvents all exist. The pawn and the HUD still do 
 
 ## 10. Persistence
 
-None. `mIsKeyMenuOpen` and the cached texts are plain members of the HUD actor (closed at construction, D7), the rects
+None. `mKeyMenuState` (`FSOLKeyMenuState`) and the cached texts are plain members of the HUD actor (closed at construction, D7), the rects
 live in the interaction subsystem for one frame. No settings field, no save field, no key binding:
 `SAVE_VERSION` 13, `KEY_BINDING_LAYOUT_VERSION` 10. A part that finds it needs a saved value stops and reports.
 
@@ -509,3 +565,16 @@ are decisions D14-D20 in section 3.1; the 17 screenshots of (a) are `37-hud-glow
   included the dropped "click ? to close" line (461 x 173, 21, 157) are marked "to be re-measured in 61a / 61e".
   `MIN_LABEL_PX` (default recommendation 10 px at 1080p = about 6.7 UI px) awaits the user's confirmation in the first
   61a report.
+- 2026-12-06: the user confirmed `MIN_LABEL_PX_1080` = 10 (D20); the "recommendation / to be confirmed" wording is
+  removed from 3.1, 4.4, 4.10, 5.
+- 2026-12-06 (61a): the test author's `KeyMenuTest.cpp` exists, stubs built, red run recorded. Section 5 gains the
+  "As written by the 61a test author" paragraph, 3.3 gains C10-C15, D15 / 4.3 clarified ("not clickable" = no hover
+  look only), the menu layer headroom is 128 - 80 = 48 lines (was written 47).
+- 2026-12-06 (61a, review fixes): implementation green (`SOLTest.KeyMenu` 12/12, full suite 2303/2303), fresh
+  adversarial review done with no blocker, its fixes applied. 4.3: the icon's primitives and shape counts pinned
+  (8 Line + 8 Arc, 16 / 17 / 18), a `Text` primitive's B is its alignment and the "?" is centre-aligned, the five 61c
+  traps added; 4.4: the D20 floor formula corrected to (`MIN_LABEL_PX_1080` x 720 / 1080) / native font px (C11), the
+  key text no longer called a "label", the measurement is `FSlateFontMeasure` with 73 measurements per rebind (25 with
+  the default widths measured once per HUD life, a 61c option); 4.5 / 10: the HUD holds `FSOLKeyMenuState` instead of
+  a raw bool; 4.8, 5 (K9), 6 and 7 updated to match. After the fixes: `SOLTest.KeyMenu` 12/12, full suite
+  2303/2303.

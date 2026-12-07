@@ -1273,6 +1273,37 @@ namespace SOL
     namespace HoloMenu
     {
         inline constexpr int32 FRAME_MAX_TABS = Overlay::MAX_PROFILES;    // Tab markers one frame can hold
+        inline constexpr int32 MENU_LAYER_MAX_TEXTS = 128;                // Texts one menu layer can hold (SDD 61 4.8)
+    }
+
+    // HUD key menu (issue #61, SDD 61 4.10): the keycap icon under the date card and the card it opens. Pixel sizes
+    // are at a 720 px canvas (x UI scale); values marked proposed are tuned in part 61c
+    namespace KeyMenu
+    {
+        inline constexpr float ICON_SIZE_PX = 18.0f;                      // Icon side
+        inline constexpr float ICON_GAP_PX = 6.0f;                        // Date card to icon, icon to card
+        inline constexpr float ICON_CORNER_PX = 4.0f;                     // Proposed: keycap corner radius
+        inline constexpr float ICON_FACE_INSET_PX = 3.0f;                 // Proposed: keycap face inset
+        inline constexpr float ICON_FACE_RAISE_PX = 1.0f;                 // Proposed: face raised above the base
+        inline constexpr float ICON_IDLE_INTENSITY = 0.7f;                // Idle line glow
+        inline constexpr float ICON_HOVER_FILL = 0.12f;                   // Proposed: hover fill glow
+        inline constexpr float ICON_OPEN_FILL = 0.25f;                    // Proposed: open fill glow
+        inline constexpr float CONNECTOR_PX = 3.0f;                       // Open icon to card link
+        inline constexpr int32 COLUMNS = 3;                               // Card columns
+        inline constexpr int32 ROWS = 8;                                  // Card rows
+        inline constexpr int32 ENTRY_COUNT = COLUMNS * ROWS;              // 24 entries
+        inline constexpr int32 ORBIT_ENTRY = 19;                          // The ToggleOrbitLines row
+        inline constexpr float TITLE_ROW_PX = 21.0f;                      // Title row height
+        inline constexpr float ROW_PX = 17.0f;                            // Entry row height
+        inline constexpr float CAP_HEIGHT_PX = 14.0f;                     // Keycap outline height
+        inline constexpr float CAP_PAD_PX = 4.0f;                         // Keycap padding left and right of its text
+        inline constexpr float CAP_LABEL_GAP_PX = 5.0f;                   // Keycap to action label
+        inline constexpr float COLUMN_GAP_PX = 12.0f;                     // Between columns
+        inline constexpr float CAP_INTENSITY = 0.35f;                     // Proposed: keycap outline glow
+        inline constexpr float MIN_LABEL_PX_1080 = 10.0f;                 // D20: smallest key text, screen px at a 1080
+                                                                          // px high viewport (proportional to height)
+        inline constexpr float MIN_LABEL_REFERENCE_HEIGHT_PX = 1080.0f;   // The viewport height MIN_LABEL_PX_1080 is
+                                                                          // given at
     }
 
     // Interaction menus (SDD 22 section 2.4): the radial menu on flight icons, the map's list menu, the action table.

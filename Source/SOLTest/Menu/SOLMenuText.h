@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "SOLConstants.h"
+
 #include "CoreMinimal.h"
 
 // Every fixed player-facing string of the main and pause menus (SDD 8, 8c), kept in one place. Values computed from
@@ -461,6 +463,59 @@ namespace SOLMenuText
         { TEXT("F1"), TEXT("Menu") },
         { TEXT("F2"), TEXT("Stats") },
     };
+
+    // (61a) The HUD key menu (SDD 61 4.4): the most bindings one entry shows
+    inline constexpr int32 KEY_MENU_MAX_BINDINGS = 4;
+
+    // One entry of the HUD key menu: its bindings (SOLKeyBindings::FBindingDef Id, in order, unused slots nullptr), the
+    // separator joining their key texts (TEXT("") for one) and the action label (ORBIT_ENTRY: the "orbits ON" text)
+    struct FKeyMenuEntry
+    {
+        const TCHAR* BindingIds[KEY_MENU_MAX_BINDINGS];
+        int32 BindingCount;
+        const TCHAR* Separator;
+        const TCHAR* Label;
+    };
+
+    // The 24 entries of the key menu, column-major (entries 0-7 column 1, 8-15 column 2, 16-23 column 3)
+    inline constexpr FKeyMenuEntry KEY_MENU_ENTRIES[] =
+    {
+        { { TEXT("SteerHold"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("steer (hold)") },
+        { { TEXT("Boost"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("boost") },
+        { { TEXT("ToggleAssist"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("assist") },
+        { { TEXT("StopSpin"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("stop spin") },
+        { { TEXT("FreeLook"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("free look") },
+        { { TEXT("RecenterStick"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("recenter") },
+        { { TEXT("SpeedPanel"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("speed panel") },
+        { { TEXT("SurfaceLock"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("surface-lock") },
+        { { TEXT("SelectTarget"), TEXT("NextTarget"), TEXT("PreviousTarget"), TEXT("ClearTarget") }, 4, TEXT("/"),
+            TEXT("target") },
+        { { TEXT("MatchLock"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("match frame") },
+        { { TEXT("Fire"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("fire") },
+        { { TEXT("DropTarget"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("drop target") },
+        { { TEXT("WarpDown"), TEXT("WarpUp"), nullptr, nullptr }, 2, TEXT(" "), TEXT("warp") },
+        { { TEXT("WarpReset"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("warp 1x") },
+        { { TEXT("Resume"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("resume") },
+        { { TEXT("ToggleRouteOverlay"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("routes") },
+        { { TEXT("OpenMap"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("map") },
+        { { TEXT("OpenMapJump"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("jump map") },
+        { { TEXT("OverlayMaster"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("overlays") },
+        { { TEXT("ToggleOrbitLines"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("orbits ON") },
+        { { TEXT("OverlayMenu"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("overlay menu") },
+        { { TEXT("CycleOverlayProfile"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("profile") },
+        { { TEXT("RadarZoomIn"), TEXT("RadarZoomOut"), nullptr, nullptr }, 2, TEXT(" "), TEXT("radar zoom") },
+        { { TEXT("RadarAuto"), nullptr, nullptr, nullptr }, 1, TEXT(""), TEXT("radar auto") },
+    };
+    static_assert(UE_ARRAY_COUNT(KEY_MENU_ENTRIES) == SOL::KeyMenu::ENTRY_COUNT,
+        "KEY_MENU_ENTRIES: one row per key menu entry");
+
+    // The key menu's title, and the orbit entry's label while the orbit lines are on and off
+    inline constexpr const TCHAR* KEY_MENU_TITLE = TEXT("KEYS");
+    inline constexpr const TCHAR* KEY_MENU_ORBITS_ON = TEXT("orbits ON");
+    inline constexpr const TCHAR* KEY_MENU_ORBITS_OFF = TEXT("orbits OFF");
+
+    // The glyph on the HUD key menu icon's keycap face (SDD 61 4.3, C5)
+    inline constexpr const TCHAR* KEY_MENU_ICON_GLYPH = TEXT("?");
 
     // D38: a keyboard diagram legend used only when the layout legend (SOLKeyboardLayout) does not fit its key cap, by
     // engine key name (the numpad Enter mirror shares "Enter" with the main Enter, which fits and keeps its legend). At

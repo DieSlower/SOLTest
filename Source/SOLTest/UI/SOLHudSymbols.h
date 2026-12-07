@@ -11,6 +11,7 @@
 #include "Containers/StringView.h"
 #include "CoreMinimal.h"
 
+enum class ESOLKeyMenuIconState : uint8;
 enum class ESOLSteerIcon : uint8;
 struct FSOLHoloFrameOutput;
 struct FSOLHoloRadialSectorLook;
@@ -79,7 +80,9 @@ enum class ESOLHudPrimKind : uint8
                     // BuildCard, fully drawn in with its fill, no sweep; the palette's Strength)
     Frame,          // A hologram list frame, rect A (min) to B (max) at UiScale (SOLHoloFrameBuild::BuildFrame, the
                     // same still look as Card)
-    Text,           // A glow text sample at A (top-left): Text, drawn through the layer's text list, not the batch
+    Text,           // A glow text sample anchored at A: Text, drawn through the layer's text list, not the batch. B is
+                    // its alignment: (0, 0) = A is the top-left (the default), (0.5, 0.5) = A is the centre; UiScale
+                    // is the UI scale its font is drawn at
 };
 
 // The HUD palette role of a primitive (its colour comes from the palette at replay). A dim element is any role at
@@ -121,7 +124,8 @@ struct FSOLHudSymbolPrim
     float GapPx = 0.0f;             // DashedLine: the gap between dashes
     float Fill = 0.0f;
     float Intensity = 1.0f;         // The glow factor (SOL::HudPalette::DIM_INTENSITY for a dim element)
-    float UiScale = 1.0f;           // Card / Frame: the UI scale its padding and ticks are built at
+    float UiScale = 1.0f;           // Card / Frame: the UI scale its padding and ticks are built at; Text: its font's
+                                    // UI scale
     float ThicknessPx = 1.0f;       // Line: the Canvas width (its glow half width is LineHalfWidthPx of it); Ring: the
                                     // Canvas width
     int32 Segments = 0;             // Ring: the Canvas fallback's segment count
@@ -298,4 +302,12 @@ namespace SOLHudSymbols
     // then the inner and outer rim (2 or 3; 0 for a closed aperture)
     SOLTEST_API int32 AppendRadialSector(const FVector2f& centre, float scale, float midAngleRad,
         const FSOLHoloRadialSectorLook& sector, bool bHighlighted, FSOLHudSymbolPrims& out);
+
+    // Appends (no reset) the HUD key menu icon, a keycap, with its top-left at topLeft in a state: 8 Line + 8 Arc
+    // outline primitives (Primary, the state's line intensity), a Box fill when Hover or Open, the connector Line from
+    // the icon's bottom centre when Open, and one "?" Text centred on the keycap face (B = (0.5, 0.5), UiScale =
+    // uiScale); returns the primitives appended (SDD 61 4.3, 16 / 17 / 18 shapes replayed; 0 and nothing appended for
+    // a uiScale that is not finite and > 0 or a non-finite topLeft)
+    SOLTEST_API int32 AppendKeyMenuIcon(const FVector2D& topLeft, float uiScale, ESOLKeyMenuIconState state,
+        FSOLHudSymbolPrims& out);
 }
