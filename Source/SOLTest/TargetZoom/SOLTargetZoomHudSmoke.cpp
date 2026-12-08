@@ -84,11 +84,11 @@ namespace
         double MinY;
         double SidePx;
     };
-    const FZoomHudTableRow ZOOMHUD_TABLE[] = { { 1280, 720, 1054.0, 230.0, 210.0 },
-        { 1920, 1080, 1581.0, 345.0, 315.0 }, { 2560, 1440, 2108.0, 459.0, 420.0 },
-        { 3840, 2160, 3162.0, 689.0, 630.0 }, { 1600, 900, 1317.0, 287.0, 263.0 } };
-    constexpr double ZOOMHUD_MIN_INFO_CLEARANCE_UI_PX = 2.0;   // Layout: the info card's floor (part 56g-2b, gap 14;
-                                                               // at 75 since #61, D8, it clears by 46+ s)
+    const FZoomHudTableRow ZOOMHUD_TABLE[] = { { 1280, 720, 1054.0, 228.0, 210.0 },
+        { 1920, 1080, 1581.0, 342.0, 315.0 }, { 2560, 1440, 2108.0, 455.0, 420.0 },
+        { 3840, 2160, 3162.0, 683.0, 630.0 }, { 1600, 900, 1317.0, 285.0, 263.0 } };
+    constexpr double ZOOMHUD_MIN_INFO_CLEARANCE_UI_PX = 2.0;   // Layout: the info card's floor (part 56g-2b; at 75
+                                                               // since #61, D8, with gap 16, D9, it clears by 46+ s)
     constexpr double ZOOMHUD_INFO_UNDER_TARGET_UI_PX = 8.0;    // Layout: info rect top under the TARGET rect (SDD 61
                                                                // D8)
     constexpr double ZOOMHUD_INFO_UNDER_TARGET_TOL_PX = 1.0;   // ... within this many device px

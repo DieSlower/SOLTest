@@ -1182,10 +1182,11 @@ bool FSOLTargetZoomPanelLayoutTest::RunTest(const FString& /*parameters*/)
     }
 
     // Panel rectangles at the automatic UI scale (height / 720, SDD 8 Amendment 4, as the HUD computes it): the radar's
-    // avoid box top at H - 266.5 s less the 14 s gap (SDD 56 4.2, part 56g-2b), so unsnapped (W - 226 s, H - 490.5 s)-
-    // (W - 16 s, H - 280.5 s); every edge on a whole device pixel with the side floor(210 s + 0.5) (the full-quality
-    // capture side): the right edge rounds left, the top (from the unrounded side) rounds down the screen. Rows at 540,
-    // 900 and 1050 have a side with a .5 / .25 fraction (157.5 -> 158, 262.5 -> 263, 306.25 -> 306)
+    // avoid box top at H - 266.5 s less the 16 s gap (SDD 56 4.2, back to 16 under #61 part 61d), so unsnapped
+    // (W - 226 s, H - 492.5 s)-(W - 16 s, H - 282.5 s); every edge on a whole device pixel with the side
+    // floor(210 s + 0.5) (the full-quality capture side): the right edge rounds left, the top (from the unrounded
+    // side) rounds down the screen. Rows at 540, 900 and 1050 have a side with a .5 / .25 fraction (157.5 -> 158,
+    // 262.5 -> 263, 306.25 -> 306)
     struct FSOLTZoomRectRow
     {
         double WidthPx;
@@ -1196,14 +1197,14 @@ bool FSOLTargetZoomPanelLayoutTest::RunTest(const FString& /*parameters*/)
         double MaxY;
     };
     const FSOLTZoomRectRow rects[] = {
-        {1280.0, 720.0, 1054.0, 230.0, 1264.0, 440.0},
-        {1920.0, 1080.0, 1581.0, 345.0, 1896.0, 660.0},
-        {2560.0, 1440.0, 2108.0, 459.0, 2528.0, 879.0},
-        {3840.0, 2160.0, 3162.0, 689.0, 3792.0, 1319.0},
-        {1440.0, 1080.0, 1101.0, 345.0, 1416.0, 660.0},
-        {960.0, 540.0, 790.0, 173.0, 948.0, 331.0},
-        {1600.0, 900.0, 1317.0, 287.0, 1580.0, 550.0},
-        {1680.0, 1050.0, 1350.0, 335.0, 1656.0, 641.0},
+        {1280.0, 720.0, 1054.0, 228.0, 1264.0, 438.0},
+        {1920.0, 1080.0, 1581.0, 342.0, 1896.0, 657.0},
+        {2560.0, 1440.0, 2108.0, 455.0, 2528.0, 875.0},
+        {3840.0, 2160.0, 3162.0, 683.0, 3792.0, 1313.0},
+        {1440.0, 1080.0, 1101.0, 342.0, 1416.0, 657.0},
+        {960.0, 540.0, 790.0, 171.0, 948.0, 329.0},
+        {1600.0, 900.0, 1317.0, 285.0, 1580.0, 548.0},
+        {1680.0, 1050.0, 1350.0, 332.0, 1656.0, 638.0},
     };
     for (const FSOLTZoomRectRow& row : rects)
     {
@@ -1548,7 +1549,7 @@ bool FSOLTargetZoomConstantsTest::RunTest(const FString& /*parameters*/)
     TZoomExpectExact(*this, TEXT("STAR_MAX_MAGNIFICATION"),
         static_cast<double>(SOL::TargetZoom::STAR_MAX_MAGNIFICATION), 2.0);
     TestEqual(TEXT("MAX_OCCLUDERS"), static_cast<int32>(SOL::TargetZoom::MAX_OCCLUDERS), 4);
-    TZoomExpectExact(*this, TEXT("PANEL_GAP_PX"), static_cast<double>(SOL::TargetZoom::PANEL_GAP_PX), 14.0);
+    TZoomExpectExact(*this, TEXT("PANEL_GAP_PX"), static_cast<double>(SOL::TargetZoom::PANEL_GAP_PX), 16.0);
     TZoomExpectExact(*this, TEXT("HUD_MARGIN_PX"), static_cast<double>(SOL::HudGeometry::HUD_MARGIN_PX), 16.0);
     TestEqual(TEXT("CAPTURE_MIN_SIDE_PX"), static_cast<int32>(SOL::TargetZoom::CAPTURE_MIN_SIDE_PX), 32);
     TestEqual(TEXT("TARGET_ZOOM_CVAR"), FString(SOL::TargetZoom::TARGET_ZOOM_CVAR), FString(TEXT("sol.TargetZoom")));

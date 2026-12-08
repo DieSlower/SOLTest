@@ -3654,7 +3654,7 @@ namespace SOL
                                                                         // limit of the panel material's inputs)
         inline constexpr double MAX_TARGET_FRACTION = 1.0e6;            // Target diameter over the panel side when the
                                                                         // eye is inside or at the target (covers it)
-        inline constexpr double PANEL_GAP_PX = 14.0;                    // Gap from the panel down to the radar's
+        inline constexpr double PANEL_GAP_PX = 16.0;                    // Gap from the panel down to the radar's
                                                                         // avoid box (x the UI scale; the snap takes
                                                                         // up to 1.5 px off or adds 0.5 px)
         inline constexpr double PANEL_SNAP_TOLERANCE_PX = 1.0e-3;       // A panel corner this close to a whole pixel

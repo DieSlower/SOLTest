@@ -391,6 +391,10 @@ constants table (~45) and Z9 (~294-307); SDD 56 3.1 D1 note, 4.2 text, formula c
 (part 56g-2b)"; plan 56 (56g-2b notes, a new dated note). SDD 56 and plan 56 each get a dated line "gap returned to
 16 under #61 (SDD 61 D9)"; this SDD links back.
 
+As built (61d): confirmed by SOLTest.TargetZoom.PanelLayout (all rows as the table above, plus 1440x1080 (1101, 342)-(1416,
+657), 960x540 (790, 171)-(948, 329) and 1680x1050 (1350, 332)-(1656, 638)) and SOLTest.TargetZoomHud.PanelClearance
+(46 / 69 / 91 / 137 px, TARGET floor 152.5 s).
+
 ### 4.8 Budgets (D12 risk settled)
 
 **Glow text, menu layer** (its own `FSOLHudTextList`, 80 today). Lines added per frame, worst case, counted from the

@@ -42,7 +42,7 @@ fractions, 1e-6 absolute on pixel values, exact on strings, integers and flags, 
 | `SOL::TargetZoom::MAX_OCCLUDERS` | 4 (hard limit) | SDD 56 4.5.4 |
 | `SOL::TargetZoom::MAX_TARGET_FRACTION` | 1.0e6 | SDD 56 4.3, 56b review |
 | `SOL::HUD_DURATION_UNKNOWN_S` | 1.0e12 (moved from `SOLHudFormat.cpp`, shared) | SDD 56 4.8, 56b review |
-| `SOL::TargetZoom::PANEL_GAP_PX` | 14.0 (16 until part 56g-2b) | SDD 56 4.2, Q2 |
+| `SOL::TargetZoom::PANEL_GAP_PX` | 16.0 (14 in 56g-2b review fixes, back to 16 under #61 part 61d, SDD 61 D9) | SDD 56 4.2, Q2 |
 | `SOL::HudGeometry::HUD_MARGIN_PX` | 16.0 (moved from `SOLFlightHud.cpp`) | SDD 56 4.12 |
 | `SOL::TargetZoom::CAPTURE_MIN_SIDE_PX` | 32 | SDD 56 4.9 |
 | `SOL::TargetZoom::CAPTURE_SCALE_BY_QUALITY[]` | {0.5, 0.75, 1.0, 1.0, 1.0} (5 entries, checked at compile time) | Q15 |
@@ -296,10 +296,12 @@ EdgeDistancePx + RadiusPx` (`gamma` the body centre's angle off the line of sigh
   `2 x SOL::HudGeometry::RADAR_RADIUS_PX x s`.
 - `PanelScreenSidePx` (part 56g-2b): the panel's on-screen side, `CaptureSidePx(PanelSidePx(s), 1)` =
   `floor(PanelSidePx(s) + 0.5)`, so the full-quality capture maps 1:1 onto the panel; 0 for a bad scale.
-- `PanelRect` (Min, Max), 1e-6 absolute (rewritten in part 56g-2b, the panel directly above the radar, gap 14, at s =
-  `UiScaleForHeight(H)` = H / 720): (1280, 720) (1054, 230)-(1264, 440); (1920, 1080) (1581, 345)-(1896, 660); (2560,
-  1440) (2108, 459)-(2528, 879); (3840, 2160) (3162, 689)-(3792, 1319); (1440, 1080) (1101, 345)-(1416, 660); (960,
-  540) (790, 173)-(948, 331); (1600, 900) (1317, 287)-(1580, 550); (1680, 1050) (1350, 335)-(1656, 641).
+- `PanelRect` (Min, Max), 1e-6 absolute (rewritten in part 56g-2b, the panel directly above the radar, gap 16 again
+  since 2026-12-07 under #61 part 61d, SDD 61 D9, at s = `UiScaleForHeight(H)` = H / 720): (1280, 720) (1054,
+  228)-(1264, 438); (1920, 1080) (1581, 342)-(1896, 657); (2560, 1440) (2108, 455)-(2528, 875); (3840, 2160) (3162,
+  683)-(3792, 1313); (1440, 1080) (1101, 342)-(1416, 657); (960, 540) (790, 171)-(948, 329); (1600, 900) (1317,
+  285)-(1580, 548); (1680, 1050) (1350, 332)-(1656, 638). (With gap 14 the tops were 230 / 345 / 459 / 689 / 345 / 173
+  / 287 / 335.)
 - Every valid rect is square with side `PanelScreenSidePx(s)` and all four edges on whole pixels. Its right edge is
   `floor(W - HUD_MARGIN_PX x s + 1e-3)` (on the radar's right edge, less under a pixel); its top is
   `ceil(RadarTop - PANEL_GAP_PX x s - PanelSidePx(s) - 1e-3)` with `RadarTop` the top of the radar's avoid box

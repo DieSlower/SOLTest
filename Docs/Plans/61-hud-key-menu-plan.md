@@ -248,6 +248,13 @@ Agent: `opus`, high.
 
 ## Notes
 
+- 2026-12-07 (61d, not committed): `PANEL_GAP_PX` 14 -> 16 with every pin of SDD 61 4.7 (`SOLConstants.h`,
+  `SOLTargetZoomMath.h` header comment unchanged in wording as it names the constant only, `TargetZoomTest.cpp`
+  `PanelLayout` rows and the constant pin, `TargetZoomHudTest.cpp` `PanelClearance`, the smoke's `ZOOMHUD_TABLE`; the
+  Layout step has floors only, no hard-coded clearances) and the docs of #56 (contract, SDD 4.2 / 4.11 / 4.12 / 13,
+  plan note). No disagreement with SDD 61 4.7. `SOLTest.TargetZoom` 48 / 48, full suite 2317 / 2317, zoom HUD smoke
+  results in the report of the 61d agent.
+
 - 2026-12-07 (61c review fixes, not committed): fresh adversarial review, no blocker. Fixed: (S1a) `STAT_SOL_HudKeyMenu`
   (`SOL_HudKeyMenu`, `STATGROUP_SOLHud`) around `DrawKeyMenu`; (S2) a shrunk key text (`KeyFit.Scale < 1`) is clipped
   too, to its key cell widened by the outline shift (`KeyTextClip(layout, entry, shift)`), K14 updated, the profile
@@ -406,7 +413,13 @@ Agent: `opus`, high.
   crops were sent once on 2026-12-07 and the user has not commented.
 - **Next step:**
   1. (done) 720 profile verdict resolved, 61c committed and pushed.
-  2. 61d (zoom panel gap back to 16, `sonnet` medium), then 61e (`-SOLSmokeKeyMenu`, opus high, with the instructions in
+  2. (done 2026-12-08) 61d: zoom panel gap back to 16 with every #56 pin; `SOLTest.TargetZoom` 48/48, full suite
+     2317/2317, zoom HUD smoke 49/49 at 720 / 1080 / 1440 / 2160 / 900; committed and pushed.
+  3. 61e (`-SOLSmokeKeyMenu`, opus high, with the instructions in the plan notes: asserted real-press checks, card width
+     judged per size against the width measured at that size), then 61f (whole-ticket review, 2-3 gallery shots, close).
+     The user raised the weekly pause point from 70% to **90%** on 2026-12-08 ("you can work this week to 90%"); the
+     current weekly window resets at 2026-12-08 10:00 UTC (epoch 1796724000), so the new window starts near 0%.
+  (the old step 2 text follows, kept for the 61e / 61f wording:) 61e (`-SOLSmokeKeyMenu`, opus high, with the instructions in
      the plan notes: asserted real-press checks, card width judged per size against the width measured at that size),
      then 61f (whole-ticket review, 2-3 gallery shots, close).
 - **Standing rules from this session:** tickets are created by Claude without asking (project rule added

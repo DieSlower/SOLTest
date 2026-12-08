@@ -6,7 +6,7 @@
 [`SDDs/56-target-zoom-overlay.md`](../SDDs/56-target-zoom-overlay.md). Test-first contract:
 [`56-target-zoom-overlay-contract.md`](56-target-zoom-overlay-contract.md).
 Status: **drafted 2026-12-02** from the user's D1-D8 (D3a / D4a amended the same day: minimum FOV 0.00001 degrees, FOV
-readout). **All open questions are resolved (SDD 56 section 12, 2026-12-02, user-approved)**: Q1 = NPC path built now with a smoke-only selection hook, Q2 = panel left of the radar bottom-aligned (moved directly above the radar, gap 14, in part 56g-2b), Q16 = the cost gates, Q5 = part 56j in scope, the rest as recommended. **Part 56c is a go / no-go gate: on a fail, STOP and report
+readout). **All open questions are resolved (SDD 56 section 12, 2026-12-02, user-approved)**: Q1 = NPC path built now with a smoke-only selection hook, Q2 = panel left of the radar bottom-aligned (moved directly above the radar in part 56g-2b, gap 14 then, 16 again since 2026-12-07 under #61), Q16 = the cost gates, Q5 = part 56j in scope, the rest as recommended. **Part 56c is a go / no-go gate: on a fail, STOP and report
 to the user; nothing after it is built.**
 **Persistence: none planned.** `SAVE_VERSION` 13 and `KEY_BINDING_LAYOUT_VERSION` 10 stay (D2: no key, no setting). A
 part that finds it needs a saved value stops and reports; a schema change needs the user's approval.
@@ -660,6 +660,16 @@ card overlaps, lower the gap by the fewest whole UI px for at least 2 UI px of c
   26 / 26, `-SOLSmokeInteract` 18 / 18, `-SOLSmokeLaneRoute` 24 / 24 (its Chase Down cases included). The runner reads
   each smoke's own final line (N == M > 0) and counts only `CHECK ... FAIL:` markers.
 - Remaining: the commit (main session).
+
+#### 2026-12-07: gap returned to 16 under #61 (SDD 61 D9, part 61d)
+
+- `PANEL_GAP_PX` 14 -> 16 once #61 part 61c moved the info card to 75 (the reason for 14 is gone). Unrounded top
+  `H - 492.5 s`; every pin above recomputed: `PanelLayout` rows (1054, 228)-(1264, 438); 1920 (1581, 342)-(1896, 657);
+  2560 (2108, 455)-(2528, 875); 3840 (3162, 683)-(3792, 1313); 1600 (1317, 285)-(1580, 548); 1440x1080 / 960x540 /
+  1680x1050 rows 342-657 / 171-329 / 332-638; `PanelClearance` info card 46 / 69 / 91 / 137 px, TARGET card floor
+  152.5 s, the 8 s pin and the 2 UI px floor kept; the smoke's `ZOOMHUD_TABLE` tops 228 / 342 / 455 / 683 / 285.
+  Contract constants table and Z9 and SDD 56 4.2 / 4.11 / 4.12 / 13 updated. The R1 / R2 text above is history at
+  gap 14.
 
 ### 56h: readouts
 
