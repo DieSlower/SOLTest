@@ -304,7 +304,19 @@ public:
 #if !UE_BUILD_SHIPPING
     // Opens or closes the key card as a ToggleKeyMenu command would (its open cue included), for the smokes
     void SetKeyMenuOpenForVerification(bool bOpen);
+
+    // Shows the one-time "controls changed" notice for its usual time, or ends it (the key menu smoke's overlap report,
+    // SDD 61 D17; a fresh smoke slot never triggers it)
+    void ShowControlsNoticeForVerification(bool bShow);
 #endif
+
+    // Returns the autopilot / chase / route block's text rect as last drawn, invalid when none (its panel is this rect
+    // grown by HUD_PANEL_PADDING_PX s; verification, SDD 61 D17)
+    const FBox2D& GetLastTopBlockRect() const { return mTopBlockRect; }
+
+    // Returns the "controls changed" notice's text rect as last drawn, invalid when not shown (its panel is this rect
+    // grown by HUD_PANEL_PADDING_PX s; verification, SDD 61 D17)
+    const FBox2D& GetLastControlsNoticeRect() const { return mLastControlsNoticeRect; }
 
     // Returns the material the menu layer draws with, or null (verification: the hologram menu subsystem's MID)
     UObject* GetMenuLayerMaterial() const;
@@ -890,6 +902,7 @@ private:
     int32 mLastWarpStreaksDrawn = 0;                // Warp streaks drawn last frame
     ESOLSurfaceLockHudLine mLastSurfaceLockLine = ESOLSurfaceLockHudLine::None;  // Surface-lock line drawn last frame
     double mControlsNoticeEndS = -1.0;              // Real time until which the controls-changed notice shows
+    FBox2D mLastControlsNoticeRect = FBox2D(ForceInit);     // The notice's text rect last frame (verification)
     double mProfileTagStartS = -1.0;                // Real time of the last profile cycle press (-1 = never)
     FString mProfileTagText;                        // The profile tag as formatted at that press (reserved buffer)
     float mLastProfileTagAlpha = 0.0f;              // The tag's alpha last frame, 0 when not drawn

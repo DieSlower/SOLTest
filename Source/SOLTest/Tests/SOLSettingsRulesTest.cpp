@@ -3625,11 +3625,13 @@ bool FSOLSettingsRulesIsSmokeSlotRunTest::RunTest(const FString& /*parameters*/)
     using SOLSettingsRules::IsSmokeSlotRun;
     namespace CommandLine = SOL::CommandLine;
 
-    // Each switch on its own, built from its constant
+    // Each switch on its own, built from its constant: the smokes listed in every build, then the ones listed only
+    // outside Shipping (the writers and the key menu smoke; this test is not built in Shipping)
     const TCHAR* switches[] = { CommandLine::SMOKE_OVERLAY, CommandLine::SMOKE_INTERACT, CommandLine::SMOKE_CHASE,
         CommandLine::SMOKE_DUST, CommandLine::SMOKE_HOLO_MENU_PROFILE, CommandLine::SMOKE_HOLO_MENU,
-        CommandLine::SMOKE_SOLID_MENU_PROFILE, CommandLine::SMOKE_SOLID_MENU, CommandLine::WRITE_PLAYER_GUIDE,
-        CommandLine::WRITE_GLOSSARY_CROPS, CommandLine::SMOKE_LANE_ROUTE, CommandLine::SMOKE_THRUSTER_LOOK };
+        CommandLine::SMOKE_SOLID_MENU_PROFILE, CommandLine::SMOKE_SOLID_MENU, CommandLine::SMOKE_LANE_ROUTE,
+        CommandLine::SMOKE_THRUSTER_LOOK,
+        CommandLine::WRITE_PLAYER_GUIDE, CommandLine::WRITE_GLOSSARY_CROPS, CommandLine::SMOKE_KEY_MENU };
     for (const TCHAR* name : switches)
     {
         const FString line = FString(TEXT("-")) + name;

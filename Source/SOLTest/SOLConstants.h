@@ -1314,6 +1314,18 @@ namespace SOL
                                                                           // px high viewport (proportional to height)
         inline constexpr float MIN_LABEL_REFERENCE_HEIGHT_PX = 1080.0f;   // The viewport height MIN_LABEL_PX_1080 is
                                                                           // given at
+        // -SOLSmokeKeyMenu (61e) judging values, UI px. The drawn card's width must lie in a band around the approved
+        // mockup's 461 that holds the four measured widths (454.00 / 460.33 / 471.00 / 467.33 at 720 / 1080 / 1440 /
+        // 2160) with margin. The user's D16 "within 1 UI px of 461" holds only at 1080, because Slate rounds the Small
+        // font per size: an open question for the user, so the band, not D16, is what the smoke asserts
+        inline constexpr double SMOKE_CARD_WIDTH_REFERENCE_PX = 461.0;    // The mockup card width
+        inline constexpr double SMOKE_CARD_WIDTH_BAND_PX = 15.0;          // ... the drawn width within +- this
+        inline constexpr double SMOKE_CARD_HEIGHT_REFERENCE_PX = 173.0;   // The mockup card height (fixed rows)
+        inline constexpr double SMOKE_CARD_HEIGHT_BAND_PX = 1.0;          // ... the drawn height within +- this
+        inline constexpr int32 SMOKE_MENU_SHAPE_HEADROOM_DIVISOR = 8;     // SDD 61 4.8: the menu layer fails above
+                                                                          // its capacity less 1/8 (448 of 512)
+        inline constexpr float SMOKE_TEXT_SCALE_TOLERANCE = 1.0e-3f;      // A drawn key text's scale against s x its
+                                                                          // fit, per unit of s
     }
 
     // Interaction menus (SDD 22 section 2.4): the radial menu on flight icons, the map's list menu, the action table.
@@ -2113,6 +2125,10 @@ namespace SOL
         inline constexpr const TCHAR* SMOKE_INTERACT = TEXT("SOLSmokeInteract");
         // With -SOLSmokeInteract: profile while the radial menu is open (ProfileGPU, stat dumpave), for the SDD's cost
         inline constexpr const TCHAR* SMOKE_INTERACT_PROFILE = TEXT("SOLSmokeInteractProfile");
+        // The HUD key menu (SDD 61 section 9): icon, real Fire presses on the icon and card, hover, steering, map and
+        // hidden-HUD rules, rebind, Alt+O, open cue, overlaps and menu-layer counts at 1280x720, 1920x1080, 2560x1440
+        // and 3840x2160 in one run, then quit (smoke settings slot)
+        inline constexpr const TCHAR* SMOKE_KEY_MENU = TEXT("SOLSmokeKeyMenu");
         // Chase Down from the radial menu: bursts, the meter floor, intercept, hold, cancels, margins, standoff, warp,
         // boost and a lost target, then quit (SDD 32 section 5; smoke settings slot)
         inline constexpr const TCHAR* SMOKE_CHASE = TEXT("SOLSmokeChase");

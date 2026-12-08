@@ -1558,6 +1558,14 @@ void ASOLFlightHud::SetKeyMenuOpenForVerification(const bool bOpen)
         HandleHudCommand(ESOLHudCommand::ToggleKeyMenu);
     }
 }
+
+//////////////////////////////////////////////////////////////////////////
+// Shows the "controls changed" notice for its usual time from now, or ends it
+void ASOLFlightHud::ShowControlsNoticeForVerification(const bool bShow)
+{
+    const UWorld* world = GetWorld();
+    mControlsNoticeEndS = bShow && world != nullptr ? world->GetRealTimeSeconds() + HUD_CONTROLS_NOTICE_S : -1.0;
+}
 #endif
 
 //////////////////////////////////////////////////////////////////////////
@@ -1695,6 +1703,7 @@ void ASOLFlightHud::DrawHUD()
     mLastViaBody = INDEX_NONE;
     mLeftBlockRect = FBox2D(ForceInit);
     mTopBlockRect = FBox2D(ForceInit);
+    mLastControlsNoticeRect = FBox2D(ForceInit);
     mLastMergeSpot = FSOLLaneMergeSpot();
     mLastMergeBox = FBox2D(ForceInit);
     mLastZoomPanel = FSOLZoomPanelStats();
@@ -1833,8 +1842,9 @@ void ASOLFlightHud::DrawHUD()
     {
         mText.Reset();
         mText.Append(mKeyTexts.ControlsChangedNotice);
-        AddHoloPanel(DrawBufferCentered(ESOLHudLine::ControlsNotice, HUD_SECONDARY, Canvas->ClipX * 0.5f,
-            Canvas->ClipY * HUD_CONTROLS_NOTICE_Y_FRACTION, ESOLHudFont::Medium), HUD_SECONDARY);
+        mLastControlsNoticeRect = DrawBufferCentered(ESOLHudLine::ControlsNotice, HUD_SECONDARY, Canvas->ClipX * 0.5f,
+            Canvas->ClipY * HUD_CONTROLS_NOTICE_Y_FRACTION, ESOLHudFont::Medium);
+        AddHoloPanel(mLastControlsNoticeRect, HUD_SECONDARY);
     }
     DrawOverlayProfileTag(realTimeS);
 

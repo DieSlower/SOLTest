@@ -457,6 +457,12 @@ void ASOLShipPawn::BeginPlay()
         mSmokeZoomHud = MakeUnique<FSOLTargetZoomHudSmoke>();
         mSmokeZoomHud->Start(*this);
     }
+    else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_KEY_MENU))
+    {
+        // The HUD key menu smoke (SDD 61 section 9, part 61e): four sizes in one run, then quit
+        mSmokeKeyMenu = MakeUnique<FSOLKeyMenuSmoke>();
+        mSmokeKeyMenu->Start(*this);
+    }
     else if (FParse::Param(FCommandLine::Get(), SOL::CommandLine::SMOKE_TARGET_ZOOM))
     {
         // The target zoom capture and panel smoke (SDD 56 4.5, part 56e): read back and judged, then quit
@@ -476,7 +482,7 @@ void ASOLShipPawn::BeginPlay()
         || mSmokeMapAlign.IsValid() || mSmokeRoute.IsValid() || mSmokeRouteOverlay.IsValid()
         || mSmokeHologram.IsValid() || mSmokeOverlay.IsValid() || mSmokeInteract.IsValid() || mSmokeChase.IsValid()
         || mSmokeJump.IsValid() || mSmokeLevel.IsValid() || mSmokeDust.IsValid() || mSmokeHoloMenuProfile.IsValid()
-        || mSmokeHoloMenu.IsValid() || mGlossaryCropWriter.IsValid())
+        || mSmokeHoloMenu.IsValid() || mGlossaryCropWriter.IsValid() || IsKeyMenuSmokeRunning())
     {
         UInputSettings* inputSettings = GetMutableDefault<UInputSettings>();
         mSmokeSavedFocusFlush = inputSettings->bShouldFlushPressedKeysOnViewportFocusLost;
@@ -548,6 +554,7 @@ void ASOLShipPawn::EndPlay(const EEndPlayReason::Type endPlayReason)
     mSmokeZoomPanel.Reset();
     mSmokeZoomNpc.Reset();
     mSmokeZoomHud.Reset();
+    mSmokeKeyMenu.Reset();
 #endif
     mSmokeRibbonParity.Reset();
     mSmokeLaneMerge.Reset();
@@ -716,6 +723,10 @@ void ASOLShipPawn::Tick(const float deltaSeconds)
     if (mSmokeZoomHud.IsValid() && mSmokeZoomHud->Update(*this, deltaSeconds))
     {
         mSmokeZoomHud.Reset();
+    }
+    if (mSmokeKeyMenu.IsValid() && mSmokeKeyMenu->Update(*this, deltaSeconds))
+    {
+        mSmokeKeyMenu.Reset();
     }
 #endif
 
@@ -1188,7 +1199,7 @@ void ASOLShipPawn::UpdateViewportFocus()
         || mSmokeMapAlign.IsValid() || mSmokeRoute.IsValid() || mSmokeRouteOverlay.IsValid()
         || mSmokeHologram.IsValid() || mSmokeOverlay.IsValid() || mSmokeInteract.IsValid() || mSmokeChase.IsValid()
         || mSmokeJump.IsValid() || mSmokeLevel.IsValid() || mSmokeDust.IsValid() || mSmokeHoloMenuProfile.IsValid()
-        || mSmokeHoloMenu.IsValid() || mGlossaryCropWriter.IsValid())
+        || mSmokeHoloMenu.IsValid() || mGlossaryCropWriter.IsValid() || IsKeyMenuSmokeRunning())
     {
         mIsViewportFocused = true;
         return;
@@ -3554,6 +3565,17 @@ bool ASOLShipPawn::IsInteractCursorFree() const
 {
     return !mIsSteering && !mIsFreeLooking && !mIsMapOpen && !IsPanelOpen() && !mIsMenuSuspended && !IsJumpWarping()
         && mIsViewportFocused && IsShipInputMapped();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether the key menu smoke runs (it is not built in Shipping)
+bool ASOLShipPawn::IsKeyMenuSmokeRunning() const
+{
+#if !UE_BUILD_SHIPPING
+    return mSmokeKeyMenu.IsValid();
+#else
+    return false;
+#endif
 }
 
 //////////////////////////////////////////////////////////////////////////

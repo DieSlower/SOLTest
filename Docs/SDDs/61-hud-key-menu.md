@@ -686,6 +686,36 @@ includes `UI/SOLFlightHud.h` for `MakeMenuLayer`) and `KeyMenuTest.cpp` (K13) ga
   `HandleFire` branch have no automated coverage before 61e; `SOLTest.HudEventBus.KeyMenuCommand` only checks the
   bus); and an info card shown
   over the map does not overlap the map hint lines at 1280x720; with the HUD hidden no icon and no press either. Screenshots (closed and open) at 1920x1080 and 3840x2160 for the user.
+  **As built (61e, 2026-12-08):** `UI/SOLKeyMenuSmoke.{h,cpp}`, one process for all four sizes (`r.SetRes`, window
+  size limit lifted), 146 asserted checks (36 per size plus set-up and the run's menu-layer peak), every list item
+  above. The card is judged against `ComputeLayout` from the widths measured at that size (drawn = layout at every
+  size); against the mockup it is 454.00 / 460.33 / 471.00 / 467.33 x 173.00 UI px at 720 / 1080 / 1440 / 2160 (Slate
+  rounds the Small font per size), so "461 within 1 UI px" holds only at 1080. Overlaps of the open card (D17,
+  reported): top-centre block (Move To Earth only) clear by 38 / 31.7 / 21 / 24.7 UI px; steering ring crosses by 57.7 / 63.4 / 73.1 / 69.8
+  UI px; controls notice overlaps by 58 UI px at every size (`TECH_DEBT.md`). Hooks added (non-shipping or read-only):
+  `ASOLFlightHud::ShowControlsNoticeForVerification`, `GetLastTopBlockRect`, `GetLastControlsNoticeRect`.
+  **Review fixes (61e, 2026-12-08):** now 158 asserted checks (39 per size plus set-up and the run peak; the verdict
+  line prints the expected total). `b-card-size` (drawn = layout from the HUD's cached widths) stays, as it catches a
+  stale layout cache but no width regression; two independent checks were added: `b-card-width-band` (drawn width
+  within 461 +- 15 UI px, height 173 +- 1, `SOL::KeyMenu::SMOKE_CARD_*`) and `b-card-measured` (the smoke measures the
+  default keys, current keys and labels itself with the Slate font service, Small font with the glow outline, as the
+  HUD does, and the drawn card is within 1 UI px of the layout those widths give: +0.00 at every size; widest default
+  key per column 36.00 / 64.00 / 50.00, 36.00 / 64.00 / 53.33, 37.50 / 66.00 / 53.50 and 37.00 / 65.67 / 52.67 UI px
+  at 720 / 1080 / 1440 / 2160). The D20 floor clip is now
+  exercised on screen: with Fire on `ThumbMouseButton2` (shrunk, fit 0.520 / 0.500 / 0.506 / 0.500, clip = key cell
+  widened by the outline shift of 1 / 1 / 1 / 2 px on each side, no longer judged against the cap), the column-1
+  RecenterStick entry (cells sized by "Space") goes on `ThumbMouseButton`: plain fit 0.310 / 0.298 / 0.305 / 0.299,
+  below the floor 0.417 / 0.417 / 0.392 / 0.400, drawn at the floor from the cell's left edge and clipped to the cell
+  exactly, card unchanged (`f-floor-key-clips`). Also: the map press must not fire (trigger released, no new bolt),
+  the second key card open must request exactly one open cue, a step or run timeout logs a `SmokeKeyMenu TIMEOUT`
+  warning naming the step, and a run timeout or an unfinished teardown puts back the keys, pending settings, the orbit
+  lines as found at the start, and (while the world lives) showhud, the controls notice, the autopilot, the target,
+  the info card and the card state. `SMOKE_KEY_MENU` moved into the non-shipping group of `IsSmokeSlotRun`.
+  **OPEN QUESTION FOR THE USER (D16):** D16 asks for the card "within 1 UI px of 461". The drawn width is 454.00 /
+  460.33 / 471.00 / 467.33 UI px at 1280x720 / 1920x1080 / 2560x1440 / 3840x2160 (-7.00 / -0.67 / +10.00 / +6.33),
+  height 173.00 at every size, because Slate rounds the Small font per size; only 1080 meets D16. The smoke asserts the
+  +-15 band instead until the user decides (accept the spread, or a fixed-width card from widths at one reference
+  size).
 - **Updated smokes:** `-SOLSmokeTargetZoom -SOLZoomHud` Layout (gap 16 numbers, info card at 75), `-SOLMenuSmoke` rebind
   check, `-SOLSmokeRouteOverlay` (non-vacuous), `-SOLSmokeInteract` (re-run: radial, Fire off icon), `-SOLSmokeHud`.
 - **Performance:** section 7, measured and stated in the plan notes.

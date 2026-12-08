@@ -34,6 +34,7 @@
 #include "TargetZoom/SOLTargetZoomHudSmoke.h"
 #include "TargetZoom/SOLTargetZoomNpcSmoke.h"
 #include "TargetZoom/SOLTargetZoomPanelSmoke.h"
+#include "UI/SOLKeyMenuSmoke.h"
 #endif
 #include "TargetZoom/SOLTargetZoomSmoke.h"
 #include "Visuals/SOLThrusterRibbonParitySmoke.h"
@@ -738,6 +739,9 @@ private:
     // Returns true while the radial menu is open
     bool IsRadialMenuOpen() const;
 
+    // Returns whether the key menu smoke runs (always false in Shipping, where it is not built)
+    bool IsKeyMenuSmokeRunning() const;
+
     // Enhanced Input: route overlay toggle (P)
     void OnToggleRouteOverlayAction(const FInputActionValue& value);
 
@@ -1118,6 +1122,7 @@ private:
     TUniquePtr<FSOLTargetZoomPanelSmoke> mSmokeZoomPanel;   // Verification-only zoom capture and panel smoke (56e)
     TUniquePtr<FSOLTargetZoomNpcSmoke> mSmokeZoomNpc;       // Verification-only zoom NPC ship smoke (56f)
     TUniquePtr<FSOLTargetZoomHudSmoke> mSmokeZoomHud;       // Verification-only zoom HUD panel smoke (56g)
+    TUniquePtr<FSOLKeyMenuSmoke> mSmokeKeyMenu;             // Verification-only HUD key menu smoke (SDD 61 9)
 #endif
     TOptional<bool> mSmokeSavedFocusFlush;                  // Input setting a smoke script turned off, restored at EndPlay
     FSOLShipControl mControl;                               // Control composed from the input state

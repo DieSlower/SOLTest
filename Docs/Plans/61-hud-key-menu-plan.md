@@ -248,6 +248,53 @@ Agent: `opus`, high.
 
 ## Notes
 
+- 2026-12-08 (61e review fix round, not committed): fresh adversarial review, no blocker; fixes applied to
+  `UI/SOLKeyMenuSmoke.{h,cpp}`, `SOLConstants.h` (`SOL::KeyMenu::SMOKE_CARD_WIDTH_REFERENCE_PX` 461 /
+  `SMOKE_CARD_WIDTH_BAND_PX` 15 / `SMOKE_CARD_HEIGHT_REFERENCE_PX` 173 / `SMOKE_CARD_HEIGHT_BAND_PX` 1 /
+  `SMOKE_MENU_SHAPE_HEADROOM_DIVISOR` 8 / `SMOKE_TEXT_SCALE_TOLERANCE`), `Menu/SOLSettingsRules.cpp` (`SMOKE_KEY_MENU`
+  moved into the `#if !UE_BUILD_SHIPPING` group) and its test list. Checks now 158 (39 per size): new
+  `b-card-width-band` (461 +- 15 x 173 +- 1), `b-card-measured` (widths measured by the smoke with the Slate font
+  service, drawn = that layout +0.00 at every size), `f-floor-key-clips` (RecenterStick on `ThumbMouseButton`, plain
+  fit 0.310 / 0.298 / 0.305 / 0.299 under the floor 0.417 / 0.417 / 0.392 / 0.400, clipped to its cell exactly); the
+  Fire shrink clip is judged against its key cell +- the outline shift (1 / 1 / 1 / 2 px), the map press asserts no
+  fire, the second open asserts exactly one cue, TIMEOUT warnings name the step, the verdict prints the expected total,
+  a run timeout or unfinished teardown restores the keys, settings, orbit lines (as at the start), notice, autopilot,
+  target, info and card state; inline comments and named constants per the style guide. The destructor's
+  `ApplyPending` was reviewed and kept (game-instance subsystem, weak-bound broadcast, guarded against a destroyed
+  subsystem). D16 width spread stays an open question for the user (SDD 61 section 9). New `TECH_DEBT.md` entry:
+  overlay icons and edge arrows draw over the open key card and the info / TARGET cards.
+- 2026-12-08 (61e, not committed): `-SOLSmokeKeyMenu` built (`UI/SOLKeyMenuSmoke.{h,cpp}`, not in Shipping,
+  `SOL::CommandLine::SMOKE_KEY_MENU`, started by the pawn, in `IsSmokeSlotRun` and its test, both pawn focus lists).
+  One process walks all four sizes (`r.SetRes`, window size limit lifted), scripted cursor, real Fire presses through
+  `HandleFire` (the hover flag always from the pawn's own tick, never a manual `UpdateHover`); 146 asserted checks
+  (36 per size, set-up, run peak), verdict `SmokeKeyMenu: done, N passed, M failed (N/T checks passed)`. Production
+  hooks (re-run smokes below): `ASOLFlightHud::ShowControlsNoticeForVerification` (non-shipping),
+  `GetLastTopBlockRect`, `GetLastControlsNoticeRect` (read-only, the notice's rect kept per frame); pawn helper
+  `IsKeyMenuSmokeRunning`. Results: 146/146 in four runs (two before and two after the final radial change; the
+  card, overlap, fit and info numbers identical across runs). Measured:
+  - Card, drawn = layout from that size's widths at every size: 454.00 / 460.33 / 471.00 / 467.33 x 173.00 UI px at
+    720 / 1080 / 1440 / 2160 (mockup 461: -7.00 / -0.67 / +10.00 / +6.33); key font 16 / 16 / 17 / 16.67 px.
+  - Overlaps of the open card (D17, reported): top-centre block (a Move To order to Earth; chase and route variants
+    not measured) clear by 38.0 / 31.7 / 21.0 / 24.7 UI px;
+    steering ring crosses by 57.7 / 63.4 / 73.1 / 69.8 UI px; controls notice overlaps by 58 UI px at every size
+    (`TECH_DEBT.md` entry, with the width spread). Icon 6 UI px under the date card, card 264 UI px above the speed
+    card, info card over the map 361 UI px clear of the map hints, info card 8.000 UI px under TARGET at every size.
+  - Surface-lock line: date card +20 UI px, icon +20 UI px exactly. Wide key `ThumbMouseButton2` on Fire: fit 0.520 /
+    0.500 / 0.506 / 0.500, drawn width = key cell width, clipped inside its cap, card unchanged.
+  - Menu layer: the 11-action radial on Earth's icon, info, TARGET and key card open: 178 shapes / 78 texts at every
+    size; run peak 178 shapes (fail line 448), 78 texts of 128, nothing dropped. (The radial is opened on Earth, not on
+    the selected dropped target: from 1920x1080 up that target is no pointer hit, most likely because the overlay
+    icons fade by raw device px; new `TECH_DEBT.md` entry, #22 code.)
+  - Open cues: +1 on each open, +0 on close, hover, presses in or outside the card, steering presses, the map
+    return, the hidden-HUD presses.
+  Screenshots kept: `Saved/KeyMenuSmoke/KeyMenuSmoke_{Closed,Open,InfoUnderTarget}_{1920x1080,3840x2160}.png` (none
+  taken at the other two sizes).
+  Tests: `SOLTest.KeyMenu` 16/16, `SOLTest.SettingsRules` 52/52 (switch list extended), full suite 2317/2317 (one pass
+  with a warning, `Npc.TunnelFarField.NoPopsAlong`). 61c re-run smokes after the hooks: `-SOLSmokeInteract` 21/21,
+  `-SOLSmokeHud` 45/45, `-SOLSmokeRouteOverlay` 29/29 at 1080 and 720, zoom HUD 49/49 at 720 / 1080 / 1440 / 2160;
+  settings MD5s restored after every run. Not exercised on screen: the D20 floor clip (the wide key's fit 0.50-0.52
+  stays above the floor; K12 / K14 cover it). The map info card was opened with `Execute(Info)`, not the list menu.
+
 - 2026-12-07 (61d, not committed): `PANEL_GAP_PX` 14 -> 16 with every pin of SDD 61 4.7 (`SOLConstants.h`,
   `SOLTargetZoomMath.h` header comment unchanged in wording as it names the constant only, `TargetZoomTest.cpp`
   `PanelLayout` rows and the constant pin, `TargetZoomHudTest.cpp` `PanelClearance`, the smoke's `ZOOMHUD_TABLE`; the
@@ -415,8 +462,15 @@ Agent: `opus`, high.
   1. (done) 720 profile verdict resolved, 61c committed and pushed.
   2. (done 2026-12-08) 61d: zoom panel gap back to 16 with every #56 pin; `SOLTest.TargetZoom` 48/48, full suite
      2317/2317, zoom HUD smoke 49/49 at 720 / 1080 / 1440 / 2160 / 900; committed and pushed.
-  3. 61e (`-SOLSmokeKeyMenu`, opus high, with the instructions in the plan notes: asserted real-press checks, card width
-     judged per size against the width measured at that size), then 61f (whole-ticket review, 2-3 gallery shots, close).
+  3. (done 2026-12-08) 61e: `-SOLSmokeKeyMenu` built, reviewed (fresh opus xhigh, no blocker) and fixed; 158/158 twice
+     (39 checks x 4 sizes + 2), `SOLTest.KeyMenu` 16/16, `SettingsRules` 52/52, full suite 2317; committed and pushed.
+     **Open questions for the user, to ask at the 61f look check:** (a) D16 card width: drawn 454.00 / 460.33 / 471.00 /
+     467.33 UI px at 720 / 1080 / 1440 / 2160 against the approved 461 (height 173.00 everywhere), because Slate rounds
+     the Small font per size; accept (recommended) or fix; (b) overlay icons and edge arrows draw OVER the open key card
+     and the info / TARGET cards (TECH_DEBT entry): skip icons inside the drawn card rects? (c) the tuned icon look
+     values (see the 61c commit rules above); (d) the open card is crossed by the steering ring (57.7-73.1 UI px) and
+     the "controls changed" notice (58 UI px): reported only, per D17.
+  4. 61f (whole-ticket review, 2-3 gallery shots from `Saved\KeyMenuSmoke\` or a cleaner frame, close).
      The user raised the weekly pause point from 70% to **90%** on 2026-12-08 ("you can work this week to 90%"); the
      current weekly window resets at 2026-12-08 10:00 UTC (epoch 1796724000), so the new window starts near 0%.
   (the old step 2 text follows, kept for the 61e / 61f wording:) 61e (`-SOLSmokeKeyMenu`, opus high, with the instructions in
