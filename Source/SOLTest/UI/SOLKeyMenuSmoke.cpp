@@ -23,11 +23,13 @@
 #include "UI/SOLHoloMenuSubsystem.h"
 #include "UI/SOLHudShapeBatch.h"
 #include "UI/SOLHudShapeMath.h"
+#include "UI/SOLHudSymbols.h"
 #include "UI/SOLHudTextList.h"
 #include "UI/SOLKeyMenu.h"
 #include "Universe/SOLBodyRegistrySubsystem.h"
 #include "Universe/SOLRenderPlacement.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "Engine/GameViewportClient.h"
@@ -50,7 +52,7 @@ namespace
         int32 HeightPx;
         bool bShots;
     };
-    const FKeyMenuSmokeSize KEYMENUSMOKE_SIZES[] = { { 1280, 720, false }, { 1920, 1080, true },
+    const FKeyMenuSmokeSize KEYMENUSMOKE_SIZES[] = { { 1280, 720, true }, { 1920, 1080, true },
         { 2560, 1440, false }, { 3840, 2160, true } };
     constexpr int32 KEYMENUSMOKE_SIZE_COUNT = UE_ARRAY_COUNT(KEYMENUSMOKE_SIZES);
 
@@ -81,12 +83,26 @@ namespace
     constexpr SOLKeyBindings::EBinding KEYMENUSMOKE_FLOOR_BINDING = SOLKeyBindings::EBinding::RecenterStick;
     const TCHAR* const KEYMENUSMOKE_FLOOR_KEY = TEXT("ThumbMouseButton");
     const TCHAR* const KEYMENUSMOKE_SHOT_FOLDER = TEXT("KeyMenuSmoke");     // Under Saved/, kept for the user
-    constexpr int32 KEYMENUSMOKE_CHECKS_PER_SIZE = 39;     // Asserted checks per size (the verdict's expected total
-    constexpr int32 KEYMENUSMOKE_RUN_CHECKS = 2;           // adds the set-up and the run peak)
+    constexpr int32 KEYMENUSMOKE_CHECKS_PER_SIZE = 47;     // Asserted checks per size (the verdict's expected total
+    constexpr int32 KEYMENUSMOKE_RUN_CHECKS = 2;           // adds the set-up and the run peak: 2 + 4 x 47 = 190)
+    constexpr float KEYMENUSMOKE_GLOW_TOL = 1.0e-6f;       // The icon's carried glow against the HUD's own product
+    constexpr float KEYMENUSMOKE_QUAD_CENTRE_TOL_PX = 0.5f;    // The outline quad's centre against its primitive's
+    // Under the card (61f): the target's range from the camera: its 10 m radius far under ICON_FADE_START_PX (the icon
+    // drawn, not faded), inside DARKEN_NEAR_M, and far enough that the drop's sideways offset of a few km (measured
+    // at 10 km as up to about 700 px at 3840x2160; most likely the ship's and the combat frame body's positions a
+    // frame apart, Earth moving about 30 km/s) moves it only a few px; the per-frame sample buffer (reserved once)
+    // and the frames logged before and after each transition; the target's place across the card per size (fraction
+    // of the width, times the size index + 1)
+    constexpr double KEYMENUSMOKE_UNDER_CARD_RANGE_M = 1.0e6;
+    constexpr double KEYMENUSMOKE_UNDER_CARD_X_STEP = 0.2;
+    constexpr int32 KEYMENUSMOKE_UNDER_CARD_MAX_SAMPLES = 2048;
+    constexpr int32 KEYMENUSMOKE_UNDER_CARD_LOG_BEFORE = 2;
+    constexpr int32 KEYMENUSMOKE_UNDER_CARD_LOG_AFTER = 3;
 
     // The step names for the TIMEOUT lines, in EStep order (checked against EStep::Count where they are used)
     const TCHAR* const KEYMENUSMOKE_STEP_NAMES[] = { TEXT("Setup"), TEXT("View"), TEXT("Park"), TEXT("ShotClosed"),
-        TEXT("Hover"), TEXT("PressOpen"), TEXT("CardSize"), TEXT("ShotOpen"), TEXT("CardCursor"), TEXT("PressInCard"),
+        TEXT("Hover"), TEXT("ShotHover"), TEXT("PressOpen"), TEXT("CardSize"), TEXT("ShotOpen"), TEXT("CardCursor"),
+        TEXT("PressInCard"),
         TEXT("OutsideCursor"), TEXT("PressOutside"), TEXT("SteerOpen"), TEXT("SteerPressOpen"), TEXT("SteerEndOpen"),
         TEXT("MapOpen"), TEXT("MapPress"), TEXT("MapClose"), TEXT("MapInfo"), TEXT("MapInfoClose"),
         TEXT("OrbitToggle"), TEXT("OrbitBack"), TEXT("RebindK"), TEXT("RebindWide"), TEXT("RebindRestore"),
@@ -94,7 +110,8 @@ namespace
         TEXT("SteerPressClosed"), TEXT("SteerEndClosed"), TEXT("ShowHudOff"), TEXT("ShowHudPress"), TEXT("ShowHudOn"),
         TEXT("SettingHidden"), TEXT("SettingPress"), TEXT("SettingShown"), TEXT("Drop"), TEXT("TargetInfo"),
         TEXT("KeyOpenAgain"), TEXT("InfoUnderTarget"), TEXT("RadialCursor"), TEXT("RadialOpen"), TEXT("RadialCancel"),
-        TEXT("Lock"), TEXT("LockBack") };
+        TEXT("UnderCardDrop"), TEXT("UnderCardShotClosed"), TEXT("UnderCardOpen"), TEXT("UnderCardShotOpen"),
+        TEXT("UnderCardClose"), TEXT("Lock"), TEXT("LockBack") };
 
     //////////////////////////////////////////////////////////////////////////
     // Returns the game viewport's size in pixels (the HUD canvas), zero without one
@@ -102,6 +119,21 @@ namespace
     {
         return GEngine != nullptr && GEngine->GameViewport != nullptr && GEngine->GameViewport->Viewport != nullptr
             ? GEngine->GameViewport->Viewport->GetSizeXY() : FIntPoint::ZeroValue;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the HUD's focal length in pixels (ASOLFlightHud::BuildView: half the viewport width over the tangent of
+    // half the camera's cached FOV), zero without a camera or viewport
+    double KeyMenuSmokeFocalPx(const APlayerController* controller)
+    {
+        const FIntPoint viewPx = KeyMenuSmokeViewportSize();
+        if (controller == nullptr || controller->PlayerCameraManager == nullptr || viewPx.X <= 0)
+        {
+            return 0.0;
+        }
+        const double fovDeg = FMath::Clamp(static_cast<double>(controller->PlayerCameraManager->GetCameraCacheView()
+            .FOV), 1.0, 170.0);
+        return 0.5 * viewPx.X / FMath::Tan(FMath::DegreesToRadians(fovDeg) * 0.5);
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -338,6 +370,8 @@ void FSOLKeyMenuSmoke::Start(ASOLShipPawn& pawn)
     mRegistry = world->GetSubsystem<USOLBodyRegistrySubsystem>();
     mHasOrbitStart = mSettings.IsValid();
     mOrbitShownAtStart = mHasOrbitStart && mSettings->AreOrbitLinesShown();
+    mUnderCardSamples.Reserve(KEYMENUSMOKE_UNDER_CARD_MAX_SAMPLES);
+    mUnderCardBaseHits.Reserve(SOL::Overlay::MAX_ICONS);
     pawn.SetFlightCursorScripted(true);
     UE_LOG(LogSOL, Log, TEXT("SmokeKeyMenu: started (%d sizes, real presses through HandleFire)"),
         KEYMENUSMOKE_SIZE_COUNT);
@@ -371,6 +405,10 @@ bool FSOLKeyMenuSmoke::Update(ASOLShipPawn& pawn, const float realDeltaSeconds)
         return true;
     }
     TrackMenuLayer();
+    if (mStep >= EStep::UnderCardShotClosed && mStep <= EStep::UnderCardClose)
+    {
+        RecordUnderCardSample();
+    }
 
     // Each step lasts its time and frames (or until its condition holds), then checks and moves on; after the last
     // step of a size the next size starts at its View step, after the last size the verdict
@@ -443,10 +481,14 @@ bool FSOLKeyMenuSmoke::IsStepDone(const EStep step, ASOLShipPawn& pawn) const
     case EStep::Lock:
     case EStep::LockBack:
     case EStep::Drop:
+    case EStep::UnderCardDrop:
         return mStepTimeS >= KEYMENUSMOKE_PLACE_S && mStepFrames >= KEYMENUSMOKE_PLACE_FRAMES;
     case EStep::ShotClosed:
+    case EStep::ShotHover:
     case EStep::ShotOpen:
     case EStep::InfoUnderTarget:
+    case EStep::UnderCardShotClosed:
+    case EStep::UnderCardShotOpen:
     case EStep::Overlap:
         return mStepTimeS >= (bShots || step == EStep::Overlap ? KEYMENUSMOKE_SHOT_S : KEYMENUSMOKE_STEP_S)
             && mStepFrames >= KEYMENUSMOKE_MIN_FRAMES;
@@ -546,6 +588,332 @@ void FSOLKeyMenuSmoke::TakeShot(const TCHAR* name) const
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Drops a target on the camera ray through a screen point, KEYMENUSMOKE_UNDER_CARD_RANGE_M from the camera
+void FSOLKeyMenuSmoke::DropTargetAtScreen(ASOLShipPawn& pawn, const FVector2D& screenPx)
+{
+    mUnderCardTarget = FSOLObjectRef();
+    const double focalPx = KeyMenuSmokeFocalPx(mController.Get());
+    if (focalPx <= 0.0 || !mShips.IsValid() || !mCombat.IsValid())
+    {
+        return;
+    }
+
+    // The ray as the HUD projects (ASOLFlightHud::BuildView / ProjectLocal: the camera's cached view, the horizontal
+    // FOV across the viewport width), not the controller's deprojection, so the icon lands on the asked point
+    const FMinimalViewInfo& pov = mController->PlayerCameraManager->GetCameraCacheView();
+    const FIntPoint viewPx = KeyMenuSmokeViewportSize();
+    const FVector rayOriginCm = pov.Location;
+    const FVector rayDirection = pov.Rotation.RotateVector(FVector(1.0, (screenPx.X - 0.5 * viewPx.X) / focalPx,
+        -(screenPx.Y - 0.5 * viewPx.Y) / focalPx)).GetSafeNormal();
+
+    // At rest in the reference frame (as the Drop step), so the target stays where it is put
+    FSOLShipState state = mShips->GetState();
+    state.VelocityMps = mShips->GetReferenceVelocityMps();
+    mShips->SetState(state);
+
+    // Render space is Unreal-handed around the ship actor, so the ray's offset from the actor and its direction are
+    // ecliptic after the Y flip (as the pawn's aim); DropTarget puts the target COMBAT_TARGET_DROP_DISTANCE_M past
+    // the point it is given, so that point stops that much short of the range
+    const FVector3d originM = mShips->GetUniversePositionM() + SOLRender::EclipticToUnreal(
+        FVector3d(rayOriginCm - pawn.GetActorLocation()) * SOL::CM_TO_METERS);
+    const FVector3d direction = SOLRender::EclipticToUnreal(FVector3d(rayDirection)).GetSafeNormal();
+    const int32 slot = mCombat->DropTarget(originM + direction * (KEYMENUSMOKE_UNDER_CARD_RANGE_M
+        - SOL::COMBAT_TARGET_DROP_DISTANCE_M), direction);
+    if (slot != INDEX_NONE)
+    {
+        mUnderCardTarget.Kind = ESOLObjectKind::DroppedTarget;
+        mUnderCardTarget.Index = slot;
+    }
+    UE_LOG(LogSOL, Log, TEXT("SmokeKeyMenu: under-card target dropped at slot %d, %.0f m along the ray through (%.1f, "
+        "%.1f)"), slot, KEYMENUSMOKE_UNDER_CARD_RANGE_M, screenPx.X, screenPx.Y);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Records what the last DrawHUD left for the under-card check: the key card, the handed rect and its frame stamp, the
+// overlay counts and the pointer hits against the closed baseline (one sample per frame, within the reserved buffer)
+void FSOLKeyMenuSmoke::RecordUnderCardSample()
+{
+    if (!mHud.IsValid() || !mInteraction.IsValid() || mUnderCardSamples.Num() >= mUnderCardSamples.Max())
+    {
+        return;
+    }
+    FUnderCardSample sample;
+    sample.Frame = GFrameCounter;
+    sample.RectsFrame = mInteraction->GetKeyMenuRectsFrame();
+    sample.bCardDrawn = GetDrawnCard().bIsValid;
+    sample.HandedCard = mInteraction->GetKeyMenuRects().Card;
+    const FSOLOverlayIconLayer& layer = mHud->GetIconLayer();
+    const TConstArrayView<FSOLIconHit> hits = layer.GetHits();
+    sample.Icons = layer.GetLastIconCount();
+    sample.Arrows = layer.GetLastArrowCount();
+
+    // Returns whether an object is among a list of hits
+    const auto hasObject = [](const TConstArrayView<FSOLIconHit> list, const FSOLObjectRef& object)
+    {
+        return list.ContainsByPredicate([&object](const FSOLIconHit& hit) { return hit.Object == object; });
+    };
+
+    // The hits now: inside the handed card, the target, new since the baseline; then the baseline hits outside the
+    // handed card that are gone (with no handed card, every baseline hit counts)
+    for (const FSOLIconHit& hit : hits)
+    {
+        sample.HitsInCard += sample.HandedCard.bIsValid && sample.HandedCard.IsInsideOrOn(hit.CenterPx) ? 1 : 0;
+        sample.ExtraHits += hasObject(mUnderCardBaseHits, hit.Object) ? 0 : 1;
+        if (mUnderCardTarget.IsValid() && hit.Object == mUnderCardTarget)
+        {
+            sample.bTargetHit = true;
+            sample.TargetPx = hit.CenterPx;
+        }
+    }
+    for (const FSOLIconHit& base : mUnderCardBaseHits)
+    {
+        // A moving NPC ship's hit can leave the screen, drift under the card or lose its icon slot by itself over the
+        // seconds the samples span, so it is logged, not judged (61f review); the bodies and targets hold still
+        if (base.Object.Kind == ESOLObjectKind::Ship)
+        {
+            sample.MissingShips += hasObject(hits, base.Object) ? 0 : 1;
+            continue;
+        }
+        const bool bUnderCard = sample.HandedCard.bIsValid && sample.HandedCard.IsInsideOrOn(base.CenterPx);
+        sample.MissingOutside += !bUnderCard && !hasObject(hits, base.Object) ? 1 : 0;
+    }
+    mUnderCardSamples.Add(sample);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Judges this size's under-card samples: the open frame (contiguous with the closed frame before it, the target
+// hidden, no flash), every open frame, the first frame of the close (fading, every baseline hit back) and the fade
+void FSOLKeyMenuSmoke::JudgeUnderCard()
+{
+    const TArray<FUnderCardSample>& samples = mUnderCardSamples;
+    const int32 count = samples.Num();
+
+    // The first frame with the card drawn or handed over (the open), then the first one after with no handed card
+    int32 opened = INDEX_NONE;
+    for (int32 index = 0; index < count && opened == INDEX_NONE; ++index)
+    {
+        opened = samples[index].bCardDrawn || samples[index].HandedCard.bIsValid ? index : INDEX_NONE;
+    }
+    int32 closed = INDEX_NONE;
+    for (int32 index = opened == INDEX_NONE ? count : opened + 1; index < count && closed == INDEX_NONE; ++index)
+    {
+        closed = samples[index].HandedCard.bIsValid ? INDEX_NONE : index;
+    }
+
+    // Returns whether a sample directly follows the one before it: the next frame and the next DrawHUD's rects
+    const auto isContiguous = [&samples](const int32 index)
+    {
+        return index > 0 && samples[index].Frame == samples[index - 1].Frame + 1
+            && samples[index].RectsFrame == samples[index - 1].RectsFrame + 1;
+    };
+
+    // Logs one sample with a label
+    const auto logSample = [&samples](const int32 index, const TCHAR* label, const int32 offset)
+    {
+        const FUnderCardSample& sample = samples[index];
+        UE_LOG(LogSOL, Log, TEXT("SmokeKeyMenu: under-card %s%+d: frame %llu (rects of draw %llu), card drawn %d, "
+            "handed %s, target hit %d at (%.1f, %.1f), hits in card %d, baseline hits missing %d (NPC ship hits "
+            "missing %d, not judged), new hits %d, icons %d, edge arrows %d"), label, offset, sample.Frame,
+            sample.RectsFrame, sample.bCardDrawn ? 1 : 0, *KeyMenuSmokeRectText(sample.HandedCard),
+            sample.bTargetHit ? 1 : 0, sample.TargetPx.X, sample.TargetPx.Y, sample.HitsInCard, sample.MissingOutside,
+            sample.MissingShips, sample.ExtraHits, sample.Icons, sample.Arrows);
+    };
+    const int32 openEnd = closed != INDEX_NONE ? closed : count;
+    if (opened != INDEX_NONE)
+    {
+        for (int32 index = FMath::Max(0, opened - KEYMENUSMOKE_UNDER_CARD_LOG_BEFORE);
+            index <= FMath::Min(opened + KEYMENUSMOKE_UNDER_CARD_LOG_AFTER, openEnd - 1); ++index)
+        {
+            logSample(index, TEXT("open"), index - opened);
+        }
+    }
+    if (closed != INDEX_NONE)
+    {
+        for (int32 index = FMath::Max(0, closed - KEYMENUSMOKE_UNDER_CARD_LOG_BEFORE);
+            index <= FMath::Min(closed + KEYMENUSMOKE_UNDER_CARD_LOG_AFTER, count - 1); ++index)
+        {
+            logSample(index, TEXT("close"), index - closed);
+        }
+    }
+
+    // The open frame: the frame before it closed with the target a hit inside the rect that then opens; the open
+    // frame draws the card, hands its rect over and hides the target and every other hit under it, the rest stay
+    const FUnderCardSample none;
+    const bool bHasOpen = opened > 0;
+    const FUnderCardSample& prior = bHasOpen ? samples[opened - 1] : none;
+    const FUnderCardSample& first = bHasOpen ? samples[opened] : none;
+    const bool bPriorClosed = !prior.bCardDrawn && !prior.HandedCard.bIsValid && prior.bTargetHit
+        && first.HandedCard.IsInsideOrOn(prior.TargetPx);
+    const bool bFirstHides = first.bCardDrawn && first.HandedCard.bIsValid && !first.bTargetHit
+        && first.HitsInCard == 0 && first.MissingOutside == 0;
+    Check(TEXT("n-under-card-open-same-frame"), bHasOpen && isContiguous(opened) && bPriorClosed && bFirstHides,
+        bHasOpen ? FString::Printf(TEXT("frame %llu closed: target hit %d at (%.1f, %.1f), icons %d, arrows %d; frame "
+        "%llu (contiguous %d): card drawn %d, handed %s, target hit %d, hits in card %d, baseline hits outside "
+        "missing %d, icons %d, arrows %d"), prior.Frame, prior.bTargetHit ? 1 : 0, prior.TargetPx.X, prior.TargetPx.Y,
+        prior.Icons, prior.Arrows, first.Frame, isContiguous(opened) ? 1 : 0, first.bCardDrawn ? 1 : 0,
+        *KeyMenuSmokeRectText(first.HandedCard), first.bTargetHit ? 1 : 0, first.HitsInCard, first.MissingOutside,
+        first.Icons, first.Arrows) : FString::Printf(TEXT("no closed frame before the open (open sample %d of %d)"),
+        opened, count));
+
+    // Every open frame: contiguous, the card drawn and handed, nothing under it, nothing outside it lost
+    int32 openFrames = 0;
+    int32 badOpenFrames = 0;
+    int32 minIcons = TNumericLimits<int32>::Max();
+    int32 maxIcons = 0;
+    int32 minArrows = TNumericLimits<int32>::Max();
+    int32 maxArrows = 0;
+    for (int32 index = bHasOpen ? opened : count; index < openEnd; ++index)
+    {
+        const FUnderCardSample& sample = samples[index];
+        ++openFrames;
+        badOpenFrames += isContiguous(index) && sample.bCardDrawn && sample.HandedCard.bIsValid && !sample.bTargetHit
+            && sample.HitsInCard == 0 && sample.MissingOutside == 0 ? 0 : 1;
+        minIcons = FMath::Min(minIcons, sample.Icons);
+        maxIcons = FMath::Max(maxIcons, sample.Icons);
+        minArrows = FMath::Min(minArrows, sample.Arrows);
+        maxArrows = FMath::Max(maxArrows, sample.Arrows);
+    }
+    Check(TEXT("n-under-card-open-steady"), openFrames > 0 && badOpenFrames == 0, FString::Printf(TEXT("%d open "
+        "frames, %d with the target or another hit under the card, a baseline hit outside it lost or a frame gap; "
+        "icons %d..%d, edge arrows %d..%d"), openFrames, badOpenFrames, openFrames > 0 ? minIcons : 0, maxIcons,
+        openFrames > 0 ? minArrows : 0, maxArrows));
+
+    // The first closed frame: contiguous, the rect the invalid sentinel while the card still fades (C7), the target
+    // and every baseline hit back, the same icon and edge arrow counts as the frame before the open
+    const bool bHasClose = closed != INDEX_NONE && bHasOpen;
+    const FUnderCardSample& back = bHasClose ? samples[closed] : none;
+    const bool bBack = back.bCardDrawn && !back.HandedCard.bIsValid && back.bTargetHit && back.MissingOutside == 0
+        && back.Icons == prior.Icons && back.Arrows == prior.Arrows;
+    Check(TEXT("n-under-card-close-first-frame"), bHasClose && isContiguous(closed) && bBack, bHasClose
+        ? FString::Printf(TEXT("frame %llu (contiguous %d): card drawn (fading) %d, handed %s, target hit %d, "
+        "baseline hits missing %d, new hits %d, icons %d (before the open %d), edge arrows %d (before the open %d)"),
+        back.Frame, isContiguous(closed) ? 1 : 0, back.bCardDrawn ? 1 : 0, *KeyMenuSmokeRectText(back.HandedCard),
+        back.bTargetHit ? 1 : 0, back.MissingOutside, back.ExtraHits, back.Icons, prior.Icons, back.Arrows,
+        prior.Arrows) : FString::Printf(TEXT("no close found (open sample %d, close sample %d of %d)"), opened,
+        closed, count));
+
+    // Through the fade and after it: no handed rect, the target and every baseline hit stay back, the fade ends
+    int32 fadeFrames = 0;
+    int32 badClosedFrames = 0;
+    for (int32 index = bHasClose ? closed : count; index < count; ++index)
+    {
+        const FUnderCardSample& sample = samples[index];
+        fadeFrames += sample.bCardDrawn ? 1 : 0;
+        badClosedFrames += isContiguous(index) && !sample.HandedCard.bIsValid && sample.bTargetHit
+            && sample.MissingOutside == 0 ? 0 : 1;
+    }
+    const bool bFadeOver = count > 0 && !samples.Last().bCardDrawn;
+    Check(TEXT("n-under-card-closed-through-fade"), bHasClose && fadeFrames > 0 && bFadeOver && badClosedFrames == 0,
+        FString::Printf(TEXT("%d closed frames, %d of them fading, %d with the target gone, a baseline hit lost, a "
+        "handed rect or a frame gap; fade over at the end %d; last icons %d, edge arrows %d (closed baseline %d, %d)"),
+        bHasClose ? count - closed : 0, fadeFrames, badClosedFrames, bFadeOver ? 1 : 0,
+        count > 0 ? samples.Last().Icons : 0, count > 0 ? samples.Last().Arrows : 0, mUnderCardBaseIcons,
+        mUnderCardBaseArrows));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// (a, 61f) The open icon's own glow in the HUD batch as the last DrawHUD left it: the batch's glow override cleared
+// (nothing after the icon inherits it), and the icon's quads, found as the run that starts at its RoundedOutline in the
+// order AppendKeyMenuIcon builds them (one quad per primitive), carrying g = SanitizeGlowScale(the HUD's glow scale x
+// IconGlowFactor(s)): (corner, max(g, MIN_GLOW)) and the 1 px line's half-width alpha on the outline (ASOLFlightHud::
+// GlowRoundedOutline's batch path), (g, 1) on the connector, the key dots and the space bar, (corner, 0) on the
+// rounded fill (GlowRoundedPanel's batch path: a fill ignores the override)
+void FSOLKeyMenuSmoke::CheckIconGlow(const ASOLFlightHud& hud, const FBox2D& icon, const float uiScale)
+{
+    using namespace SOL::Hologram;
+    const FSOLHudShapeBatch* batch = hud.GetHudLayerBatch();
+    const FVector2f left = batch != nullptr ? batch->GetGlowOverride() : FVector2f(-1.0f, -1.0f);
+    Check(TEXT("a-glow-override-cleared"), batch != nullptr && left == FVector2f::ZeroVector, FString::Printf(
+        TEXT("HUD batch %s, glow override left (%.4f, %.4f), want (0, 0)"), batch != nullptr ? TEXT("present")
+        : TEXT("MISSING"), left.X, left.Y));
+
+    // The primitives the open icon replays, in order, and the glow they must carry
+    FSOLHudSymbolPrims prims;
+    SOLHudSymbols::AppendKeyMenuIcon(icon.Min, uiScale, ESOLKeyMenuIconState::Open, prims);
+    const float g = SOLHudShapeMath::SanitizeGlowScale(hud.GetHudGlowScale() * SOLKeyMenu::IconGlowFactor(uiScale));
+    const TArray<FSlateVertex> noVertices;
+    const TArray<FSlateVertex>& vertices = batch != nullptr ? batch->GetVertices() : noVertices;
+    const int32 quads = vertices.Num() / HUD_VERTICES_PER_SHAPE;
+
+    // Returns a quad's centre (the mean of its four corners)
+    const auto quadCentre = [&vertices](const int32 quad)
+    {
+        FVector2f sum = FVector2f::ZeroVector;
+        for (int32 v = 0; v < HUD_VERTICES_PER_SHAPE; ++v)
+        {
+            sum += vertices[quad * HUD_VERTICES_PER_SHAPE + v].Position;
+        }
+        return sum / static_cast<float>(HUD_VERTICES_PER_SHAPE);
+    };
+
+    // Returns a quad's decoded shape kind
+    const auto quadKind = [&vertices](const int32 quad)
+    {
+        ESOLHudShapeKind kind = ESOLHudShapeKind::Line;
+        float param = 0.0f;
+        SOLHudShapeMath::DecodeKind(vertices[quad * HUD_VERTICES_PER_SHAPE].TexCoords[3], kind, param);
+        return kind;
+    };
+
+    // The run's start: the RoundedOutline quad centred on the outline primitive (the icon's first)
+    int32 start = INDEX_NONE;
+    const bool bOutlineFirst = prims.Count > 0 && prims.Prims[0].Kind == ESOLHudPrimKind::RoundedOutline;
+    for (int32 quad = 0; bOutlineFirst && quad < quads && start == INDEX_NONE; ++quad)
+    {
+        start = quadKind(quad) == ESOLHudShapeKind::RoundedOutline && FVector2f::Distance(quadCentre(quad),
+            prims.Prims[0].A) <= KEYMENUSMOKE_QUAD_CENTRE_TOL_PX ? quad : INDEX_NONE;
+    }
+
+    // Each quad of the run against its primitive: kind, glow carriage (and the outline's half-width alpha)
+    int32 outlines = 0;
+    int32 fills = 0;
+    int32 glowQuads = 0;
+    int32 bad = 0;
+    FString firstBad;
+    const bool bRunFits = start != INDEX_NONE && start + prims.Count <= quads;
+    for (int32 index = 0; bRunFits && index < prims.Count; ++index)
+    {
+        const FSOLHudSymbolPrim& prim = prims.Prims[index];
+        const int32 quad = start + index;
+        const FSlateVertex& vertex = vertices[quad * HUD_VERTICES_PER_SHAPE];
+        const FVector2f carried = vertex.MaterialTexCoords;
+        const ESOLHudShapeKind kind = quadKind(quad);
+        bool bGood = true;
+        if (prim.Kind == ESOLHudPrimKind::RoundedOutline)
+        {
+            const float halfWidth = prim.HalfWidthPx > 0.0f ? prim.HalfWidthPx : HUD_LINE_HALF_WIDTH_PX;
+            const int32 alpha = FMath::Clamp(FMath::RoundToInt(halfWidth * HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX), 0,
+                255);
+            bGood = kind == ESOLHudShapeKind::RoundedOutline && static_cast<int32>(vertex.Color.A) == alpha
+                && FMath::IsNearlyEqual(carried.Y, FMath::Max(g, HUD_ROUNDED_OUTLINE_MIN_GLOW), KEYMENUSMOKE_GLOW_TOL);
+            ++outlines;
+        }
+        else if (prim.Kind == ESOLHudPrimKind::RoundedPanel)
+        {
+            bGood = kind == ESOLHudShapeKind::RoundedPanel && carried.Y == 0.0f;
+            ++fills;
+        }
+        else
+        {
+            bGood = kind != ESOLHudShapeKind::RoundedOutline && kind != ESOLHudShapeKind::RoundedPanel
+                && FMath::IsNearlyEqual(carried.X, g, KEYMENUSMOKE_GLOW_TOL) && carried.Y == 1.0f;
+            ++glowQuads;
+        }
+        if (!bGood && bad++ == 0)
+        {
+            firstBad = FString::Printf(TEXT("; first bad: primitive %d (kind %d) quad %d kind %d carries (%.5f, "
+                "%.5f), alpha %d"), index, static_cast<int32>(prim.Kind), quad, static_cast<int32>(kind), carried.X,
+                carried.Y, static_cast<int32>(vertex.Color.A));
+        }
+    }
+    Check(TEXT("a-icon-glow"), bRunFits && bad == 0 && outlines == 1 && fills == 1 && glowQuads > 0,
+        FString::Printf(TEXT("HUD glow %.4f x IconGlowFactor(%.3f) %.4f = g %.4f; %d primitives, run at quad %d of %d: "
+        "%d outline, %d fill, %d glow quads, %d bad%s"), hud.GetHudGlowScale(), uiScale,
+        SOLKeyMenu::IconGlowFactor(uiScale), g, prims.Count, start, quads, outlines, fills, glowQuads, bad,
+        *firstBad));
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Runs the step's action at its start
 void FSOLKeyMenuSmoke::EnterStep(const EStep step, ASOLShipPawn& pawn)
 {
@@ -609,6 +977,37 @@ void FSOLKeyMenuSmoke::EnterStep(const EStep step, ASOLShipPawn& pawn)
         break;
     case EStep::ShotOpen:
         TakeShot(TEXT("Open"));
+        break;
+    case EStep::ShotHover:
+        TakeShot(TEXT("Hover"));
+        break;
+    case EStep::UnderCardDrop:
+        // The card closed: a target where the card opens at this size, the cursor on the icon for the presses
+        mUnderCardSamples.Reset();
+        mUnderCardBaseHits.Reset();
+        if (mHud.IsValid() && mHud->WasKeyMenuIconDrawn())
+        {
+            mIconCenterPx = mHud->GetLastKeyMenuIconRect().GetCenter();
+        }
+        pawn.HandleFlightCursorMoved(mIconCenterPx);
+        if (mOpenCardRect.bIsValid)
+        {
+            // Each size at its own fraction of the card's width: the earlier sizes' targets stay where the card opens
+            // (the same screen fractions), and an icon on one already drawn would be skipped as crowded
+            DropTargetAtScreen(pawn, FVector2D(FMath::Lerp(mOpenCardRect.Min.X, mOpenCardRect.Max.X,
+                KEYMENUSMOKE_UNDER_CARD_X_STEP * (mSize + 1)), mOpenCardRect.GetCenter().Y));
+        }
+        break;
+    case EStep::UnderCardShotClosed:
+        TakeShot(TEXT("UnderCardClosed"));
+        break;
+    case EStep::UnderCardShotOpen:
+        TakeShot(TEXT("UnderCardOpen"));
+        break;
+    case EStep::UnderCardOpen:
+    case EStep::UnderCardClose:
+        pressDown();
+        pawn.HandleFire(false);
         break;
     case EStep::Hover:
     case EStep::IconCursor:
@@ -771,12 +1170,15 @@ void FSOLKeyMenuSmoke::EnterStep(const EStep step, ASOLShipPawn& pawn)
     case EStep::TargetInfo:
     {
         // The dropped target: selected (TARGET card) and its info card; then the cursor on the key icon
+        // (the Drop step's own slot first: the under-card targets of earlier sizes are dropped targets too)
         mTarget = FSOLObjectRef();
         if (mInteraction.IsValid())
         {
+            const int32 droppedSlot = mCombat.IsValid() ? mCombat->GetLastDroppedTargetSlot() : INDEX_NONE;
             for (const FSOLIconHit& hit : mInteraction->GetIconHits())
             {
-                if (hit.Object.Kind == ESOLObjectKind::DroppedTarget)
+                if (hit.Object.Kind == ESOLObjectKind::DroppedTarget
+                    && (!mTarget.IsValid() || hit.Object.Index == droppedSlot))
                 {
                     mTarget = hit.Object;
                 }
@@ -910,6 +1312,22 @@ void FSOLKeyMenuSmoke::ExitStep(const EStep step, ASOLShipPawn& pawn)
             lookText, bOpen ? TEXT("OPEN") : TEXT("closed")));
         Check(TEXT("h-icon-clear-of-date"), icon.bIsValid && date.bIsValid && dateClearPx > 0.0,
             FString::Printf(TEXT("clearance %.2f px = %.2f UI px"), dateClearPx, dateClearPx / s));
+
+        // (a, 61f) the keyboard glyph's icon square: drawn and handed rects ICON_SIZE_PX (24) UI px a side, the hit
+        // rect the icon grown by the hover slack on every side
+        const double sidePx = SOL::KeyMenu::ICON_SIZE_PX * s;
+        const double hitSidePx = sidePx + 2.0 * SOL::Interact::ICON_HIT_SLACK_PX * s;
+        const FBox2D hitRect = SOLKeyMenu::IconHitRect(rects.Icon, rects.UiScale);
+        const FVector2D iconPx = icon.bIsValid ? icon.GetSize() : FVector2D::ZeroVector;
+        const FVector2D hitPx = hitRect.bIsValid ? hitRect.GetSize() : FVector2D::ZeroVector;
+        Check(TEXT("a-icon-size"), icon.bIsValid && FMath::Abs(iconPx.X - sidePx) <= KEYMENUSMOKE_RECT_TOL_PX
+            && FMath::Abs(iconPx.Y - sidePx) <= KEYMENUSMOKE_RECT_TOL_PX
+            && KeyMenuSmokeRectsNear(rects.Icon, icon, KEYMENUSMOKE_RECT_TOL_PX)
+            && FMath::Abs(hitPx.X - hitSidePx) <= KEYMENUSMOKE_RECT_TOL_PX
+            && FMath::Abs(hitPx.Y - hitSidePx) <= KEYMENUSMOKE_RECT_TOL_PX, FString::Printf(TEXT("drawn icon %.3f x "
+            "%.3f UI px (want %.0f), handed %s; hit rect %.3f x %.3f UI px (the icon + %.0f UI px slack a side)"),
+            iconPx.X / s, iconPx.Y / s, SOL::KeyMenu::ICON_SIZE_PX, *KeyMenuSmokeRectText(rects.Icon), hitPx.X / s,
+            hitPx.Y / s, SOL::Interact::ICON_HIT_SLACK_PX));
         break;
     }
     case EStep::Hover:
@@ -982,6 +1400,9 @@ void FSOLKeyMenuSmoke::ExitStep(const EStep step, ASOLShipPawn& pawn)
             FString::Printf(TEXT("clearance %.2f px = %.2f UI px; card %s, speed card %s"), speedClearPx,
             speedClearPx / s, *KeyMenuSmokeRectText(card), *KeyMenuSmokeRectText(speed)));
         mOpenCardRect = card;
+
+        // (a, 61f) the open icon's own glow: nothing leaked past it, its quads carry the scaled glow
+        CheckIconGlow(*hud, icon, s);
         break;
     }
     case EStep::PressInCard:
@@ -1117,8 +1538,8 @@ void FSOLKeyMenuSmoke::ExitStep(const EStep step, ASOLShipPawn& pawn)
             && KeyMenuSmokeRectsNear(card, mOpenCardRect, KEYMENUSMOKE_RECT_TOL_PX), FString::Printf(TEXT("\"%s\" "
             "native %.2f px, fit %.3f, drawn %.2f px in a %.2f px key cell, clip %s on cell %s (widened %.2f / %.2f "
             "px, outline shift up to %.2f), card %s (default %s)"), *wide, nativePx, fit.Scale, drawnPx,
-            cell.GetSize().X, *KeyMenuSmokeRectText(clip), *KeyMenuSmokeRectText(cell), clipLeftPx, clipRightPx, shiftPx,
-            *KeyMenuSmokeRectText(card), *KeyMenuSmokeRectText(mOpenCardRect)));
+            cell.GetSize().X, *KeyMenuSmokeRectText(clip), *KeyMenuSmokeRectText(cell), clipLeftPx, clipRightPx,
+            shiftPx, *KeyMenuSmokeRectText(card), *KeyMenuSmokeRectText(mOpenCardRect)));
 
         // (f) D20 floor: the column-1 binding's wider key name fits below the floor, so it is drawn at the floor
         // factor from its cell's left edge and clipped to the cell exactly; the card unchanged
@@ -1299,6 +1720,34 @@ void FSOLKeyMenuSmoke::ExitStep(const EStep step, ASOLShipPawn& pawn)
         }
         mInteraction->ClearInfo();
         mHud->SetKeyMenuOpenForVerification(false);
+        break;
+    case EStep::UnderCardDrop:
+    {
+        // (n, 61f) the card closed, the target a pointer hit centred where the card opens at this size; the closed
+        // icon and edge arrow counts kept as the baseline (with the target's apparent radius, under the icon fade)
+        const FSOLOverlayIconLayer& layer = hud->GetIconLayer();
+        mUnderCardBaseHits.Append(layer.GetHits().GetData(), layer.GetHits().Num());
+        mUnderCardBaseIcons = layer.GetLastIconCount();
+        mUnderCardBaseArrows = layer.GetLastArrowCount();
+        const FSOLIconHit* targetHit = mUnderCardBaseHits.FindByPredicate([this](const FSOLIconHit& hit)
+        {
+            return mUnderCardTarget.IsValid() && hit.Object == mUnderCardTarget;
+        });
+        const double apparentPx = KeyMenuSmokeFocalPx(mController.Get()) * SOL::COMBAT_TARGET_RADIUS_M
+            / KEYMENUSMOKE_UNDER_CARD_RANGE_M;
+        Check(TEXT("n-under-card-closed"), !bOpen && !card.bIsValid && !rects.Card.bIsValid && targetHit != nullptr
+            && mOpenCardRect.bIsValid && mOpenCardRect.IsInsideOrOn(targetHit->CenterPx),
+            FString::Printf(TEXT("card %s, drawn %s, handed %s; target slot %d hit %d at (%.1f, %.1f), card opens at "
+            "%s; target apparent radius %.2f px (fade starts at %.0f); closed: %d icons, %d edge arrows, %d pointer "
+            "hits"), bOpen ? TEXT("OPEN") : TEXT("closed"),
+            *KeyMenuSmokeRectText(card), *KeyMenuSmokeRectText(rects.Card), mUnderCardTarget.Index,
+            targetHit != nullptr ? 1 : 0, targetHit != nullptr ? targetHit->CenterPx.X : 0.0,
+            targetHit != nullptr ? targetHit->CenterPx.Y : 0.0, *KeyMenuSmokeRectText(mOpenCardRect), apparentPx,
+            SOL::Overlay::ICON_FADE_START_PX, mUnderCardBaseIcons, mUnderCardBaseArrows, mUnderCardBaseHits.Num()));
+        break;
+    }
+    case EStep::UnderCardClose:
+        JudgeUnderCard();
         break;
     case EStep::Lock:
     {

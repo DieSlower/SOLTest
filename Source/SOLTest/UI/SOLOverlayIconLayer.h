@@ -36,6 +36,9 @@ struct FSOLOverlayIconFrame
     TConstArrayView<FSOLNpcCpuShip> Ships;              // NPC ships near the camera (CPU side)
     FSOLObjectRef Highlighted;                          // Hovered or menu object: drawn bright with a ring (SDD 22)
     FSOLObjectRef Selected;                             // Selected target: no pointer hit while its icon is faded
+    FBox2D KeyCardRect = FBox2D(ForceInit);             // The open key card (canvas px; invalid while closed or fading
+                                                        // out, C7): icons and edge arrows centred inside it are not
+                                                        // drawn, hit or counted (61f, SOLKeyMenu::IsHiddenByCard)
 };
 
 /**

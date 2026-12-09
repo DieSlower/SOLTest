@@ -9,6 +9,7 @@
 #include "Npc/SOLNpcTierProcessor.h"
 #include "SOLConstants.h"
 #include "UI/SOLHudShapeBatch.h"
+#include "UI/SOLKeyMenu.h"
 #include "Universe/SOLAnchorSubsystem.h"
 #include "Universe/SOLBodyRegistry.h"
 #include "Universe/SOLKepler.h"
@@ -251,6 +252,7 @@ void FSOLOverlayIconLayer::Draw(FSOLHudShapeBatch& batch, const FSOLOverlayIconF
     const float radiusPx = SOL::Overlay::ICON_RADIUS_PX * frame.UiScale;
     const float padPx = SOL::Hologram::HUD_GLOW_PAD_PX;
     const double marginPx = SOL::Overlay::EDGE_MARGIN_PX * frame.UiScale;
+    const float arrowPx = SOL::Overlay::EDGE_ARROW_PX * frame.UiScale;
     const bool bRingsShown = frame.bCategoryShown[static_cast<int32>(EIconCategory::Ring)];
     for (const int32 index : mOrder)
     {
@@ -264,11 +266,16 @@ void FSOLOverlayIconLayer::Draw(FSOLHudShapeBatch& batch, const FSOLOverlayIconF
         const FLinearColor color = SOLOverlayIcons::CategoryColor(candidate.Category);
         const double darkening = SOLOverlayIcons::DistanceDarkening(candidate.DistanceM, frame.bDarkening);
 
-        // Off screen: remembered for the edge arrows (the nearest get one after the loop)
         // Off screen: remembered for the edge arrows (the nearest get one after the loop); a body whose disc is large
-        // (it fills the view, e.g. low over a planet) fades out of the arrows as its icon would
+        // (it fills the view, e.g. low over a planet) fades out of the arrows as its icon would. An arrow centred under
+        // the open key card (its middle, half its length in from the edge) is not remembered, so it claims no arrow
+        // slot and the next nearest gets one (61f)
         if (!pin.bOnScreen)
         {
+            if (SOLKeyMenu::IsHiddenByCard(pin.PositionPx + pin.Direction * (0.5 * arrowPx), frame.KeyCardRect))
+            {
+                continue;
+            }
             const double rangeCm = local.Size();
             const double tangentCm = FMath::Sqrt(FMath::Max(rangeCm * rangeCm - FMath::Square(placement.RadiusCm), 0.0));
             const double arrowApparentPx = tangentCm > 0.0 ? frame.FocalPx * placement.RadiusCm / tangentCm
@@ -278,6 +285,11 @@ void FSOLOverlayIconLayer::Draw(FSOLHudShapeBatch& batch, const FSOLOverlayIconF
             mArrowColors.Add(color);
             mArrowDistancesM.Add(candidate.DistanceM);
             mArrowBrightness.Add(darkening * SOLOverlayIcons::SizeFade(arrowApparentPx));
+            continue;
+        }
+        // Under the open key card: neither drawn nor a pointer hit, and it claims no spot (61f)
+        if (SOLKeyMenu::IsHiddenByCard(pin.PositionPx, frame.KeyCardRect))
+        {
             continue;
         }
         const double apparentPx = local.X > 0.0 ? frame.FocalPx * placement.RadiusCm / local.X : 0.0;
@@ -326,9 +338,9 @@ void FSOLOverlayIconLayer::Draw(FSOLHudShapeBatch& batch, const FSOLOverlayIconF
         ++mLastIconCount;
     }
 
-    // Edge arrows for the nearest off-screen objects, dimmer than the icons
+    // Edge arrows for the nearest off-screen objects, dimmer than the icons (none under the open key card: those were
+    // never remembered)
     SOLOverlayIcons::SelectBudgeted(mArrowDistancesM, INDEX_NONE, SOL::Overlay::MAX_EDGE_ARROWS, mArrowOrder);
-    const float arrowPx = SOL::Overlay::EDGE_ARROW_PX * frame.UiScale;
     for (const int32 index : mArrowOrder)
     {
         const float intensity = SOL::Overlay::EDGE_ARROW_INTENSITY * static_cast<float>(mArrowBrightness[index]);

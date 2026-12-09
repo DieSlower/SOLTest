@@ -84,6 +84,12 @@ enum class ESOLHudPrimKind : uint8
     Text,           // A glow text sample anchored at A: Text, drawn through the layer's text list, not the batch. B is
                     // its alignment: (0, 0) = A is the top-left (the default), (0.5, 0.5) = A is the centre; UiScale
                     // is the UI scale its font is drawn at
+    RoundedPanel,   // A crisp rounded fill (issue #61 part 61f): centre A, half size B, corner radius RadiusPx (the
+                    // field is reused, so the prim keeps its size), Fill, Intensity
+                    // (FSOLHudShapeBatch::AddRoundedPanel); never raised to the glossary floor
+    RoundedOutline, // One glow stroke along a rounded rectangle (61f look round 2): centre A, half size B, corner
+                    // radius RadiusPx (reused as RoundedPanel does), HalfWidthPx (0 = the 1 px glow line's), Intensity
+                    // (FSOLHudShapeBatch::AddRoundedOutline); the glossary floor raises its corner radius
 };
 
 // The HUD palette role of a primitive (its colour comes from the palette at replay). A dim element is any role at
@@ -208,7 +214,8 @@ struct FSOLRadarScopeParams
  * they reproduce its expressions exactly and never apply the glossary floor); each appends to out (no reset) and
  * returns the primitives it appended (drops are counted in out.DroppedCount). Build draws the glossary picture of a
  * symbol through them at representative parameters, raising every radius, size and dash below
- * SOL::Help::GLOSSARY_MIN_FEATURE_PX to it (D42; lines, text, cards and frames exempt).
+ * SOL::Help::GLOSSARY_MIN_FEATURE_PX to it (D42; lines, text, cards and frames exempt). The one exempt symbol is the
+ * key menu icon (issue #61 part 61f): only its corner radius is held at the floor, its key dots scale unfloored.
  */
 namespace SOLHudSymbols
 {
@@ -223,9 +230,9 @@ namespace SOLHudSymbols
     SOLTEST_API FBox2f Bounds(ESOLHudSymbol symbol, float scale, FSOLHudSymbolPrims& scratch);
 
     // Replays the primitives into a batch (no reset) in the palette's colours with a glow pad (a primitive's PadPx > 0
-    // replaces it; Path is ignored, the menus draw both): one shape per Line ... Panel primitive, what the builder adds
-    // for Icon / EdgeArrow / Card / Frame, none for Text; returns the shapes added. A Card or Frame primitive is built
-    // into cardScratch (overwritten; about 8 KB, so hold one next to the batch)
+    // replaces it; Path is ignored, the menus draw both): one shape per Line ... Panel, RoundedPanel and RoundedOutline
+    // primitive, what the builder adds for Icon / EdgeArrow / Card / Frame, none for Text; returns the shapes added. A
+    // Card or Frame primitive is built into cardScratch (overwritten; about 8 KB, so hold one next to the batch)
     SOLTEST_API int32 AddToBatch(const FSOLHudSymbolPrims& prims, FSOLHudShapeBatch& batch,
         const FSOLHudSymbolPalette& palette, float padPx, FSOLHoloFrameOutput& cardScratch);
 
@@ -304,11 +311,14 @@ namespace SOLHudSymbols
     SOLTEST_API int32 AppendRadialSector(const FVector2f& centre, float scale, float midAngleRad,
         const FSOLHoloRadialSectorLook& sector, bool bHighlighted, FSOLHudSymbolPrims& out);
 
-    // Appends (no reset) the HUD key menu icon, a keycap, with its top-left at topLeft in a state: 8 Line + 8 Arc
-    // outline primitives (Primary, the state's line intensity), a Box fill when Hover or Open, the connector Line from
-    // the icon's bottom centre when Open, and one "?" Text centred on the keycap face (B = (0.5, 0.5), UiScale =
-    // uiScale); returns the primitives appended (SDD 61 4.3, 16 / 17 / 18 shapes replayed; 0 and nothing appended for
-    // a uiScale that is not finite and > 0 or a non-finite topLeft)
+    // Appends (no reset) the HUD key menu icon, a keyboard glyph (61f), with its top-left at topLeft in a state: the
+    // key block's rounded outline, full icon width (ICON_SIZE_PX) and ICON_BODY_HEIGHT_PX tall, vertically centred (one
+    // RoundedOutline, corner ICON_CORNER_PX, Primary, the state's line intensity), 9 key Dots and the space bar Line
+    // (ICON_GLYPH_INTENSITY), the block fill when Hover or Open (one RoundedPanel over the key block with the outline's
+    // corner radius, Primary, Intensity ICON_HOVER_FILL / ICON_OPEN_FILL, Fill ICON_FILL_COVERAGE) and the connector
+    // Line when Open, from the block's bottom edge on the whole canvas pixel nearest its centre X; no Text, no Arc.
+    // Returns the primitives appended (SDD 61 4.3, 11 / 12 / 13 for Idle / Hover / Open, one shape each when replayed;
+    // 0 and nothing appended for a uiScale that is not finite and > 0 or a non-finite topLeft)
     SOLTEST_API int32 AppendKeyMenuIcon(const FVector2D& topLeft, float uiScale, ESOLKeyMenuIconState state,
         FSOLHudSymbolPrims& out);
 

@@ -74,6 +74,6 @@ enum class ESOLHudCard : uint8
     Target,         // The selected target's readout (top right)
     Speed,          // The speed block and the G meter above it (bottom left)
     DateAnchor,     // The sim date and warp, anchor, nearest body and surface lock (top left)
-    KeyMenu,        // The key card under the keycap icon (top left, on demand; SDD 61)
+    KeyMenu,        // The key card under the keyboard icon (top left, on demand; SDD 61)
     Count
 };

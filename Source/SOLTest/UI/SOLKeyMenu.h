@@ -42,8 +42,8 @@ struct FSOLKeyMenuRects
     float UiScale = 1.0f;
 };
 
-// The icon's look in a state: line state, glow factor of its lines, fill glow of its box and whether the connector
-// shows
+// The icon's look in a state: line state, glow factor of its lines (the RoundedOutline and the connector), fill glow of
+// its rounded fill and whether the connector shows
 struct FSOLKeyMenuIconLook
 {
     ESOLKeyMenuIconState State = ESOLKeyMenuIconState::Idle;
@@ -188,4 +188,14 @@ namespace SOLKeyMenu
     // Returns which label an entry shows: Table for every entry but ORBIT_ENTRY, which shows OrbitsOn or OrbitsOff by
     // the orbit lines' live state (D6; an entry out of range is Table)
     SOLTEST_API ESOLKeyMenuLabel PickLabel(int32 entry, bool bOrbitLinesOn);
+
+    // Returns whether an overlay icon or edge arrow drawn at drawCentre is hidden by the open key card (61f): true when
+    // the centre lies inside or on openCardRect; false for a rect that is not valid or has zero area (the "card not
+    // open" sentinel: the HUD hands the rect over only while the card is open, C7) and for a non-finite centre
+    SOLTEST_API bool IsHiddenByCard(const FVector2D& drawCentre, const FBox2D& openCardRect);
+
+    // Returns the icon's glow factor at a UI scale (61f look round 2): clamp(uiScale / ICON_GLOW_FULL_SCALE,
+    // ICON_GLOW_MIN_FACTOR, 1), 1 for a non-finite or non-positive scale. The flight HUD multiplies its glow scale by
+    // it around the icon's replay (the halo shrinks with the icon); the Help glossary's picture keeps the default glow
+    SOLTEST_API float IconGlowFactor(float uiScale);
 }

@@ -16,6 +16,11 @@ enum class ESOLHudShapeKind : uint8
     Panel = 2,      // Rounded box: half width, half height; a borderless fill fading in from its edge (#31)
     Ellipse = 3,    // Ellipse ring, axes along local X and Y: X radius, half width, Y / X radius ratio (SDD 21 C)
     DashedLine = 4, // Dashed capsule segment: half length, half width, dash period in px (SDD 21 C)
+    RoundedPanel = 5, // Rounded rectangle fill with its own corner radius (61f): half width, half height; the corner
+                      // rides in MaterialTexCoords.x; a 1 px edge, the Panel's scanlines and flicker
+    RoundedOutline = 6, // One glow stroke along a rounded rectangle's border (61f look round 2): half width, half
+                        // height; MaterialTexCoords = (corner, own glow scale or 0), the stroke's half width in alpha
+                        // (HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX); the Line kind's glow, no scanlines or flicker
 };
 
 /**
@@ -82,6 +87,23 @@ namespace SOLHudShapeMath
 
     // Signed distance to a rounded box centred on the origin (half size, corner radius)
     SOLTEST_API float PanelDistancePx(const FVector2f& local, const FVector2f& halfSizePx, float cornerRadiusPx);
+
+    // Returns a rounded panel's corner radius as drawn: clamp(cornerPx, 0, max(min(half X, half Y), 0))
+    SOLTEST_API float RoundedPanelCornerPx(const FVector2f& halfSizePx, float cornerPx);
+
+    // Signed distance to a rounded panel (issue #61 part 61f): PanelDistancePx with the corner radius clamped by
+    // RoundedPanelCornerPx (r = 0 a sharp rectangle, r = min(half) a stadium)
+    SOLTEST_API float RoundedPanelDistancePx(const FVector2f& local, const FVector2f& halfSizePx, float cornerPx);
+
+    // Unsigned distance to a rounded rectangle's border (61f look round 2, kind RoundedOutline):
+    // |RoundedPanelDistancePx| with the same corner clamp; a stroke of half width w glows as GlowProfile(this - w, g),
+    // the Line kind's law
+    SOLTEST_API float RoundedOutlineDistancePx(const FVector2f& local, const FVector2f& halfSizePx, float cornerPx);
+
+    // A rounded panel's fill at a signed distance and screen row: fill x clamp(0.5 - distancePx /
+    // HUD_ROUNDED_PANEL_EDGE_PX, 0, 1) (full inside, linear over the 1 px edge centred on the outline, 0 outside) x
+    // the Panel's scanline term (1 + HUD_PANEL_SCANLINE x max(strength, 0) x sin(pi screenY))
+    SOLTEST_API float RoundedPanelFill(float distancePx, float fill, float screenY, float strength);
 
     // Packs a kind and a size parameter (0 <= param < HUD_SHAPE_KIND_STRIDE) into one float
     SOLTEST_API float EncodeKind(ESOLHudShapeKind kind, float param);

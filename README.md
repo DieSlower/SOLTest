@@ -315,6 +315,18 @@ NPC hull-drawn ships fire the same puffs while they maneuver. Puffs are smoothed
 
 Reversing: the two bow jets fire forward-pointing puffs to brake the ship.
 
+![The HUD key card open under the date card](Docs/Images/61-key-menu-open.png)
+
+The HUD key menu (issue #61): a small keyboard icon under the date card opens a card of 24 live key bindings with the orbit-lines ON / OFF row. Overlay icons under the open card are hidden.
+
+![The key card with the target card and the info card](Docs/Images/61-key-menu-info-under-target.png)
+
+The key card open together with the TARGET card, the target zoom panel and the info card, which now sits 8 UI px under the TARGET card.
+
+![The key card at 3840x2160](Docs/Images/61-key-menu-open-4k.png)
+
+The same card at 3840x2160: the keyboard icon is a rounded outline with nine key dots and a space bar, and its halo scales with the UI scale so idle, hover and open stay apart at small sizes too.
+
 ## Development effort
 
 <!-- METRICS:BEGIN -->
@@ -322,11 +334,11 @@ Measured from the Claude Code session logs by `Tools/Metrics/update_metrics.py`;
 
 | Metric | So far |
 |---|---|
-| Work time (wall-clock) | 217.3 h |
-| Time spent answering questions | 15.7 h |
-| Tokens | 11,710.0M |
-| Notional API price | $4,556 |
-| Subagents dispatched | 839 |
+| Work time (wall-clock) | 223.7 h |
+| Time spent answering questions | 15.8 h |
+| Tokens | 11,983.8M |
+| Notional API price | $4,659 |
+| Subagents dispatched | 857 |
 <!-- METRICS:END -->
 
 ## Documentation map

@@ -828,6 +828,8 @@ namespace
         case ESOLHudPrimKind::Box:
             return FBox2f(FVector2f::Min(prim.A, prim.A + prim.B), FVector2f::Max(prim.A, prim.A + prim.B));
         case ESOLHudPrimKind::Panel:
+        case ESOLHudPrimKind::RoundedPanel:
+        case ESOLHudPrimKind::RoundedOutline:
             return FBox2f(prim.A - prim.B, prim.A + prim.B);
         case ESOLHudPrimKind::EdgeArrow:
         {
@@ -842,12 +844,16 @@ namespace
     //////////////////////////////////////////////////////////////////////////
     // Returns why a primitive breaks the glossary floor (D42), "" when it keeps it: Dot / Ring / Arc / Icon /
     // EdgeArrow radius (length), both Ellipse radii, a Box's size, a Panel's half size (floor / 2), a dashed line's
-    // dash and gap; lines (their half widths too), text, cards and frames are exempt
+    // dash and gap, a RoundedOutline's corner radius (61f look round 2: the key menu icon's outline keeps its corner at
+    // the floor; its half size scales with the icon, as the dots do); lines (their half widths too), text, cards,
+    // frames and rounded panels are exempt
     FString GlossaryTestFloorBreach(const FSOLHudSymbolPrim& prim)
     {
         const float floorPx = SOL::Help::GLOSSARY_MIN_FEATURE_PX - GLOSSARYTEST_TOLERANCE;
         switch (prim.Kind)
         {
+        case ESOLHudPrimKind::RoundedOutline:
+            return prim.RadiusPx >= floorPx ? FString() : FString::Printf(TEXT("corner %.3f"), prim.RadiusPx);
         case ESOLHudPrimKind::Dot:
         case ESOLHudPrimKind::Ring:
         case ESOLHudPrimKind::Arc:
@@ -1042,8 +1048,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLGlossaryMinFeatureTest, "SOLTest.Glossary.M
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// Build raises every feature of every named symbol to at least GLOSSARY_MIN_FEATURE_PX at any positive scale (D42),
-// and the bounds still hold the raised primitives; where the HUD builder is already above the floor Build is that
+// Build raises every feature of every named symbol to at least GLOSSARY_MIN_FEATURE_PX at any positive scale (D42;
+// the one exception is KeyMenuIcon's key dots, see SOLTest.HudSymbols.KeyMenuIconGlossary), and the bounds still hold
+// the raised primitives; where the HUD builder is already above the floor Build is that
 // builder unchanged, and lines are never touched by the floor
 bool FSOLGlossaryMinFeatureTest::RunTest(const FString& /*parameters*/)
 {
@@ -1064,7 +1071,11 @@ bool FSOLGlossaryMinFeatureTest::RunTest(const FString& /*parameters*/)
             const float tolerance = GLOSSARYTEST_TOLERANCE * 10.0f * FMath::Max(1.0f, scale);
             for (int32 prim = 0; prim < count; ++prim)
             {
-                const FString breach = GlossaryTestFloorBreach(prims.Prims[prim]);
+                // KeyMenuIcon's key dots scale with the UI scale by design, the D42 exemption of that symbol only (its
+                // RoundedOutline is not exempt: its corner radius is held at the floor, so the loop checks it)
+                const bool bFloorExempt = symbol == ESOLHudSymbol::KeyMenuIcon
+                    && prims.Prims[prim].Kind == ESOLHudPrimKind::Dot;
+                const FString breach = bFloorExempt ? FString() : GlossaryTestFloorBreach(prims.Prims[prim]);
                 TestTrue(FString::Printf(TEXT("%s: prim %d at the floor (%s)"), *what, prim, *breach),
                     breach.IsEmpty());
                 const FBox2f extent = GlossaryTestPrimExtent(prims.Prims[prim]);

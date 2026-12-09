@@ -18,7 +18,14 @@
 #       hologram cards' readouts follow the HUD glow while the menu instance keeps 1): FSOLHudShapeBatch writes (g, 1)
 #       into FSlateVertex::MaterialTexCoords, (0, 0) = use GlowScale. Slate hands MaterialTexCoords to the material's
 #       vertex stage as UV channel 4 only, so NumCustomizedUVs is 3, Customized UV 2 = vertex TexCoord[4], and the
-#       pixel stage reads it as TexCoord[2] (GlowOverride); UV 0 and 1 stay the vertex TexCoord[0] and [1].
+#       pixel stage reads it as TexCoord[2] (GlowOverride); UV 0 and 1 stay the vertex TexCoord[0] and [1]. The
+#       rounded panel kind (5, issue #61 part 61f, SOLHudShapeMath::RoundedPanelDistancePx / RoundedPanelFill) is a fill
+#       with its own corner radius, carried in GlowOverride.x (MaterialTexCoords (corner, 0): a fill has no glow), a
+#       HUD_ROUNDED_PANEL_EDGE_PX linear edge centred on the outline and the panel's scanlines and flicker. The rounded
+#       outline kind (6, 61f look round 2, SOLHudShapeMath::RoundedOutlineDistancePx) is one glow stroke along the same
+#       rounded rectangle's border: |signed distance| minus the stroke's half width (alpha x 255 /
+#       HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX px), the line kind's glow law, no scanlines or flicker; it carries
+#       (corner, its own g) in GlowOverride, its g read when y > 0, else GlowScale.
 # Every default is read from Source/SOLTest/SOLConstants.h (SOL::Hologram HUD_*, SOL::Settings::HUD_EFFECTS_DEFAULT);
 # the parameter names must match SOL::HudShapeMaterialParams and the asset path SOL::Paths::HUD_SHAPE_MATERIAL.
 # Run (editor closed):
@@ -96,7 +103,7 @@ else if (kind < 3.5)
     const float k1 = length(p / (r * r));
     d = (k1 > 1e-6 ? abs(k0 * (k0 - 1.0) / k1) : min(r.x, r.y)) - s2;
 }
-else
+else if (kind < 4.5)
 {
     // Dashed line (phase C; SOLHudShapeMath::DashedLineDistancePx): half length s1, half width s2, period alpha x 255
     // px, dashes from -s1; dx is the distance along the line to the nearest existing dash
@@ -114,28 +121,56 @@ else
     }
     d = length(float2(abs(t - tc) + gapD, p.y)) - s2;
 }
+else
+{
+    // Rounded panel (kind 5, issue #61 part 61f; SOLHudShapeMath::RoundedPanelDistancePx) and rounded outline (kind 6,
+    // 61f look round 2): half size (s1, s2), its own corner radius in the vertex's MaterialTexCoords.x
+    // (GlowOverride.x), clamped to [0, min(half size)]
+    const float rc = clamp(GlowOverride.x, 0.0, max(min(s1, s2), 0.0));
+    const float2 q = abs(p) - float2(s1, s2) + rc;
+    d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rc;
+    if (kind >= 5.5)
+    {
+        // Rounded outline (SOLHudShapeMath::RoundedOutlineDistancePx): the unsigned distance to the border minus the
+        // stroke's half width, which travels in the alpha as whole 1/OutlineSteps px steps; then the Line kind's glow
+        d = abs(d) - VAlpha * 255.0 / OutlineSteps;
+    }
+}
 const bool isPanel = kind >= 1.5 && kind < 2.5;
+const bool isRoundedPanel = kind >= 4.5 && kind < 5.5;
+const bool isOutline = kind >= 5.5;
+const bool isFill = isPanel || isRoundedPanel;   // The fill kinds: no outline glow, scanlines and flicker
 
-// LT glow of the distance from a CoreHalf px core (lines, arcs, ellipses, dashes); a panel has no outline glow. The
-// glow scale g (SDD 37, SOLHudShapeMath::GlowProfile(d, g); 1 = the issue #31 glow, 0 = a crisp core) scales the halo
-// weight, keeps the core pixel at 1 and widens the core's skirt with g (its falloff capped at CoreFMax)
+// LT glow of the distance from a CoreHalf px core (lines, arcs, ellipses, dashes, rounded outlines); a panel has no
+// outline glow. The glow scale g (SDD 37, SOLHudShapeMath::GlowProfile(d, g); 1 = the issue #31 glow, 0 = a crisp
+// core) scales the halo weight, keeps the core pixel at 1 and widens the core's skirt with g (its falloff capped at
+// CoreFMax). A shape's own g rides as (g, 1) in GlowOverride, else the MID's GlowScale; a rounded outline's x holds its
+// corner, so it carries its own g in y (0 = none)
 const float dd = max(d + CoreHalf, 0.0);
-const float g = max(GlowOverride.y > 0.5 ? GlowOverride.x : GlowScale, 0.0);   // A shape's own g, else the MID's
+const float ownG = isOutline ? GlowOverride.y : (GlowOverride.y > 0.5 ? GlowOverride.x : 0.0);
+const bool hasOwnG = isOutline ? GlowOverride.y > 0.0 : GlowOverride.y > 0.5;
+const float g = max(hasOwnG ? ownG : GlowScale, 0.0);
 const float haloW = HaloW * g;
 const float coreF = CoreF / max(g, CoreF / CoreFMax);
-float shape = isPanel ? 0.0 : (1.0 - haloW) * exp(-coreF * max(0.0, dd - CoreHalf))
+float shape = isFill ? 0.0 : (1.0 - haloW) * exp(-coreF * max(0.0, dd - CoreHalf))
     + haloW * exp(-pow(HaloS * dd, HaloP));
 
 // The halo fades to nothing over the outer part of the quad padding, so no quad edge ever shows
 shape *= 1.0 - smoothstep(PadFade * Pad, Pad, dd);
-// (SOLHudShapeMath::PadFade, PanelFill and PanelFlicker; scanlines and flicker scale with the strength slider). A
-// panel is only a fill that fades in over Feather px from its edge: no box outline anywhere (issue #31)
+// (SOLHudShapeMath::PadFade, PanelFill, RoundedPanelFill and PanelFlicker; scanlines and flicker scale with the
+// strength slider). A panel is only a fill that fades in over Feather px from its edge: no box outline anywhere (issue
+// #31). A rounded panel is a fill with a crisp RoundedEdge px linear edge centred on its outline (issue #61 part 61f)
 const float strength0 = max(Strength, 0.0);
+const float panelScan = 1.0 + PanelScan * strength0 * sin(kPi * Parameters.SvPosition.y);
 if (isPanel && d < 0.0)
 {
-    shape += VAlpha * smoothstep(0.0, Feather, -d) * (1.0 + PanelScan * strength0 * sin(kPi * Parameters.SvPosition.y));
+    shape += VAlpha * smoothstep(0.0, Feather, -d) * panelScan;
 }
-if (isPanel)
+if (isRoundedPanel)
+{
+    shape += VAlpha * saturate(0.5 - d / RoundedEdge) * panelScan;
+}
+if (isFill)
 {
     const float fx = age * FlickerRate + FlickerOffset;
     const float fi = floor(fx);
@@ -188,6 +223,7 @@ CONSTANT_PINS = [
     ("ToneGain", "HUD_TONE_GAIN"), ("TonePower", "HUD_TONE_POWER"),
     ("Flicker", "HUD_PANEL_FLICKER"), ("FlickerRate", "HUD_PANEL_FLICKER_RATE_HZ"),
     ("FlickerOffset", "HUD_PANEL_FLICKER_OFFSET"), ("DashFraction", "HUD_DASH_FRACTION"),
+    ("RoundedEdge", "HUD_ROUNDED_PANEL_EDGE_PX"), ("OutlineSteps", "HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX"),
 ]
 
 

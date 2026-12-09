@@ -344,6 +344,10 @@ public:
     const FSOLHudShapeBatch* GetMenuLayerBatch() const;
     const FSOLHudTextList* GetMenuLayerTexts() const;
 
+    // Returns the HUD layer's shape batch as last filled (its glow override as DrawHUD left it), or null without a
+    // shape layer (verification: the key menu icon's own glow, 61f)
+    const FSOLHudShapeBatch* GetHudLayerBatch() const;
+
     // What one card (ESOLHudCard, UI/SOLHudLines.h) drew last frame (verification)
     struct FSOLHudCardStats
     {
@@ -492,6 +496,17 @@ private:
 
     // Draws a glow arc on the HUD batch, or Canvas line segments; false when the batch dropped it
     bool GlowArc(const FVector2f& center, float radiusPx, float halfWidthPx, float midAngleRad, float halfApertureRad,
+        const FLinearColor& color, float intensity);
+
+    // Draws a rounded fill (issue #61 part 61f) on the HUD batch with the Glow* pad, or (Canvas fallback) its bounding
+    // rect at the colour x intensity x fill; false when the batch dropped it or there is nothing to draw on
+    bool GlowRoundedPanel(const FVector2f& center, const FVector2f& halfSizePx, float cornerPx,
+        const FLinearColor& color, float intensity, float fill);
+
+    // Draws a rounded outline (61f look round 2) on the HUD batch with the Glow* pad and the batch's glow override, or
+    // (Canvas fallback) its four straight edges with square corners; false when the batch dropped it or there is
+    // nothing to draw on
+    bool GlowRoundedOutline(const FVector2f& center, const FVector2f& halfSizePx, float cornerPx, float halfWidthPx,
         const FLinearColor& color, float intensity);
 
     // Draws a Text primitive's glyph on the current text list (HUD glow text) or Canvas: its text cached as an FText
@@ -937,9 +952,11 @@ private:
     bool mWasKeyMenuIconDrawn = false;
     FBox2D mLastKeyMenuIconRect = FBox2D(ForceInit);
     ESOLKeyMenuIconState mLastKeyMenuIconState = ESOLKeyMenuIconState::Idle;
+    FBox2D mKeyMenuOpenCardRect = FBox2D(ForceInit);   // This frame's open card rect (invalid while closed): the click
+                                                       // rect and the overlay icons' hide rect (61f)
 
-    // Text primitives' glyphs (the key menu icon's "?"): the source text, its FText (made at the first draw) and its
-    // native size at the scale it was measured at; a fixed table, no per-frame allocation
+    // Text primitives' glyphs (none drawn since 61f replaced the key icon's "?"): the source text, its FText (made at
+    // the first draw) and its native size at the scale it was measured at; a fixed table, no per-frame allocation
     struct FSOLHudGlyph
     {
         const TCHAR* Source = nullptr;

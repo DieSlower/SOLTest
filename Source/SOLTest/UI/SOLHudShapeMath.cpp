@@ -203,6 +203,42 @@ float SOLHudShapeMath::PanelDistancePx(const FVector2f& local, const FVector2f& 
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns a rounded panel's corner radius clamped to [0, min(half size)] (a negative half size reads as 0)
+float SOLHudShapeMath::RoundedPanelCornerPx(const FVector2f& halfSizePx, const float cornerPx)
+{
+    return FMath::Clamp(cornerPx, 0.0f, FMath::Max(FMath::Min(halfSizePx.X, halfSizePx.Y), 0.0f));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Signed distance to a rounded panel: the rounded box with the corner clamped to [0, min(half size)]
+float SOLHudShapeMath::RoundedPanelDistancePx(const FVector2f& local, const FVector2f& halfSizePx, const float cornerPx)
+{
+    return PanelDistancePx(local, halfSizePx, RoundedPanelCornerPx(halfSizePx, cornerPx));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Unsigned distance to a rounded rectangle's border: |RoundedPanelDistancePx| (the same corner clamp)
+float SOLHudShapeMath::RoundedOutlineDistancePx(const FVector2f& local, const FVector2f& halfSizePx,
+    const float cornerPx)
+{
+    return FMath::Abs(RoundedPanelDistancePx(local, halfSizePx, cornerPx));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A rounded panel's fill: full inside, linear over the edge centred on the outline, 0 outside, with the Panel's
+// scanlines
+float SOLHudShapeMath::RoundedPanelFill(const float distancePx, const float fill, const float screenY,
+    const float strength)
+{
+    using namespace SOL::Hologram;
+    const float coverage = FMath::Clamp(0.5f - distancePx / static_cast<float>(HUD_ROUNDED_PANEL_EDGE_PX), 0.0f,
+        1.0f);
+    const float scan = 1.0f + static_cast<float>(HUD_PANEL_SCANLINE) * FMath::Max(strength, 0.0f)
+        * FMath::Sin(UE_PI * screenY);
+    return fill * coverage * scan;
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Packs a kind and a size parameter into one float
 float SOLHudShapeMath::EncodeKind(const ESOLHudShapeKind kind, const float param)
 {
@@ -217,7 +253,7 @@ void SOLHudShapeMath::DecodeKind(const float encoded, ESOLHudShapeKind& outKind,
 {
     const float kind = FMath::Floor(encoded / SOL::Hologram::HUD_SHAPE_KIND_STRIDE + 1.0e-4f);
     outKind = static_cast<ESOLHudShapeKind>(FMath::Clamp(static_cast<int32>(kind), 0,
-        static_cast<int32>(ESOLHudShapeKind::DashedLine)));
+        static_cast<int32>(ESOLHudShapeKind::RoundedOutline)));
     outParam = encoded - kind * SOL::Hologram::HUD_SHAPE_KIND_STRIDE;
 }
 

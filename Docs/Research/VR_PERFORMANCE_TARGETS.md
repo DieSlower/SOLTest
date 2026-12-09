@@ -230,6 +230,14 @@ Nothing here replaces testing on hardware, but pixel throughput and frame time a
   HUD glow 0% 0.315, P6 at 200% 0.323. The flight HUD is far inside the 1.2 ms ceiling; the Overlay Menu is at 96% of
   it and the speed panel above it (1.248 ms before #37 too: a #42 hologram-menu cost, recorded in
   `Docs/TECH_DEBT.md`, not addressed until the VR work).
+- **Measured (#61 part 61f, 2026-12-09, RTX 2080 Ti; SDD 61 section 7).** The HUD key card (the keyboard icon is now
+  11-13 quads, 61c had 16-18 quads plus one text, so cheaper than before). `-SOLSmokeHoloMenuProfile` P7 (card open)
+  minus P0 (closed), medians of three runs: at one XR-4 eye (3840x3744) the whole Slate UI pass GPU is **+0.316 ms**
+  (range +0.314 to +0.318), scoped CPU +0.015 ms, `HUD Time` +0.010, `SlateDrawWindowTime` +0.040. The absolute closed
+  figure at one eye in a single `-SOLSmokeHoloMenuProfile` run is P0 0.619 ms (P0 read 0.322 ms at #37 and 0.614 ms in the 61c
+  measurement, so the closed baseline is not stable across runs), and the card open (P7) reads 0.939 ms (+0.320), **78% of
+  the 1.2 ms one-eye ceiling** of this section (0.939 / 1.2, whole Slate UI pass GPU at 3840x3744, stated the same way as
+  the #37 figures above). At 1920x1080 the delta is +0.043 ms (gate 0.05), P0 0.113 ms and P7 0.151 ms.
 
 ### 7a. Proxy on this machine (user decision, 2026-11-06)
 

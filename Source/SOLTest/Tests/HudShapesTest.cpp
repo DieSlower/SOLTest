@@ -7,6 +7,9 @@
 #include "UI/SOLHudShapeMath.h"
 #include "SOLConstants.h"
 
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Misc/AutomationTest.h"
 
 #include <limits>
@@ -1806,6 +1809,1015 @@ bool FSOLHudShapesBatchGlowOverrideCapacityTest::RunTest(const FString& /*parame
     TestTrue(TEXT("after reset a line fits"), batch.AddLine(a, b, halfWidth, FLinearColor::White, 1.0f, pad));
     HudShapesCheckGlowOverride(*this, batch, 0, HUDSHAPES_NO_OVERRIDE, TEXT("after reset"));
     TestEqual(TEXT("reset: vertex capacity kept"), batch.GetVertices().Max(), vertexMax);
+    return true;
+}
+
+// --- Rounded panel (issue #61 part 61f): a rounded rectangle with its own corner radius and a 1 px edge ---
+
+// Written against the 61f contract before the production code: kind RoundedPanel (5) is a rounded rectangle (half size
+// hx, hy; corner radius r clamped to [0, min(hx, hy)]; r = 0 a sharp rectangle) filled fully inside, over a 1 px
+// (HUD_ROUNDED_PANEL_EDGE_PX) linear edge centred on its outline and not at all outside, with the Panel's scanlines and
+// flicker. Size 1 = hx, the kind's size parameter = hy (as a Panel), the corner radius rides exactly in
+// MaterialTexCoords.x with y = 0 (the size slot cannot hold hy and r to 0.01 px both), alpha = the fill
+
+namespace
+{
+    constexpr float HUDSHAPES_ROUNDED_TOLERANCE = 0.01f;    // Decoded sizes and the carried corner radius (px)
+    constexpr float HUDSHAPES_ROUNDED_CORNER = 4.0f;        // The keyboard icon's corner at UI scale 1
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the point at `fraction` x r from the top-right corner arc's centre along the outward 45 degree diagonal
+    FVector2f HudShapesCornerDiagonal(const FVector2f& half, const float cornerPx, const float fraction)
+    {
+        const FVector2f arcCenter(half.X - cornerPx, half.Y - cornerPx);
+        return arcCenter + FVector2f(UE_INV_SQRT_2, UE_INV_SQRT_2) * (fraction * cornerPx);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesRoundedPanelKindIdTest, "SOLTest.HudShapes.RoundedPanelKindId",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The material branches on the kind ids: the existing kinds keep theirs, the rounded panel is the next one, 5, and the
+// rounded outline (61f look round 2) the one after it, 6
+bool FSOLHudShapesRoundedPanelKindIdTest::RunTest(const FString& /*parameters*/)
+{
+    TestEqual(TEXT("Line"), static_cast<int32>(ESOLHudShapeKind::Line), 0);
+    TestEqual(TEXT("Arc"), static_cast<int32>(ESOLHudShapeKind::Arc), 1);
+    TestEqual(TEXT("Panel"), static_cast<int32>(ESOLHudShapeKind::Panel), 2);
+    TestEqual(TEXT("Ellipse"), static_cast<int32>(ESOLHudShapeKind::Ellipse), 3);
+    TestEqual(TEXT("DashedLine"), static_cast<int32>(ESOLHudShapeKind::DashedLine), 4);
+    TestEqual(TEXT("RoundedPanel"), static_cast<int32>(ESOLHudShapeKind::RoundedPanel), 5);
+    TestEqual(TEXT("RoundedOutline"), static_cast<int32>(ESOLHudShapeKind::RoundedOutline), 6);
+    TestEqual(TEXT("1 px edge"), static_cast<float>(SOL::Hologram::HUD_ROUNDED_PANEL_EDGE_PX), 1.0f);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesRoundedPanelDistanceTest, "SOLTest.HudShapes.RoundedPanelDistance",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The rounded rectangle's signed distance: -min(half) at the centre, 0 on the edge midpoints, rounded by the given
+// corner (clamped to [0, min(half)]); r = 0 is a sharp rectangle; the same as the Panel's box at an in-range corner
+bool FSOLHudShapesRoundedPanelDistanceTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLHudShapeMath::RoundedPanelDistancePx;
+    const FVector2f half(12.0f, 9.0f);
+    constexpr float r = HUDSHAPES_ROUNDED_CORNER;
+    TestEqual(TEXT("centre is -min(half)"), RoundedPanelDistancePx(FVector2f::ZeroVector, half, r), -9.0f,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("right edge midpoint"), RoundedPanelDistancePx(FVector2f(half.X, 0.0f), half, r), 0.0f,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("bottom edge midpoint"), RoundedPanelDistancePx(FVector2f(0.0f, half.Y), half, r), 0.0f,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("2 px outside along -X"), RoundedPanelDistancePx(FVector2f(-half.X - 2.0f, 0.0f), half, r), 2.0f,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("3 px inside along -Y"), RoundedPanelDistancePx(FVector2f(0.0f, -half.Y + 3.0f), half, r), -3.0f,
+        HUDSHAPES_TOLERANCE);
+
+    // On the corner arc the distance is the distance from the arc's centre minus r, in all four quadrants
+    for (const FVector2f sign : { FVector2f(1.0f, 1.0f), FVector2f(-1.0f, 1.0f), FVector2f(1.0f, -1.0f),
+        FVector2f(-1.0f, -1.0f) })
+    {
+        const FVector2f inside = HudShapesCornerDiagonal(half, r, 0.8f) * sign;
+        const FVector2f outside = HudShapesCornerDiagonal(half, r, 1.2f) * sign;
+        TestEqual(FString::Printf(TEXT("0.8 r on the diagonal (%+.0f, %+.0f)"), sign.X, sign.Y),
+            RoundedPanelDistancePx(inside, half, r), -0.2f * r, HUDSHAPES_POS_TOLERANCE);
+        TestEqual(FString::Printf(TEXT("1.2 r on the diagonal (%+.0f, %+.0f)"), sign.X, sign.Y),
+            RoundedPanelDistancePx(outside, half, r), 0.2f * r, HUDSHAPES_POS_TOLERANCE);
+    }
+    TestEqual(TEXT("the sharp corner is outside by sqrt(2) r - r"), RoundedPanelDistancePx(half, half, r),
+        r * UE_SQRT_2 - r, HUDSHAPES_POS_TOLERANCE);
+
+    // A sharp rectangle (r = 0, or a negative r read as 0): the corner point lies on the outline
+    TestEqual(TEXT("r = 0: the corner is on the edge"), RoundedPanelDistancePx(half, half, 0.0f), 0.0f,
+        HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("r < 0 reads as 0"), RoundedPanelDistancePx(half, half, -3.0f), 0.0f, HUDSHAPES_POS_TOLERANCE);
+
+    // r clamps to min(half): a huge corner draws the stadium of r = min(half)
+    const FVector2f probe(half.X - 1.0f, half.Y - 1.0f);
+    TestEqual(TEXT("r clamps to min(half)"), RoundedPanelDistancePx(probe, half, 100.0f),
+        RoundedPanelDistancePx(probe, half, half.Y), HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("the clamp helper"), SOLHudShapeMath::RoundedPanelCornerPx(half, 100.0f), half.Y,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("the clamp helper: in range"), SOLHudShapeMath::RoundedPanelCornerPx(half, r), r,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("the clamp helper: negative"), SOLHudShapeMath::RoundedPanelCornerPx(half, -2.0f), 0.0f,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("the clamp helper: a negative half size"),
+        SOLHudShapeMath::RoundedPanelCornerPx(FVector2f(-1.0f, 5.0f), 3.0f), 0.0f, HUDSHAPES_TOLERANCE);
+
+    // At an in-range corner it is the same box as the Panel's (the existing mirror is unchanged)
+    for (const FVector2f p : { FVector2f(3.0f, -2.0f), FVector2f(11.5f, 8.5f), FVector2f(-14.0f, 10.0f) })
+    {
+        TestEqual(TEXT("same box as PanelDistancePx"), RoundedPanelDistancePx(p, half, r),
+            SOLHudShapeMath::PanelDistancePx(p, half, r), HUDSHAPES_TOLERANCE);
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesRoundedPanelFillTest, "SOLTest.HudShapes.RoundedPanelFill",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The fill is full inside, falls linearly to 0 over a 1 px edge centred on the outline (half at d = 0), 0 outside,
+// and carries the Panel's scanlines; the corner arc at 0.8 r is filled and at 1.2 r empty
+bool FSOLHudShapesRoundedPanelFillTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLHudShapeMath::RoundedPanelFill;
+    constexpr float fill = 0.25f;
+    constexpr float row = 0.0f;         // sin(pi x 0) = 0: no scanline term
+    constexpr float noStrength = 0.0f;
+    TestEqual(TEXT("deep inside: full"), RoundedPanelFill(-20.0f, fill, row, noStrength), fill, HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("half a pixel inside: full"), RoundedPanelFill(-0.5f, fill, row, noStrength), fill,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("a quarter pixel inside: 3/4"), RoundedPanelFill(-0.25f, fill, row, noStrength), 0.75f * fill,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("on the outline: half"), RoundedPanelFill(0.0f, fill, row, noStrength), 0.5f * fill,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("a quarter pixel outside: 1/4"), RoundedPanelFill(0.25f, fill, row, noStrength), 0.25f * fill,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("half a pixel outside: empty"), RoundedPanelFill(0.5f, fill, row, noStrength), 0.0f,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("far outside: empty"), RoundedPanelFill(30.0f, fill, row, noStrength), 0.0f, HUDSHAPES_TOLERANCE);
+
+    // No 8 px feather: 1 px inside is already the full fill, where a Panel is still fading in
+    TestEqual(TEXT("no feather"), RoundedPanelFill(-1.0f, fill, row, noStrength), fill, HUDSHAPES_TOLERANCE);
+    TestTrue(TEXT("a Panel still feathers there"), SOLHudShapeMath::PanelFill(-1.0f, fill, row, noStrength) < fill);
+
+    // The same scanline modulation as the Panel (deep inside both are fill x the scanline term)
+    for (const float strength : { 0.0f, 0.5f, 1.0f })
+    {
+        for (const float screenY : { 0.5f, 101.5f, 7.25f })
+        {
+            TestEqual(FString::Printf(TEXT("scanlines as the Panel's (strength %.1f, row %.2f)"), strength, screenY),
+                RoundedPanelFill(-50.0f, fill, screenY, strength),
+                SOLHudShapeMath::PanelFill(-50.0f, fill, screenY, strength), HUDSHAPES_TOLERANCE);
+        }
+    }
+    TestEqual(TEXT("scanlines scale the edge too"), RoundedPanelFill(0.0f, fill, 0.5f, 1.0f),
+        0.5f * fill * (1.0f + static_cast<float>(SOL::Hologram::HUD_PANEL_SCANLINE)), HUDSHAPES_TOLERANCE);
+
+    // The icon's corner (r = 4 px): filled at 0.8 r on the diagonal, empty at 1.2 r
+    const FVector2f half(12.0f, 9.0f);
+    constexpr float r = HUDSHAPES_ROUNDED_CORNER;
+    const float dIn = SOLHudShapeMath::RoundedPanelDistancePx(HudShapesCornerDiagonal(half, r, 0.8f), half, r);
+    const float dOut = SOLHudShapeMath::RoundedPanelDistancePx(HudShapesCornerDiagonal(half, r, 1.2f), half, r);
+    TestEqual(TEXT("corner: 0.8 r is filled"), RoundedPanelFill(dIn, fill, row, noStrength), fill,
+        HUDSHAPES_TOLERANCE);
+    TestEqual(TEXT("corner: 1.2 r is empty"), RoundedPanelFill(dOut, fill, row, noStrength), 0.0f,
+        HUDSHAPES_TOLERANCE);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesRoundedPanelPackingTest, "SOLTest.HudShapes.RoundedPanelPacking",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The rounded panel's half height packs into the kind slot as a Panel's does and round-trips to 0.01 px up to 512 px;
+// the older kinds still decode as themselves, and a value past the last kind decodes as the last (the rounded outline
+// since 61f look round 2)
+bool FSOLHudShapesRoundedPanelPackingTest::RunTest(const FString& /*parameters*/)
+{
+    const float halfYs[] = { 0.0f, 0.5f, 6.75f, 9.0f, 123.456f, 400.0f, 511.99f, 512.0f };
+    for (const float halfY : halfYs)
+    {
+        const FString label = FString::Printf(TEXT("half Y %.3f"), halfY);
+        const float encoded = SOLHudShapeMath::EncodeKind(ESOLHudShapeKind::RoundedPanel, halfY);
+        TestEqual(label + TEXT(": encoded"), encoded,
+            5.0f * SOL::Hologram::HUD_SHAPE_KIND_STRIDE + halfY, HUDSHAPES_ROUNDED_TOLERANCE);
+        ESOLHudShapeKind kind = ESOLHudShapeKind::Line;
+        float decoded = -1.0f;
+        SOLHudShapeMath::DecodeKind(encoded, kind, decoded);
+        TestTrue(label + TEXT(": kind round-trips"), kind == ESOLHudShapeKind::RoundedPanel);
+        TestEqual(label + TEXT(": half Y round-trips"), decoded, halfY, HUDSHAPES_ROUNDED_TOLERANCE);
+    }
+
+    // The older kinds are unchanged by the new one
+    const ESOLHudShapeKind older[] = { ESOLHudShapeKind::Line, ESOLHudShapeKind::Arc, ESOLHudShapeKind::Panel,
+        ESOLHudShapeKind::Ellipse, ESOLHudShapeKind::DashedLine };
+    for (const ESOLHudShapeKind expected : older)
+    {
+        ESOLHudShapeKind kind = ESOLHudShapeKind::Line;
+        float decoded = -1.0f;
+        SOLHudShapeMath::DecodeKind(SOLHudShapeMath::EncodeKind(expected, 7.5f), kind, decoded);
+        TestTrue(FString::Printf(TEXT("kind %d decodes as itself"), static_cast<int32>(expected)), kind == expected);
+        TestEqual(FString::Printf(TEXT("kind %d param"), static_cast<int32>(expected)), decoded, 7.5f,
+            HUDSHAPES_KIND_TOLERANCE);
+    }
+    ESOLHudShapeKind past = ESOLHudShapeKind::Line;
+    float pastParam = 0.0f;
+    SOLHudShapeMath::DecodeKind(9.0f * SOL::Hologram::HUD_SHAPE_KIND_STRIDE, past, pastParam);
+    TestTrue(TEXT("past the last kind: the last kind (RoundedOutline)"), past == ESOLHudShapeKind::RoundedOutline);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesBatchRoundedPanelTest, "SOLTest.HudShapes.BatchRoundedPanel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// A rounded panel is an axis-aligned quad around its centre grown by the pad (at least half the 1 px edge), with its
+// half size in the size params, its fill in alpha and its clamped corner radius exactly in MaterialTexCoords (r, 0),
+// a glow override or not (the fill kinds have no glow); it fails and counts a drop when the batch is full
+bool FSOLHudShapesBatchRoundedPanelTest::RunTest(const FString& /*parameters*/)
+{
+    const FVector2f center(31.5f, 120.25f);
+    const FVector2f half(12.0f, 9.0f);
+    constexpr float pad = SOL::Hologram::HUD_PANEL_QUAD_PAD_PX;
+    const FLinearColor color(0.3f, 0.7f, 1.0f, 1.0f);
+    constexpr float intensity = 0.9f;
+    constexpr float fill = 0.15f;
+    constexpr float corner = HUDSHAPES_ROUNDED_CORNER;
+    const FColor rgb = (color * intensity).ToFColorSRGB();
+
+    FSOLHudShapeBatch batch;
+    batch.Initialize(SOL::Hologram::HUD_MAX_SHAPES);
+    TestTrue(TEXT("rounded panel added"), batch.AddRoundedPanel(center, half, corner, color, intensity, fill, pad));
+    TestEqual(TEXT("one shape"), batch.GetShapeCount(), 1);
+    HudShapesCheckIndices(*this, batch, 0);
+    HudShapesCheckParams(*this, batch, 0, half.X, ESOLHudShapeKind::RoundedPanel, half.Y, rgb,
+        FMath::RoundToInt(255.0f * fill), 1);
+    HudShapesCheckCorners(*this, batch, 0, half + FVector2f(pad, pad));
+    HudShapesCheckGlowOverride(*this, batch, 0, FVector2f(corner, 0.0f), TEXT("corner carried"));
+    for (const FSlateVertex& vertex : batch.GetVertices())
+    {
+        const FVector2f offset = HudShapesPos(vertex) - center;
+        const FVector2f local = HudShapesLocal(vertex);
+        TestEqual(TEXT("local.x = pos.x - centre.x"), local.X, offset.X, HUDSHAPES_POS_TOLERANCE);
+        TestEqual(TEXT("local.y = pos.y - centre.y"), local.Y, offset.Y, HUDSHAPES_POS_TOLERANCE);
+    }
+
+    // Exact corner carriage across the range, clamped to [0, min(half)]
+    const FVector2f big(300.0f, 64.0f);
+    TestTrue(TEXT("fractional corner"), batch.AddRoundedPanel(center, big, 2.6875f, color, intensity, fill, pad));
+    HudShapesCheckGlowOverride(*this, batch, 1, FVector2f(2.6875f, 0.0f), TEXT("fractional corner"));
+    TestTrue(TEXT("64 px corner"), batch.AddRoundedPanel(center, big, 64.0f, color, intensity, fill, pad));
+    HudShapesCheckGlowOverride(*this, batch, 2, FVector2f(64.0f, 0.0f), TEXT("64 px corner"));
+    TestTrue(TEXT("too-large corner"), batch.AddRoundedPanel(center, half, 50.0f, color, intensity, fill, pad));
+    HudShapesCheckGlowOverride(*this, batch, 3, FVector2f(half.Y, 0.0f), TEXT("clamped to min(half)"));
+    TestTrue(TEXT("negative corner"), batch.AddRoundedPanel(center, half, -1.0f, color, intensity, fill, pad));
+    HudShapesCheckGlowOverride(*this, batch, 4, FVector2f(0.0f, 0.0f), TEXT("negative reads as 0"));
+
+    // The fill clamps to [0, 1]
+    TestTrue(TEXT("over-full"), batch.AddRoundedPanel(center, half, corner, color, intensity, 1.7f, pad));
+    HudShapesCheckParams(*this, batch, 5, half.X, ESOLHudShapeKind::RoundedPanel, half.Y, rgb, 255, 1);
+    TestTrue(TEXT("negative fill"), batch.AddRoundedPanel(center, half, corner, color, intensity, -0.2f, pad));
+    HudShapesCheckParams(*this, batch, 6, half.X, ESOLHudShapeKind::RoundedPanel, half.Y, rgb, 0, 1);
+
+    // A pad below half the edge still covers the edge's outer half pixel
+    TestTrue(TEXT("no pad"), batch.AddRoundedPanel(center, half, corner, color, intensity, fill, 0.0f));
+    HudShapesCheckCorners(*this, batch, 7,
+        half + FVector2f(0.5f, 0.5f) * static_cast<float>(SOL::Hologram::HUD_ROUNDED_PANEL_EDGE_PX));
+
+    // A glow override does not reach the rounded panel (it carries its corner), nor does it leak into later shapes
+    batch.SetGlowOverride(HUDSHAPES_OVERRIDE_SCALE);
+    TestTrue(TEXT("under an override"), batch.AddRoundedPanel(center, half, corner, color, intensity, fill, pad));
+    HudShapesCheckGlowOverride(*this, batch, 8, FVector2f(corner, 0.0f), TEXT("under an override"));
+    TestTrue(TEXT("a line after it"), batch.AddLine(center, center + FVector2f(10.0f, 0.0f),
+        SOL::Hologram::HUD_LINE_HALF_WIDTH_PX, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 9, FVector2f(HUDSHAPES_OVERRIDE_SCALE, 1.0f), TEXT("the line keeps it"));
+
+    // Capacity: a full batch drops and counts it, no growth
+    FSOLHudShapeBatch small;
+    small.Initialize(1);
+    const int32 vertexMax = small.GetVertices().Max();
+    TestTrue(TEXT("first fits"), small.AddRoundedPanel(center, half, corner, color, intensity, fill, pad));
+    TestFalse(TEXT("second dropped"), small.AddRoundedPanel(center, half, corner, color, intensity, fill, pad));
+    TestEqual(TEXT("one dropped"), small.GetDroppedCount(), 1);
+    TestEqual(TEXT("one shape"), small.GetShapeCount(), 1);
+    TestEqual(TEXT("no growth"), small.GetVertices().Max(), vertexMax);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesBatchRoundedPanelNeighboursTest,
+    "SOLTest.HudShapes.BatchRoundedPanelNeighbours",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Adding a rounded panel leaves every other kind's vertices bit-identical: the six older kinds added before and after
+// one match the same six added alone
+bool FSOLHudShapesBatchRoundedPanelNeighboursTest::RunTest(const FString& /*parameters*/)
+{
+    FSOLHudShapeBatch alone;
+    alone.Initialize(SOL::Hologram::HUD_MAX_SHAPES);
+    HudShapesAddEveryKind(alone);
+    FSOLHudShapeBatch mixed;
+    mixed.Initialize(SOL::Hologram::HUD_MAX_SHAPES);
+    TestTrue(TEXT("rounded panel first"), mixed.AddRoundedPanel(FVector2f(5.0f, 6.0f), FVector2f(12.0f, 9.0f),
+        HUDSHAPES_ROUNDED_CORNER, FLinearColor::White, 1.0f, 0.1f, 2.0f));
+    HudShapesAddEveryKind(mixed);
+    const TArray<FSlateVertex>& a = alone.GetVertices();
+    const TArray<FSlateVertex>& b = mixed.GetVertices();
+    if (!TestEqual(TEXT("one more quad"), b.Num(), a.Num() + HUDSHAPES_VERTS_PER_SHAPE))
+    {
+        return true;
+    }
+    for (int32 i = 0; i < a.Num(); ++i)
+    {
+        const FSlateVertex& x = a[i];
+        const FSlateVertex& y = b[i + HUDSHAPES_VERTS_PER_SHAPE];
+        const bool bSame = x.Position == y.Position && x.TexCoords[0] == y.TexCoords[0]
+            && x.TexCoords[1] == y.TexCoords[1] && x.TexCoords[2] == y.TexCoords[2]
+            && x.TexCoords[3] == y.TexCoords[3] && x.MaterialTexCoords == y.MaterialTexCoords && x.Color == y.Color;
+        TestTrue(FString::Printf(TEXT("vertex %d unchanged"), i), bSame);
+    }
+    return true;
+}
+
+// --- Rounded outline (issue #61 part 61f, look round 2): one glow-lit stroke along a rounded rectangle ---
+
+// Written against the 61f look round 2 contract before the production code (user answer 2026-12-09: the key menu
+// icon's 4 lines + 4 arcs showed a 1 px side step, a halo seam and join hot pixels; draw the outline as ONE stroke).
+// Kind RoundedOutline (6) draws the Line / Ring kinds' glow law (core + halo, SOLHudShapeMath::GlowProfile at the glow
+// scale g) at the UNSIGNED distance from the BORDER of a rounded rectangle (half size hx, hy; corner radius r clamped
+// as RoundedPanelCornerPx: [0, min(hx, hy)], r = 0 a sharp rectangle) minus the stroke's half width. Vertex carriage:
+// size 1 = hx, the kind's size parameter = hy (as a RoundedPanel), colour = sRGB(colour x intensity),
+// MaterialTexCoords = (clamped r, g) where g is the batch's current glow override (0 = none: the material's
+// GlowScale). Where the stroke's half width rides is not part of the contract, so the alpha channel is not pinned. The
+// material side (M_SOLHudShape's kind 6 branch) is not unit-testable here; these tests pin the CPU mirror and the
+// vertex carriage
+
+namespace
+{
+    // A 1 px stroke and the key menu icon's body at UI scale 1 (24 x 18 UI px)
+    constexpr float HUDSHAPES_OUTLINE_HALF_WIDTH = SOL::Hologram::HUD_LINE_HALF_WIDTH_PX;
+    const FVector2f HUDSHAPES_OUTLINE_HALF(12.0f, 9.0f);
+
+    // The reference sweep: a grid over the body and 4 px around it, in quarter pixels
+    constexpr float HUDSHAPES_OUTLINE_GRID_STEP = 0.25f;
+    constexpr float HUDSHAPES_OUTLINE_GRID_MARGIN = 4.0f;
+
+    // Signs of the four quadrants (corners): (+, +), (-, +), (+, -), (-, -)
+    const FVector2f HUDSHAPES_QUADRANTS[] = { FVector2f(1.0f, 1.0f), FVector2f(-1.0f, 1.0f), FVector2f(1.0f, -1.0f),
+        FVector2f(-1.0f, -1.0f) };
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the distance from a point to the segment a-b
+    float HudShapesSegmentDistance(const FVector2f& p, const FVector2f& a, const FVector2f& b)
+    {
+        const FVector2f ab = b - a;
+        const float lengthSq = ab.SizeSquared();
+        const float t = lengthSq > 0.0f ? FMath::Clamp(FVector2f::DotProduct(p - a, ab) / lengthSq, 0.0f, 1.0f) : 0.0f;
+        return (p - (a + ab * t)).Size();
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the unsigned distance from a point to a rounded rectangle's border by brute force (the test's
+    // reference): the nearest of its four straight edges and four quarter arcs, the corner clamped to [0, min(half)]
+    float HudShapesReferenceOutline(const FVector2f& p, const FVector2f& half, const float cornerPx)
+    {
+        const float r = FMath::Clamp(cornerPx, 0.0f, FMath::Max(FMath::Min(half.X, half.Y), 0.0f));
+        const float ix = half.X - r;    // The straight edges' half lengths
+        const float iy = half.Y - r;
+        float best = TNumericLimits<float>::Max();
+        best = FMath::Min(best, HudShapesSegmentDistance(p, FVector2f(-ix, -half.Y), FVector2f(ix, -half.Y)));
+        best = FMath::Min(best, HudShapesSegmentDistance(p, FVector2f(-ix, half.Y), FVector2f(ix, half.Y)));
+        best = FMath::Min(best, HudShapesSegmentDistance(p, FVector2f(-half.X, -iy), FVector2f(-half.X, iy)));
+        best = FMath::Min(best, HudShapesSegmentDistance(p, FVector2f(half.X, -iy), FVector2f(half.X, iy)));
+
+        // Each quarter arc: inside its quadrant the distance to its circle, outside it to the arc's nearer end
+        for (const FVector2f& sign : HUDSHAPES_QUADRANTS)
+        {
+            const FVector2f centre(ix * sign.X, iy * sign.Y);
+            const FVector2f d = p - centre;
+            if (d.X * sign.X >= 0.0f && d.Y * sign.Y >= 0.0f)
+            {
+                best = FMath::Min(best, FMath::Abs(d.Size() - r));
+            }
+            else
+            {
+                best = FMath::Min(best, (p - (centre + FVector2f(r * sign.X, 0.0f))).Size());
+                best = FMath::Min(best, (p - (centre + FVector2f(0.0f, r * sign.Y))).Size());
+            }
+        }
+        return best;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Adds one rounded outline of the icon body's size at a point with the default stroke and pad; true if added
+    bool HudShapesAddIconOutline(FSOLHudShapeBatch& batch, const FVector2f& center)
+    {
+        return batch.AddRoundedOutline(center, HUDSHAPES_OUTLINE_HALF, HUDSHAPES_ROUNDED_CORNER,
+            HUDSHAPES_OUTLINE_HALF_WIDTH, FLinearColor(0.2f, 0.6f, 1.0f, 1.0f), 0.7f, SOL::Hologram::HUD_GLOW_PAD_PX);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesRoundedOutlineDistanceTest, "SOLTest.HudShapes.RoundedOutlineDistance",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The outline's distance is the unsigned distance to the rounded rectangle's border: 0 on it, the same 3 px inside and
+// outside an edge, min(half) at the centre, r at a corner arc's centre, 0 on the arcs and correct along their diagonal
+// in all four quadrants, symmetric; r = 0 is a sharp rectangle's outline, r clamps to [0, min(half)]; it equals
+// |RoundedPanelDistancePx| and a brute-force reference over a grid, and is never negative
+bool FSOLHudShapesRoundedOutlineDistanceTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLHudShapeMath::RoundedOutlineDistancePx;
+    const FVector2f half = HUDSHAPES_OUTLINE_HALF;
+    constexpr float r = HUDSHAPES_ROUNDED_CORNER;
+
+    // On the border: the four edge midpoints
+    for (const FVector2f p : { FVector2f(half.X, 0.0f), FVector2f(-half.X, 0.0f), FVector2f(0.0f, half.Y),
+        FVector2f(0.0f, -half.Y) })
+    {
+        TestEqual(FString::Printf(TEXT("edge midpoint (%.0f, %.0f) is on the border"), p.X, p.Y),
+            RoundedOutlineDistancePx(p, half, r), 0.0f, HUDSHAPES_POS_TOLERANCE);
+    }
+
+    // Unsigned: 3 px outside and 3 px inside an edge both read 3
+    TestEqual(TEXT("3 px outside along +X"), RoundedOutlineDistancePx(FVector2f(half.X + 3.0f, 0.0f), half, r), 3.0f,
+        HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("3 px inside along +X"), RoundedOutlineDistancePx(FVector2f(half.X - 3.0f, 0.0f), half, r), 3.0f,
+        HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("3 px outside along -Y"), RoundedOutlineDistancePx(FVector2f(0.0f, -half.Y - 3.0f), half, r), 3.0f,
+        HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("3 px inside along -Y"), RoundedOutlineDistancePx(FVector2f(0.0f, -half.Y + 3.0f), half, r), 3.0f,
+        HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("the centre is min(half) from the border"), RoundedOutlineDistancePx(FVector2f::ZeroVector, half, r),
+        FMath::Min(half.X, half.Y), HUDSHAPES_POS_TOLERANCE);
+
+    // The corner arcs, in all four quadrants: the arc's centre is r from the border, a point on the arc (on the
+    // diagonal and off it) is on the border, 0.8 r and 1.2 r on the diagonal are 0.2 r from it
+    const float offAngle = FMath::DegreesToRadians(20.0f);
+    for (const FVector2f& sign : HUDSHAPES_QUADRANTS)
+    {
+        const FString quadrant = FString::Printf(TEXT("(%+.0f, %+.0f)"), sign.X, sign.Y);
+        const FVector2f arcCentre = (half - FVector2f(r, r)) * sign;
+        TestEqual(TEXT("arc centre is r from the border ") + quadrant, RoundedOutlineDistancePx(arcCentre, half, r), r,
+            HUDSHAPES_POS_TOLERANCE);
+        TestEqual(TEXT("on the arc, on the diagonal ") + quadrant,
+            RoundedOutlineDistancePx(HudShapesCornerDiagonal(half, r, 1.0f) * sign, half, r), 0.0f,
+            HUDSHAPES_POS_TOLERANCE);
+        const FVector2f offDiagonal = arcCentre + FVector2f(FMath::Cos(offAngle), FMath::Sin(offAngle)) * r * sign;
+        TestEqual(TEXT("on the arc, 20 degrees off the edge ") + quadrant,
+            RoundedOutlineDistancePx(offDiagonal, half, r), 0.0f, HUDSHAPES_POS_TOLERANCE);
+        TestEqual(TEXT("0.8 r on the diagonal ") + quadrant,
+            RoundedOutlineDistancePx(HudShapesCornerDiagonal(half, r, 0.8f) * sign, half, r), 0.2f * r,
+            HUDSHAPES_POS_TOLERANCE);
+        TestEqual(TEXT("1.2 r on the diagonal ") + quadrant,
+            RoundedOutlineDistancePx(HudShapesCornerDiagonal(half, r, 1.2f) * sign, half, r), 0.2f * r,
+            HUDSHAPES_POS_TOLERANCE);
+        TestEqual(TEXT("the sharp corner is sqrt(2) r - r outside ") + quadrant,
+            RoundedOutlineDistancePx(half * sign, half, r), r * UE_SQRT_2 - r, HUDSHAPES_POS_TOLERANCE);
+    }
+
+    // Symmetric in X and Y
+    for (const FVector2f p : { FVector2f(3.0f, 7.0f), FVector2f(10.5f, 6.25f), FVector2f(14.0f, 2.0f),
+        FVector2f(1.0f, 11.5f), FVector2f(9.0f, 8.0f) })
+    {
+        const float value = RoundedOutlineDistancePx(p, half, r);
+        const FString label = FString::Printf(TEXT("symmetric at (%.2f, %.2f)"), p.X, p.Y);
+        TestEqual(label + TEXT(": -x"), RoundedOutlineDistancePx(FVector2f(-p.X, p.Y), half, r), value,
+            HUDSHAPES_TOLERANCE);
+        TestEqual(label + TEXT(": -y"), RoundedOutlineDistancePx(FVector2f(p.X, -p.Y), half, r), value,
+            HUDSHAPES_TOLERANCE);
+        TestEqual(label + TEXT(": -x -y"), RoundedOutlineDistancePx(FVector2f(-p.X, -p.Y), half, r), value,
+            HUDSHAPES_TOLERANCE);
+    }
+
+    // r = 0 (or a negative r, read as 0): a sharp rectangle's outline
+    TestEqual(TEXT("r = 0: the corner is on the border"), RoundedOutlineDistancePx(half, half, 0.0f), 0.0f,
+        HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("r = 0: 3-4-5 past the corner"), RoundedOutlineDistancePx(half + FVector2f(3.0f, 4.0f), half, 0.0f),
+        5.0f, HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("r = 0: just inside the corner, nearest edge 1 px"),
+        RoundedOutlineDistancePx(half - FVector2f(1.0f, 2.0f), half, 0.0f), 1.0f, HUDSHAPES_POS_TOLERANCE);
+    TestEqual(TEXT("r < 0 reads as 0"), RoundedOutlineDistancePx(half, half, -3.0f), 0.0f, HUDSHAPES_POS_TOLERANCE);
+
+    // r clamps to min(half): a huge corner draws the stadium of r = min(half)
+    const FVector2f probe(half.X - 1.0f, half.Y - 1.0f);
+    TestEqual(TEXT("r clamps to min(half)"), RoundedOutlineDistancePx(probe, half, 100.0f),
+        RoundedOutlineDistancePx(probe, half, FMath::Min(half.X, half.Y)), HUDSHAPES_TOLERANCE);
+
+    // Over a grid around the body at several corners (in range, fractional, a stadium, clamped, sharp): never
+    // negative, |RoundedPanelDistancePx| and the brute-force reference
+    for (const float corner : { 0.0f, 2.6875f, r, 9.0f, 100.0f })
+    {
+        int32 samples = 0;
+        int32 negatives = 0;
+        int32 panelMismatches = 0;
+        int32 referenceMismatches = 0;
+        FVector2f firstMismatch = FVector2f::ZeroVector;
+        const int32 stepsX = FMath::RoundToInt(2.0f * (half.X + HUDSHAPES_OUTLINE_GRID_MARGIN)
+            / HUDSHAPES_OUTLINE_GRID_STEP);
+        const int32 stepsY = FMath::RoundToInt(2.0f * (half.Y + HUDSHAPES_OUTLINE_GRID_MARGIN)
+            / HUDSHAPES_OUTLINE_GRID_STEP);
+        for (int32 column = 0; column <= stepsX; ++column)
+        {
+            for (int32 row = 0; row <= stepsY; ++row)
+            {
+                const FVector2f p(-half.X - HUDSHAPES_OUTLINE_GRID_MARGIN + column * HUDSHAPES_OUTLINE_GRID_STEP,
+                    -half.Y - HUDSHAPES_OUTLINE_GRID_MARGIN + row * HUDSHAPES_OUTLINE_GRID_STEP);
+                const float value = RoundedOutlineDistancePx(p, half, corner);
+                ++samples;
+                negatives += value < 0.0f ? 1 : 0;
+                const bool bPanel = FMath::Abs(value
+                    - FMath::Abs(SOLHudShapeMath::RoundedPanelDistancePx(p, half, corner))) <= HUDSHAPES_POS_TOLERANCE;
+                const bool bReference = FMath::Abs(value - HudShapesReferenceOutline(p, half, corner))
+                    <= HUDSHAPES_POS_TOLERANCE;
+                firstMismatch = (!bPanel || !bReference) && panelMismatches + referenceMismatches == 0 ? p
+                    : firstMismatch;
+                panelMismatches += bPanel ? 0 : 1;
+                referenceMismatches += bReference ? 0 : 1;
+            }
+        }
+        const FString label = FString::Printf(TEXT("corner %.4f over %d samples"), corner, samples);
+        TestEqual(label + TEXT(": never negative"), negatives, 0);
+        TestEqual(FString::Printf(TEXT("%s: equals |RoundedPanelDistancePx| (first miss at (%.2f, %.2f))"), *label,
+            firstMismatch.X, firstMismatch.Y), panelMismatches, 0);
+        TestEqual(FString::Printf(TEXT("%s: equals the brute-force border distance (first miss at (%.2f, %.2f))"),
+            *label, firstMismatch.X, firstMismatch.Y), referenceMismatches, 0);
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesRoundedOutlineGlowTest, "SOLTest.HudShapes.RoundedOutlineGlow",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The outline's stroke is the Line kind's: along each straight edge RoundedOutlineDistancePx - w is the Line kind's
+// capsule distance (LineDistancePx) to that edge, round each corner the full ring's (ArcDistancePx, half aperture pi)
+// about the arc's centre; so its glow at a point, GlowProfile(RoundedOutlineDistancePx - w, g) (no new glow function),
+// is the Line kind's GlowProfile(LineDistancePx, g) at that distance for every glow scale: 1 (the core) on the border,
+// below 1% one glow pad outside the stroke
+bool FSOLHudShapesRoundedOutlineGlowTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLHudShapeMath::RoundedOutlineDistancePx;
+    using SOLHudShapeMath::GlowProfile;
+    const FVector2f half = HUDSHAPES_OUTLINE_HALF;
+    constexpr float r = HUDSHAPES_ROUNDED_CORNER;
+    constexpr float w = HUDSHAPES_OUTLINE_HALF_WIDTH;
+    constexpr float pad = SOL::Hologram::HUD_GLOW_PAD_PX;
+
+    // The four straight edges as Line kinds: midpoint, direction along the edge, the outward normal, half length
+    struct FHudShapesEdge
+    {
+        FVector2f Mid;
+        FVector2f Along;
+        FVector2f Out;
+        float HalfLength;
+        const TCHAR* Name;
+    };
+    const FHudShapesEdge edges[] = {
+        { FVector2f(0.0f, -half.Y), FVector2f(1.0f, 0.0f), FVector2f(0.0f, -1.0f), half.X - r, TEXT("top") },
+        { FVector2f(0.0f, half.Y), FVector2f(1.0f, 0.0f), FVector2f(0.0f, 1.0f), half.X - r, TEXT("bottom") },
+        { FVector2f(-half.X, 0.0f), FVector2f(0.0f, 1.0f), FVector2f(-1.0f, 0.0f), half.Y - r, TEXT("left") },
+        { FVector2f(half.X, 0.0f), FVector2f(0.0f, 1.0f), FVector2f(1.0f, 0.0f), half.Y - r, TEXT("right") } };
+    const float alongFractions[] = { -1.0f, -0.5f, 0.0f, 0.3f, 1.0f };
+    const float outOffsets[] = { -2.5f, -1.0f, -0.25f, 0.0f, 0.4f, 1.5f, 2.5f, 6.0f };   // Negative: inside
+    for (const FHudShapesEdge& edge : edges)
+    {
+        for (const float fraction : alongFractions)
+        {
+            for (const float out : outOffsets)
+            {
+                const float along = fraction * edge.HalfLength;
+                const FVector2f p = edge.Mid + edge.Along * along + edge.Out * out;
+                TestEqual(FString::Printf(TEXT("%s edge: along %.2f out %.2f is the Line kind's distance"), edge.Name,
+                    along, out), RoundedOutlineDistancePx(p, half, r) - w,
+                    SOLHudShapeMath::LineDistancePx(FVector2f(along, out), edge.HalfLength, w),
+                    HUDSHAPES_POS_TOLERANCE);
+            }
+        }
+    }
+
+    // The four corners as full rings about the arc centres, for points in the corner's quadrant (inside and outside)
+    const float cornerOffsets[] = { 0.0f, 0.5f, 1.5f, 3.0f, 4.0f, 5.5f, 7.0f };
+    for (const FVector2f& sign : HUDSHAPES_QUADRANTS)
+    {
+        const FVector2f arcCentre = (half - FVector2f(r, r)) * sign;
+        for (const float a : cornerOffsets)
+        {
+            for (const float b : cornerOffsets)
+            {
+                const FVector2f local = FVector2f(a, b) * sign;
+                TestEqual(FString::Printf(TEXT("corner (%+.0f, %+.0f) offset (%.1f, %.1f) is the ring's distance"),
+                    sign.X, sign.Y, a, b), RoundedOutlineDistancePx(arcCentre + local, half, r) - w,
+                    SOLHudShapeMath::ArcDistancePx(local, r, w, UE_PI), HUDSHAPES_POS_TOLERANCE);
+            }
+        }
+    }
+
+    // The glow: the Line kind's law at the outline's distance, for every sampled glow scale
+    const FVector2f probes[] = { FVector2f(half.X, 0.0f), FVector2f(0.0f, -half.Y + 2.0f), FVector2f(0.0f, 0.0f),
+        HudShapesCornerDiagonal(half, r, 1.0f), HudShapesCornerDiagonal(half, r, 0.5f),
+        HudShapesCornerDiagonal(half, r, 1.6f) * FVector2f(-1.0f, 1.0f), FVector2f(half.X + 5.0f, -3.0f),
+        FVector2f(-half.X - 20.0f, half.Y + 10.0f), FVector2f(half.X + pad + w, 0.0f) };
+    for (const float g : HUDSHAPES_GLOW_SCALES)
+    {
+        for (const FVector2f& p : probes)
+        {
+            const float u = RoundedOutlineDistancePx(p, half, r);
+            TestEqual(FString::Printf(TEXT("g %.2f at (%.2f, %.2f): the Line kind's glow at the outline distance"), g,
+                p.X, p.Y), GlowProfile(u - w, g),
+                GlowProfile(SOLHudShapeMath::LineDistancePx(FVector2f(0.0f, u), HUDSHAPES_LINE_HALF_LENGTH, w), g),
+                HUDSHAPES_TOLERANCE);
+        }
+        TestEqual(FString::Printf(TEXT("g %.2f: the core (1) on the border"), g),
+            GlowProfile(RoundedOutlineDistancePx(FVector2f(0.0f, half.Y), half, r) - w, g), 1.0f, HUDSHAPES_TOLERANCE);
+        TestTrue(FString::Printf(TEXT("g %.2f: below 1%% one glow pad outside the stroke"), g),
+            GlowProfile(RoundedOutlineDistancePx(FVector2f(half.X + pad + w, 0.0f), half, r) - w, g) < 0.01f);
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesRoundedOutlinePackingTest, "SOLTest.HudShapes.RoundedOutlinePacking",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// The rounded outline's half height packs into the kind slot (kind 6) as a rounded panel's does and round-trips to
+// 0.01 px up to 512 px; every older kind still decodes as itself, and a value past the last kind decodes as the outline
+bool FSOLHudShapesRoundedOutlinePackingTest::RunTest(const FString& /*parameters*/)
+{
+    const float halfYs[] = { 0.0f, 0.5f, 6.75f, 9.0f, 27.0f, 123.456f, 400.0f, 511.99f, 512.0f };
+    for (const float halfY : halfYs)
+    {
+        const FString label = FString::Printf(TEXT("half Y %.3f"), halfY);
+        const float encoded = SOLHudShapeMath::EncodeKind(ESOLHudShapeKind::RoundedOutline, halfY);
+        TestEqual(label + TEXT(": encoded"), encoded, 6.0f * SOL::Hologram::HUD_SHAPE_KIND_STRIDE + halfY,
+            HUDSHAPES_ROUNDED_TOLERANCE);
+        ESOLHudShapeKind kind = ESOLHudShapeKind::Line;
+        float decoded = -1.0f;
+        SOLHudShapeMath::DecodeKind(encoded, kind, decoded);
+        TestTrue(label + TEXT(": kind round-trips"), kind == ESOLHudShapeKind::RoundedOutline);
+        TestEqual(label + TEXT(": half Y round-trips"), decoded, halfY, HUDSHAPES_ROUNDED_TOLERANCE);
+    }
+
+    // The older kinds are unchanged by the new one
+    const ESOLHudShapeKind older[] = { ESOLHudShapeKind::Line, ESOLHudShapeKind::Arc, ESOLHudShapeKind::Panel,
+        ESOLHudShapeKind::Ellipse, ESOLHudShapeKind::DashedLine, ESOLHudShapeKind::RoundedPanel };
+    for (const ESOLHudShapeKind expected : older)
+    {
+        ESOLHudShapeKind kind = ESOLHudShapeKind::Line;
+        float decoded = -1.0f;
+        SOLHudShapeMath::DecodeKind(SOLHudShapeMath::EncodeKind(expected, 7.5f), kind, decoded);
+        TestTrue(FString::Printf(TEXT("kind %d decodes as itself"), static_cast<int32>(expected)), kind == expected);
+        TestEqual(FString::Printf(TEXT("kind %d param"), static_cast<int32>(expected)), decoded, 7.5f,
+            HUDSHAPES_KIND_TOLERANCE);
+    }
+
+    // Past the last kind (and far past it) decodes as the last, the outline
+    for (const float pastKind : { 7.0f, 9.0f })
+    {
+        ESOLHudShapeKind past = ESOLHudShapeKind::Line;
+        float pastParam = 0.0f;
+        SOLHudShapeMath::DecodeKind(pastKind * SOL::Hologram::HUD_SHAPE_KIND_STRIDE, past, pastParam);
+        TestTrue(FString::Printf(TEXT("kind value %.0f clamps to the outline"), pastKind),
+            past == ESOLHudShapeKind::RoundedOutline);
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesBatchRoundedOutlineTest, "SOLTest.HudShapes.BatchRoundedOutline",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// A rounded outline is one axis-aligned quad around its centre reaching half size + half width + pad (the stroke and
+// its halo), its half size in the size params (kind 6), its colour a line's (sRGB(colour x intensity)), and its
+// MaterialTexCoords (clamped corner, g): g the batch's glow override while one is set (sanitized; an override of 0
+// as HUD_ROUNDED_OUTLINE_MIN_GLOW, since 0 means none), 0 with none or after ClearGlowOverride / Reset; adding it does
+// not consume the override, which only changes MaterialTexCoords.y; its alpha is the stroke's half width as
+// round(half width x HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX) whole steps, clamped to [0, 255] (at most 255 / 16 =
+// 15.94 px); it fails and counts a drop when the batch is full
+bool FSOLHudShapesBatchRoundedOutlineTest::RunTest(const FString& /*parameters*/)
+{
+    const FVector2f center(31.5f, 120.25f);
+    const FVector2f half = HUDSHAPES_OUTLINE_HALF;
+    constexpr float corner = HUDSHAPES_ROUNDED_CORNER;
+    constexpr float halfWidth = HUDSHAPES_OUTLINE_HALF_WIDTH;
+    constexpr float pad = SOL::Hologram::HUD_GLOW_PAD_PX;
+    const FLinearColor color(0.3f, 0.7f, 1.0f, 1.0f);
+    constexpr float intensity = 0.7f;
+    const FColor rgb = (color * intensity).ToFColorSRGB();
+    constexpr int32 exactAlpha = 0;     // Alpha tolerance: the half width travels exactly in whole 1/16 px steps
+    TestEqual(TEXT("HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX (1/16 px steps)"),
+        SOL::Hologram::HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX, 16.0f);
+
+    FSOLHudShapeBatch batch;
+    batch.Initialize(SOL::Hologram::HUD_MAX_SHAPES);
+    TestTrue(TEXT("rounded outline added"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity,
+        pad));
+    TestEqual(TEXT("one shape"), batch.GetShapeCount(), 1);
+    TestEqual(TEXT("four vertices"), batch.GetVertices().Num(), HUDSHAPES_VERTS_PER_SHAPE);
+    HudShapesCheckIndices(*this, batch, 0);
+    HudShapesCheckParams(*this, batch, 0, half.X, ESOLHudShapeKind::RoundedOutline, half.Y, rgb,
+        FMath::RoundToInt(halfWidth * 16.0f), exactAlpha);
+    HudShapesCheckCorners(*this, batch, 0, half + FVector2f(halfWidth + pad, halfWidth + pad));
+    HudShapesCheckGlowOverride(*this, batch, 0, FVector2f(corner, 0.0f), TEXT("no override: (corner, 0)"));
+    for (const FSlateVertex& vertex : batch.GetVertices())
+    {
+        const FVector2f offset = HudShapesPos(vertex) - center;
+        const FVector2f local = HudShapesLocal(vertex);
+        TestEqual(TEXT("local.x = pos.x - centre.x"), local.X, offset.X, HUDSHAPES_POS_TOLERANCE);
+        TestEqual(TEXT("local.y = pos.y - centre.y"), local.Y, offset.Y, HUDSHAPES_POS_TOLERANCE);
+    }
+
+    // A wider stroke and another pad: the quad follows both
+    TestTrue(TEXT("wide stroke, pad 3"), batch.AddRoundedOutline(center, half, corner, 2.0f, color, intensity, 3.0f));
+    HudShapesCheckParams(*this, batch, 1, half.X, ESOLHudShapeKind::RoundedOutline, half.Y, rgb, 32, exactAlpha);
+    HudShapesCheckCorners(*this, batch, 1, half + FVector2f(2.0f + 3.0f, 2.0f + 3.0f));
+
+    // No pad: the quad still holds the whole stroke
+    TestTrue(TEXT("no pad"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity, 0.0f));
+    for (int32 v = 2 * HUDSHAPES_VERTS_PER_SHAPE; v < 3 * HUDSHAPES_VERTS_PER_SHAPE
+        && v < batch.GetVertices().Num(); ++v)
+    {
+        const FVector2f local = HudShapesLocal(batch.GetVertices()[v]);
+        TestTrue(FString::Printf(TEXT("no pad: vertex %d holds the stroke"), v),
+            FMath::Abs(local.X) >= half.X + halfWidth - HUDSHAPES_POS_TOLERANCE
+            && FMath::Abs(local.Y) >= half.Y + halfWidth - HUDSHAPES_POS_TOLERANCE);
+    }
+
+    // Exact corner carriage across the range, clamped to [0, min(half)] (shapes 3 to 6)
+    const FVector2f big(300.0f, 64.0f);
+    TestTrue(TEXT("fractional corner"), batch.AddRoundedOutline(center, big, 2.6875f, halfWidth, color, intensity,
+        pad));
+    HudShapesCheckGlowOverride(*this, batch, 3, FVector2f(2.6875f, 0.0f), TEXT("fractional corner"));
+    TestTrue(TEXT("64 px corner"), batch.AddRoundedOutline(center, big, 64.0f, halfWidth, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 4, FVector2f(64.0f, 0.0f), TEXT("64 px corner"));
+    TestTrue(TEXT("too-large corner"), batch.AddRoundedOutline(center, half, 50.0f, halfWidth, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 5, FVector2f(half.Y, 0.0f), TEXT("clamped to min(half)"));
+    TestTrue(TEXT("negative corner"), batch.AddRoundedOutline(center, half, -1.0f, halfWidth, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 6, FVector2f(0.0f, 0.0f), TEXT("negative reads as 0"));
+
+    // Under an override the outline carries (corner, g), and the override stays set for the shapes after it
+    batch.SetGlowOverride(HUDSHAPES_OVERRIDE_SCALE);
+    TestTrue(TEXT("under an override"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity,
+        pad));
+    HudShapesCheckGlowOverride(*this, batch, 7, FVector2f(corner, HUDSHAPES_OVERRIDE_SCALE),
+        TEXT("override: (corner, g)"));
+    TestTrue(TEXT("a line after it"), batch.AddLine(center, center + FVector2f(10.0f, 0.0f), halfWidth, color,
+        intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 8, FVector2f(HUDSHAPES_OVERRIDE_SCALE, 1.0f),
+        TEXT("the line after it keeps (g, 1)"));
+    TestTrue(TEXT("a second outline"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity,
+        pad));
+    HudShapesCheckGlowOverride(*this, batch, 9, FVector2f(corner, HUDSHAPES_OVERRIDE_SCALE),
+        TEXT("the second outline keeps (corner, g)"));
+
+    // The override is sanitized as SetGlowOverride does: past the bound reads the bound, NaN reads 1
+    batch.SetGlowOverride(9.0f);
+    TestTrue(TEXT("override 9"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 10, FVector2f(corner, HUDSHAPES_SCALE_MAX), TEXT("override 9: the bound"));
+    batch.SetGlowOverride(HUDSHAPES_NAN);
+    TestTrue(TEXT("override NaN"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 11, FVector2f(corner, 1.0f), TEXT("override NaN: 1"));
+    batch.SetGlowOverride(HUDSHAPES_LEVEL);
+    TestTrue(TEXT("override at the level"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity,
+        pad));
+    HudShapesCheckGlowOverride(*this, batch, 12, FVector2f(corner, HUDSHAPES_LEVEL), TEXT("override at the level"));
+
+    // An override of 0 (no halo) cannot ride as 0 (that means none): the outline carries HUD_ROUNDED_OUTLINE_MIN_GLOW,
+    // a line after it the plain (0, 1)
+    batch.SetGlowOverride(0.0f);
+    TestTrue(TEXT("override 0"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 13, FVector2f(corner, SOL::Hologram::HUD_ROUNDED_OUTLINE_MIN_GLOW),
+        TEXT("override 0: (corner, MIN_GLOW)"));
+    TestTrue(TEXT("override 0: carried g above 0"), batch.GetVertices().Num() > 13 * HUDSHAPES_VERTS_PER_SHAPE
+        && batch.GetVertices()[13 * HUDSHAPES_VERTS_PER_SHAPE].MaterialTexCoords.Y > 0.0f);
+    TestTrue(TEXT("override 0: a line after it"), batch.AddLine(center, center + FVector2f(10.0f, 0.0f), halfWidth,
+        color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 14, FVector2f(0.0f, 1.0f), TEXT("override 0: the line keeps (0, 1)"));
+
+    // Cleared: (corner, 0) again for the outline and (0, 0) for a line
+    batch.ClearGlowOverride();
+    TestTrue(TEXT("after the clear"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity,
+        pad));
+    HudShapesCheckGlowOverride(*this, batch, 15, FVector2f(corner, 0.0f), TEXT("cleared: (corner, 0)"));
+    TestTrue(TEXT("a line after the clear"), batch.AddLine(center, center + FVector2f(10.0f, 0.0f), halfWidth, color,
+        intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 16, HUDSHAPES_NO_OVERRIDE, TEXT("cleared: the line uses the material's"));
+
+    // The half width's alpha across the range (no .5 ties): whole 1/16 px steps, 0 at 0, and clamped at 255 from the
+    // largest representable half width 255 / 16 = 15.9375 px up
+    struct FWidthAlpha
+    {
+        float HalfWidthPx;
+        int32 Alpha;
+    };
+    constexpr FWidthAlpha widthAlphas[] = { { 0.0f, 0 }, { 0.02f, 0 }, { 0.1f, 2 }, { 1.3f, 21 }, { 2.0f, 32 },
+        { 15.9f, 254 }, { 15.94f, 255 }, { 16.0f, 255 }, { 40.0f, 255 } };
+    for (const FWidthAlpha& entry : widthAlphas)
+    {
+        FSOLHudShapeBatch one;
+        one.Initialize(1);
+        TestTrue(FString::Printf(TEXT("half width %.2f added"), entry.HalfWidthPx), one.AddRoundedOutline(center,
+            half, corner, entry.HalfWidthPx, color, intensity, pad));
+        HudShapesCheckParams(*this, one, 0, half.X, ESOLHudShapeKind::RoundedOutline, half.Y, rgb, entry.Alpha,
+            exactAlpha);
+    }
+
+    // Reset clears an override left set
+    batch.SetGlowOverride(HUDSHAPES_OVERRIDE_SCALE);
+    batch.Reset();
+    TestTrue(TEXT("after reset"), batch.AddRoundedOutline(center, half, corner, halfWidth, color, intensity, pad));
+    HudShapesCheckGlowOverride(*this, batch, 0, FVector2f(corner, 0.0f), TEXT("after reset: (corner, 0)"));
+
+    // The override changes only MaterialTexCoords.y: the same outline with and without one has the same positions,
+    // TexCoords, colour and MaterialTexCoords.x
+    FSOLHudShapeBatch plain;
+    plain.Initialize(1);
+    FSOLHudShapeBatch overridden;
+    overridden.Initialize(1);
+    overridden.SetGlowOverride(HUDSHAPES_OVERRIDE_SCALE);
+    TestTrue(TEXT("plain outline"), plain.AddRoundedOutline(center, half, corner, halfWidth, color, intensity, pad));
+    TestTrue(TEXT("overridden outline"), overridden.AddRoundedOutline(center, half, corner, halfWidth, color,
+        intensity, pad));
+    if (TestEqual(TEXT("same vertex count"), overridden.GetVertices().Num(), plain.GetVertices().Num()))
+    {
+        for (int32 i = 0; i < plain.GetVertices().Num(); ++i)
+        {
+            const FSlateVertex& a = plain.GetVertices()[i];
+            const FSlateVertex& b = overridden.GetVertices()[i];
+            const bool bSame = a.Position == b.Position && a.TexCoords[0] == b.TexCoords[0]
+                && a.TexCoords[1] == b.TexCoords[1] && a.TexCoords[2] == b.TexCoords[2]
+                && a.TexCoords[3] == b.TexCoords[3] && a.Color == b.Color
+                && a.MaterialTexCoords.X == b.MaterialTexCoords.X;
+            TestTrue(FString::Printf(TEXT("vertex %d: only MaterialTexCoords.y differs"), i), bSame);
+        }
+    }
+
+    // Capacity: a full batch drops and counts it, no growth
+    FSOLHudShapeBatch small;
+    small.Initialize(1);
+    const int32 vertexMax = small.GetVertices().Max();
+    TestTrue(TEXT("first fits"), small.AddRoundedOutline(center, half, corner, halfWidth, color, intensity, pad));
+    TestFalse(TEXT("second dropped"), small.AddRoundedOutline(center, half, corner, halfWidth, color, intensity,
+        pad));
+    TestEqual(TEXT("one dropped"), small.GetDroppedCount(), 1);
+    TestEqual(TEXT("one shape"), small.GetShapeCount(), 1);
+    TestEqual(TEXT("no growth"), small.GetVertices().Max(), vertexMax);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesBatchRoundedOutlineNeighboursTest,
+    "SOLTest.HudShapes.BatchRoundedOutlineNeighbours",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// Adding rounded outlines leaves every other kind's vertices bit-identical, with and without a glow override: the six
+// older kinds added between two outlines match the same six added alone
+bool FSOLHudShapesBatchRoundedOutlineNeighboursTest::RunTest(const FString& /*parameters*/)
+{
+    for (const bool bOverride : { false, true })
+    {
+        const FString what = bOverride ? TEXT("with an override") : TEXT("without an override");
+        FSOLHudShapeBatch alone;
+        alone.Initialize(SOL::Hologram::HUD_MAX_SHAPES);
+        FSOLHudShapeBatch mixed;
+        mixed.Initialize(SOL::Hologram::HUD_MAX_SHAPES);
+        if (bOverride)
+        {
+            alone.SetGlowOverride(HUDSHAPES_OVERRIDE_SCALE);
+            mixed.SetGlowOverride(HUDSHAPES_OVERRIDE_SCALE);
+        }
+        HudShapesAddEveryKind(alone);
+        TestTrue(what + TEXT(": outline first"), HudShapesAddIconOutline(mixed, FVector2f(5.0f, 6.0f)));
+        HudShapesAddEveryKind(mixed);
+        TestTrue(what + TEXT(": outline last"), HudShapesAddIconOutline(mixed, FVector2f(50.0f, 60.0f)));
+        const TArray<FSlateVertex>& a = alone.GetVertices();
+        const TArray<FSlateVertex>& b = mixed.GetVertices();
+        if (!TestEqual(what + TEXT(": two more quads"), b.Num(), a.Num() + 2 * HUDSHAPES_VERTS_PER_SHAPE))
+        {
+            continue;
+        }
+        for (int32 i = 0; i < a.Num(); ++i)
+        {
+            const FSlateVertex& x = a[i];
+            const FSlateVertex& y = b[i + HUDSHAPES_VERTS_PER_SHAPE];
+            const bool bSame = x.Position == y.Position && x.TexCoords[0] == y.TexCoords[0]
+                && x.TexCoords[1] == y.TexCoords[1] && x.TexCoords[2] == y.TexCoords[2]
+                && x.TexCoords[3] == y.TexCoords[3] && x.MaterialTexCoords == y.MaterialTexCoords
+                && x.Color == y.Color;
+            TestTrue(FString::Printf(TEXT("%s: vertex %d unchanged"), *what, i), bSame);
+        }
+    }
+    return true;
+}
+
+namespace
+{
+    // The material asset (Tools/UI/create_hud_shape_material.py): the Custom node's description, its variable pins
+    // (the script's variable_pins) and constant pins (its CONSTANT_PINS, each fed by a Constant node holding the
+    // SOLConstants.h value), and two code lines of the kind 5 and kind 6 branches it emits
+    const TCHAR* const HUDSHAPES_MATERIAL_NODE = TEXT("SOLHudShape");
+    const TCHAR* const HUDSHAPES_MATERIAL_VARIABLE_PINS[] = { TEXT("Local"), TEXT("Params"), TEXT("VColor"),
+        TEXT("VAlpha"), TEXT("Time"), TEXT("Strength"), TEXT("Composite"), TEXT("ViewW"), TEXT("ViewH"),
+        TEXT("GlowScale"), TEXT("GlowOverride") };
+    const TCHAR* const HUDSHAPES_MATERIAL_CONSTANT_PINS[] = { TEXT("KindStride"), TEXT("RowCells"), TEXT("Scroll"),
+        TEXT("SignSpeed"), TEXT("SignOffset"), TEXT("JitterMax"), TEXT("Sharp"), TEXT("Corner"), TEXT("CoreFMax"),
+        TEXT("CoreF"), TEXT("HaloW"), TEXT("HaloS"), TEXT("HaloP"), TEXT("Feather"), TEXT("PanelScan"),
+        TEXT("ColorGain"), TEXT("Grain"), TEXT("Scan"), TEXT("B1"), TEXT("B2"), TEXT("B3"), TEXT("Pad"),
+        TEXT("DisplayGamma"), TEXT("TimeWrap"), TEXT("Lattice"), TEXT("HashF"), TEXT("HashS"), TEXT("CoreHalf"),
+        TEXT("PadFade"), TEXT("ToneGain"), TEXT("TonePower"), TEXT("Flicker"), TEXT("FlickerRate"),
+        TEXT("FlickerOffset"), TEXT("DashFraction"), TEXT("RoundedEdge"), TEXT("OutlineSteps") };
+    const TCHAR* const HUDSHAPES_MATERIAL_KIND5_LINE = TEXT("const bool isRoundedPanel = kind >= 4.5 && kind < 5.5;");
+    const TCHAR* const HUDSHAPES_MATERIAL_KIND6_LINE = TEXT("d = abs(d) - VAlpha * 255.0 / OutlineSteps;");
+
+#if WITH_EDITORONLY_DATA
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the Custom node's input of a name, or nullptr
+    const FCustomInput* HudShapesMaterialInput(const UMaterialExpressionCustom& custom, const TCHAR* name)
+    {
+        return custom.Inputs.FindByPredicate([name](const FCustomInput& input)
+        {
+            return input.InputName == FName(name);
+        });
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Asserts a constant pin is fed by a Constant node holding the C++ value (as the script writes it, a float)
+    void HudShapesCheckMaterialConstant(FAutomationTestBase& test, const UMaterialExpressionCustom& custom,
+        const TCHAR* pin, const double expected, const TCHAR* constantName)
+    {
+        const FCustomInput* input = HudShapesMaterialInput(custom, pin);
+        const UMaterialExpressionConstant* constant = input != nullptr
+            ? Cast<UMaterialExpressionConstant>(input->Input.Expression) : nullptr;
+        if (test.TestNotNull(FString::Printf(TEXT("%s pin fed by a Constant node"), pin), constant))
+        {
+            test.TestEqual(FString::Printf(TEXT("%s = %s"), pin, constantName), constant->R,
+                static_cast<float>(expected));
+        }
+    }
+#endif
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudShapesMaterialAssetTest, "SOLTest.HudShapes.MaterialAsset",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (61f review, test-after) The asset at SOL::Paths::HUD_SHAPE_MATERIAL matches its generator script and the C++
+// encoding, so a stale asset (the script or SOLConstants.h changed, the material not rebuilt) fails here: its
+// SOLHudShape Custom node has exactly the script's pins, KindStride / OutlineSteps / RoundedEdge are fed by Constant
+// nodes holding HUD_SHAPE_KIND_STRIDE / HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX / HUD_ROUNDED_PANEL_EDGE_PX, and its
+// code holds the rounded panel (kind 5) and rounded outline (kind 6) branches. Reads editor-only material data (no
+// RHI needed)
+bool FSOLHudShapesMaterialAssetTest::RunTest(const FString& /*parameters*/)
+{
+    const UMaterial* material = LoadObject<UMaterial>(nullptr, SOL::Paths::HUD_SHAPE_MATERIAL);
+    if (!TestNotNull(TEXT("M_SOLHudShape loads as a UMaterial"), material))
+    {
+        return false;
+    }
+#if WITH_EDITORONLY_DATA
+    // The one SOLHudShape Custom node
+    const UMaterialExpressionCustom* custom = nullptr;
+    int32 customCount = 0;
+    for (const TObjectPtr<UMaterialExpression>& expression : material->GetExpressions())
+    {
+        const UMaterialExpressionCustom* candidate = Cast<UMaterialExpressionCustom>(expression.Get());
+        if (candidate != nullptr && candidate->Description == HUDSHAPES_MATERIAL_NODE)
+        {
+            custom = candidate;
+            ++customCount;
+        }
+    }
+    TestEqual(TEXT("one SOLHudShape Custom node"), customCount, 1);
+    if (custom == nullptr)
+    {
+        AddError(TEXT("the SOLHudShape Custom node is missing (rebuild the material with the script)"));
+        return false;
+    }
+
+    // Exactly the script's pins, each present
+    TestEqual(TEXT("pin count = variable + constant pins"), custom->Inputs.Num(),
+        static_cast<int32>(UE_ARRAY_COUNT(HUDSHAPES_MATERIAL_VARIABLE_PINS) + UE_ARRAY_COUNT(
+        HUDSHAPES_MATERIAL_CONSTANT_PINS)));
+    for (const TCHAR* pin : HUDSHAPES_MATERIAL_VARIABLE_PINS)
+    {
+        TestNotNull(FString::Printf(TEXT("variable pin %s"), pin), HudShapesMaterialInput(*custom, pin));
+    }
+    for (const TCHAR* pin : HUDSHAPES_MATERIAL_CONSTANT_PINS)
+    {
+        TestNotNull(FString::Printf(TEXT("constant pin %s"), pin), HudShapesMaterialInput(*custom, pin));
+    }
+
+    // The encoding constants the C++ packs with
+    HudShapesCheckMaterialConstant(*this, *custom, TEXT("KindStride"), SOL::Hologram::HUD_SHAPE_KIND_STRIDE,
+        TEXT("HUD_SHAPE_KIND_STRIDE"));
+    HudShapesCheckMaterialConstant(*this, *custom, TEXT("OutlineSteps"),
+        SOL::Hologram::HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX, TEXT("HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX"));
+    HudShapesCheckMaterialConstant(*this, *custom, TEXT("RoundedEdge"), SOL::Hologram::HUD_ROUNDED_PANEL_EDGE_PX,
+        TEXT("HUD_ROUNDED_PANEL_EDGE_PX"));
+
+    // The kind 5 and kind 6 branches of the shader code
+    TestTrue(TEXT("code: the rounded panel (kind 5) branch"), custom->Code.Contains(HUDSHAPES_MATERIAL_KIND5_LINE));
+    TestTrue(TEXT("code: the rounded outline (kind 6) branch"), custom->Code.Contains(HUDSHAPES_MATERIAL_KIND6_LINE));
+#else
+    AddError(TEXT("needs the editor-only material graph (WITH_EDITORONLY_DATA)"));
+#endif
     return true;
 }
 

@@ -10,6 +10,7 @@
 #include "UI/SOLHoloMenuMath.h"
 #include "UI/SOLHoloRadial.h"
 #include "UI/SOLHudShapeBatch.h"
+#include "UI/SOLHudShapeMath.h"
 #include "UI/SOLHudSymbols.h"
 #include "UI/SOLKeyMenu.h"
 #include "UI/SOLOverlayIcons.h"
@@ -30,7 +31,8 @@
 // override, the cursor and map icon delegation, and Build of each HUD symbol being its Append* builder (D5). The map
 // symbols the user left without a picture (D39: OrbitLine, RouteLeg, RouteLoopLeg, WaypointAbove, WaypointBelow,
 // MapPick, MapGridStem) are not required to build. Build (only Build, never an Append* builder) raises every feature
-// below SOL::Help::GLOSSARY_MIN_FEATURE_PX to it (D42).
+// below SOL::Help::GLOSSARY_MIN_FEATURE_PX to it (D42); the one exemption is the key menu icon (issue #61 part 61f),
+// whose corner radius has its own floor and whose key dots and space bar scale with the UI scale unfloored.
 
 // Helpers here carry names unique across the test files so unity builds do not collide
 namespace
@@ -113,6 +115,8 @@ namespace
         case ESOLHudPrimKind::Box:
             return FBox2f(FVector2f::Min(prim.A, prim.A + prim.B), FVector2f::Max(prim.A, prim.A + prim.B));
         case ESOLHudPrimKind::Panel:
+        case ESOLHudPrimKind::RoundedPanel:
+        case ESOLHudPrimKind::RoundedOutline:
             return FBox2f(prim.A - prim.B, prim.A + prim.B);
         case ESOLHudPrimKind::EdgeArrow:
         {
@@ -142,7 +146,8 @@ namespace
         prim.Intensity = 1.0f;
         prim.Category = SOLOverlayIcons::EIconCategory::Planet;
         prim.Text = TEXT("MANUAL");
-        if (kind == ESOLHudPrimKind::Box || kind == ESOLHudPrimKind::Panel)
+        if (kind == ESOLHudPrimKind::Box || kind == ESOLHudPrimKind::Panel || kind == ESOLHudPrimKind::RoundedPanel
+            || kind == ESOLHudPrimKind::RoundedOutline)
         {
             prim.B = FVector2f(20.0f, 10.0f);
         }
@@ -411,7 +416,8 @@ namespace
     //////////////////////////////////////////////////////////////////////////
     // Returns whether a primitive's features are at least the glossary floor (D42): Dot / Ring / Arc / Icon /
     // EdgeArrow radius (length), both Ellipse radii, a Box's size, a Panel's half size (floor / 2), a dashed line's
-    // dash and gap; lines, text, cards and frames are exempt
+    // dash and gap, a RoundedOutline's corner radius (its half size is a span, not a feature); lines, text, cards,
+    // frames and RoundedPanels are exempt
     bool HudSymbolsTestMeetsFloor(const FSOLHudSymbolPrim& prim)
     {
         const float floorPx = SOL::Help::GLOSSARY_MIN_FEATURE_PX - HUDSYMBOLSTEST_TOLERANCE;
@@ -425,6 +431,8 @@ namespace
             return prim.RadiusPx >= floorPx;
         case ESOLHudPrimKind::Ellipse:
             return prim.RadiusPx >= floorPx && prim.RadiusYPx >= floorPx;
+        case ESOLHudPrimKind::RoundedOutline:
+            return prim.RadiusPx >= floorPx;
         case ESOLHudPrimKind::Box:
             return prim.B.X >= floorPx && prim.B.Y >= floorPx;
         case ESOLHudPrimKind::Panel:
@@ -898,8 +906,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudSymbolsReplayTest, "SOLTest.HudSymbols.A
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// AddToBatch adds one shape per Line ... Panel primitive (a ShapeOnly one too), the builder's shapes for Icon /
-// EdgeArrow / Card / Frame, none for Text, and never resets the batch
+// AddToBatch adds one shape per Line ... Panel, RoundedPanel and RoundedOutline primitive (a ShapeOnly one too), the
+// builder's shapes for Icon / EdgeArrow / Card / Frame, none for Text, and never resets the batch
 bool FSOLHudSymbolsReplayTest::RunTest(const FString& /*parameters*/)
 {
     const FSOLHudSymbolPalette palette = SOLHudSymbols::HudPalette();
@@ -910,7 +918,7 @@ bool FSOLHudSymbolsReplayTest::RunTest(const FString& /*parameters*/)
     // One shape per simple primitive, whatever its path (the menus draw both)
     const ESOLHudPrimKind simple[] = { ESOLHudPrimKind::Line, ESOLHudPrimKind::Ring, ESOLHudPrimKind::Arc,
         ESOLHudPrimKind::Box, ESOLHudPrimKind::Dot, ESOLHudPrimKind::DashedLine, ESOLHudPrimKind::Ellipse,
-        ESOLHudPrimKind::Panel };
+        ESOLHudPrimKind::Panel, ESOLHudPrimKind::RoundedPanel, ESOLHudPrimKind::RoundedOutline };
     for (const ESOLHudPrimKind kind : simple)
     {
         for (const ESOLHudPrimPath path : { ESOLHudPrimPath::Both, ESOLHudPrimPath::ShapeOnly })
@@ -2221,7 +2229,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudSymbolsTextTopLeftTest, "SOLTest.HudSymb
 
 //////////////////////////////////////////////////////////////////////////
 // (61c, test-after) A Text primitive's text starts at A less its alignment B times the drawn size: B (0, 0) puts A at
-// the top-left, (0.5, 0.5) at the centre (the key menu icon's "?"), (1, 1) at the bottom-right
+// the top-left, (0.5, 0.5) at the centre (as the 61c key menu icon's "?" was drawn), (1, 1) at the bottom-right
 bool FSOLHudSymbolsTextTopLeftTest::RunTest(const FString& /*parameters*/)
 {
     FSOLHudSymbolPrim prim;
@@ -2245,69 +2253,305 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudSymbolsKeyMenuIconGlossaryTest, "SOLTest
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// (61c, test-after; SDD 61 4.3 trap 5) The glossary's keycap is the HUD's idle icon with every corner arc at least the
-// glossary floor: at scales where the face's 1 UI px corner is below the floor the arcs are not grown about their
-// centres, so each corner arc still ends where its two lines end (the outline stays closed); at a scale above the
-// floor it is the HUD's own idle icon
+// (61c, test-after; rewritten for the issue #61 part 61f keyboard glyph before the code, and for its look round 2
+// one-stroke outline before the code) The glossary's key menu icon is the HUD's idle icon, 11 primitives: ONE
+// RoundedOutline (centred on the symbol centre, half size 12 s x 9 s, Primary, the idle intensity) whose corner radius
+// is max(ICON_CORNER_PX s, the glossary floor) (SDD 61 4.3 trap 5), the nine key dots and the space bar Line, which
+// scale with the UI scale and are not raised to the floor (D42 exemption for this symbol); no Arc, no Text; where the
+// corner is above the floor it is the HUD's own idle icon. Icon-look redo (24 UI px icon, corner 4 s): the corner
+// first reaches the 2 px floor at scale 0.5, so scale 0.25 (corner 1 px, raised to 2) keeps the floor path covered
 bool FSOLHudSymbolsKeyMenuIconGlossaryTest::RunTest(const FString& /*parameters*/)
 {
     using namespace SOL::KeyMenu;
+    constexpr int32 idlePrims = 11;         // 1 rounded outline + 9 key dots + 1 space bar (no fill)
+    constexpr int32 outlineCount = 1;
+    constexpr int32 lineCount = 1;          // The space bar only
+    constexpr int32 dotCount = 9;
+    const FVector2f centre(200.0f, 100.0f);
     FSOLHudSymbolPrims built;
-    const float scales[] = { 0.5f, 1.0f, 1.5f, 3.0f };
+    const float scales[] = { 0.25f, 0.5f, 1.0f, 1.5f, 3.0f };
+    TestTrue(TEXT("setup: scale 0.25 puts the corner below the glossary floor"),
+        ICON_CORNER_PX * scales[0] < SOL::Help::GLOSSARY_MIN_FEATURE_PX);
     for (const float scale : scales)
     {
         const FString what = FString::Printf(TEXT("scale %.2f"), scale);
-        const int32 count = SOLHudSymbols::Build(ESOLHudSymbol::KeyMenuIcon, FVector2f(200.0f, 100.0f), scale, built);
-        TestEqual(what + TEXT(": 8 lines, 8 arcs and the glyph"), count, 17);
-        if (count != 17)
+        const int32 count = SOLHudSymbols::Build(ESOLHudSymbol::KeyMenuIcon, centre, scale, built);
+        TestEqual(what + TEXT(": 1 rounded outline, 9 key dots and the space bar"), count, idlePrims);
+        if (count != idlePrims)
         {
             continue;
         }
-        // Each rounded square: 4 lines (top, right, bottom, left) then its 4 corner arcs (top-left, top-right,
-        // bottom-right, bottom-left); an arc's end points are its centre plus the radius along its aperture edges
-        for (int32 square = 0; square < 2; ++square)
+
+        // Count the kinds; the outline's corner at max(ICON_CORNER_PX x scale, floor); each dot at
+        // ICON_KEY_DOT_RADIUS_PX x scale with no floor
+        int32 outlines = 0;
+        int32 lines = 0;
+        int32 dots = 0;
+        int32 others = 0;
+        const float cornerPx = FMath::Max(ICON_CORNER_PX * scale, SOL::Help::GLOSSARY_MIN_FEATURE_PX);
+        for (int32 index = 0; index < count; ++index)
         {
-            const FSOLHudSymbolPrim* lines = &built.Prims[square * 8];
-            const FSOLHudSymbolPrim* arcs = &built.Prims[square * 8 + 4];
-            for (int32 corner = 0; corner < 4; ++corner)
+            const FSOLHudSymbolPrim& prim = built.Prims[index];
+            const FString item = FString::Printf(TEXT("%s: prim %d"), *what, index);
+            if (prim.Kind == ESOLHudPrimKind::RoundedOutline)
             {
-                const FSOLHudSymbolPrim& arc = arcs[corner];
-                TestTrue(FString::Printf(TEXT("%s: square %d corner %d is an arc at or above the floor"), *what,
-                    square, corner), arc.Kind == ESOLHudPrimKind::Arc
-                    && arc.RadiusPx >= SOL::Help::GLOSSARY_MIN_FEATURE_PX - HUDSYMBOLSTEST_TOLERANCE);
-                const float a0 = arc.MidAngleRad - arc.HalfApertureRad;
-                const float a1 = arc.MidAngleRad + arc.HalfApertureRad;
-                const FVector2f end0 = arc.A + arc.RadiusPx * FVector2f(FMath::Cos(a0), FMath::Sin(a0));
-                const FVector2f end1 = arc.A + arc.RadiusPx * FVector2f(FMath::Cos(a1), FMath::Sin(a1));
-                // The lines meeting at this corner: corner k joins line (k + 3) % 4's end and line k's start
-                const FVector2f before = lines[(corner + 3) % 4].B;
-                const FVector2f after = lines[corner].A;
-                const float tolerance = 1.0e-2f;
-                const bool bJoined = (end0.Equals(before, tolerance) && end1.Equals(after, tolerance))
-                    || (end0.Equals(after, tolerance) && end1.Equals(before, tolerance));
-                TestTrue(FString::Printf(TEXT("%s: square %d corner %d meets its lines"), *what, square, corner),
-                    bJoined);
+                ++outlines;
+                TestTrue(item + TEXT(" outline role Primary"), prim.Role == ESOLHudPaletteRole::Primary);
+                HudSymbolsTestNear(*this, item + TEXT(" outline at the idle intensity"), prim.Intensity,
+                    ICON_IDLE_INTENSITY, HUDSYMBOLSTEST_INTENSITY_TOLERANCE);
+                HudSymbolsTestCheckPoint(*this, item + TEXT(" outline centred on the symbol"), prim.A,
+                    FVector2D(centre));
+                HudSymbolsTestCheckPoint(*this, item + TEXT(" outline half size 12 s x 9 s"), prim.B,
+                    FVector2D(0.5 * ICON_SIZE_PX * scale, 0.5 * ICON_BODY_HEIGHT_PX * scale));
+                HudSymbolsTestNear(*this, item + TEXT(" outline corner at ICON_CORNER_PX s, at least the floor"),
+                    prim.RadiusPx, cornerPx);
+            }
+            else if (prim.Kind == ESOLHudPrimKind::Line)
+            {
+                ++lines;
+                HudSymbolsTestNear(*this, item + TEXT(" space bar intensity"), prim.Intensity, ICON_GLYPH_INTENSITY,
+                    HUDSYMBOLSTEST_INTENSITY_TOLERANCE);
+            }
+            else if (prim.Kind == ESOLHudPrimKind::Dot)
+            {
+                ++dots;
+                HudSymbolsTestNear(*this, item + TEXT(" key dot radius scales with s (no glossary floor)"),
+                    prim.RadiusPx, ICON_KEY_DOT_RADIUS_PX * scale);
+                HudSymbolsTestNear(*this, item + TEXT(" key dot intensity"), prim.Intensity, ICON_GLYPH_INTENSITY,
+                    HUDSYMBOLSTEST_INTENSITY_TOLERANCE);
+            }
+            else
+            {
+                ++others;
             }
         }
-        TestTrue(what + TEXT(": the glyph is centred text"), built.Prims[16].Kind == ESOLHudPrimKind::Text
-            && built.Prims[16].B.Equals(FVector2f(0.5f, 0.5f)));
+        TestEqual(what + TEXT(": one rounded outline"), outlines, outlineCount);
+        TestEqual(what + TEXT(": one line (the space bar)"), lines, lineCount);
+        TestEqual(what + TEXT(": key dots"), dots, dotCount);
+        TestEqual(what + TEXT(": nothing else (no Arc, no Text)"), others, 0);
     }
 
-    // Above the floor (face corner (ICON_CORNER_PX - ICON_FACE_INSET_PX) x scale >= the floor) Build is the HUD's icon
-    const float bigScale = 2.0f * SOL::Help::GLOSSARY_MIN_FEATURE_PX / FMath::Max(ICON_CORNER_PX - ICON_FACE_INSET_PX,
-        0.25f);
-    SOLHudSymbols::Build(ESOLHudSymbol::KeyMenuIcon, FVector2f::ZeroVector, bigScale, built);
+    // Where the corner (ICON_CORNER_PX x scale) is at or above the floor, Build is the HUD's idle icon, dots included
     FSOLHudSymbolPrims hud;
-    const double half = 0.5 * ICON_SIZE_PX * bigScale;
-    SOLHudSymbols::AppendKeyMenuIcon(FVector2D(-half, -half), bigScale, ESOLKeyMenuIconState::Idle, hud);
-    bool bSame = built.Count == hud.Count;
-    for (int32 index = 0; bSame && index < hud.Count; ++index)
+    for (const float bigScale : { 2.0f * SOL::Help::GLOSSARY_MIN_FEATURE_PX / ICON_CORNER_PX, 3.0f })
     {
-        bSame = built.Prims[index].A.Equals(hud.Prims[index].A, HUDSYMBOLSTEST_TOLERANCE)
-            && built.Prims[index].B.Equals(hud.Prims[index].B, HUDSYMBOLSTEST_TOLERANCE)
-            && FMath::IsNearlyEqual(built.Prims[index].RadiusPx, hud.Prims[index].RadiusPx, HUDSYMBOLSTEST_TOLERANCE);
+        SOLHudSymbols::Build(ESOLHudSymbol::KeyMenuIcon, FVector2f::ZeroVector, bigScale, built);
+        hud.Reset();
+        const double half = 0.5 * ICON_SIZE_PX * bigScale;
+        SOLHudSymbols::AppendKeyMenuIcon(FVector2D(-half, -half), bigScale, ESOLKeyMenuIconState::Idle, hud);
+        bool bSame = built.Count == hud.Count && hud.Count > 0;
+        for (int32 index = 0; bSame && index < hud.Count; ++index)
+        {
+            const FSOLHudSymbolPrim& a = built.Prims[index];
+            const FSOLHudSymbolPrim& b = hud.Prims[index];
+            bSame = a.Kind == b.Kind && a.A.Equals(b.A, HUDSYMBOLSTEST_TOLERANCE)
+                && a.B.Equals(b.B, HUDSYMBOLSTEST_TOLERANCE)
+                && FMath::IsNearlyEqual(a.RadiusPx, b.RadiusPx, HUDSYMBOLSTEST_TOLERANCE)
+                && FMath::IsNearlyEqual(a.Intensity, b.Intensity,
+                    static_cast<float>(HUDSYMBOLSTEST_INTENSITY_TOLERANCE));
+        }
+        TestTrue(FString::Printf(TEXT("scale %.2f: the glossary icon is the HUD's idle icon"), bigScale), bSame);
     }
-    TestTrue(TEXT("above the floor the glossary keycap is the HUD's idle icon"), bSame);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudSymbolsRoundedPanelTest, "SOLTest.HudSymbols.RoundedPanel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (issue #61 part 61f, test-after) The RoundedPanel primitive: it spans centre A +- half size B; AddToBatch replays it
+// as exactly FSOLHudShapeBatch::AddRoundedPanel with its corner radius (RadiusPx), its role's colour, intensity, fill
+// and pad (its own PadPx > 0 replacing the replay's). The key menu icon's hover / open fill is one RoundedPanel over
+// the key block (centre, half size 12 s x 9 s) whose corner radius is the RoundedOutline's (look round 2: the body's
+// one-stroke outline) at every scale (0.25 included), unclamped by the shape renderer, Fill ICON_FILL_COVERAGE,
+// Intensity the look's fill, Primary; idle has none (11 / 12 / 13 primitives)
+bool FSOLHudSymbolsRoundedPanelTest::RunTest(const FString& /*parameters*/)
+{
+    using namespace SOL::KeyMenu;
+    const FSOLHudSymbolPalette palette = SOLHudSymbols::HudPalette();
+
+    // The extent and the replay, with the replay's pad and with the primitive's own
+    FSOLHudSymbolPrim panel;
+    panel.Kind = ESOLHudPrimKind::RoundedPanel;
+    panel.Role = ESOLHudPaletteRole::Secondary;
+    panel.A = FVector2f(100.0f, 80.0f);
+    panel.B = FVector2f(20.0f, 10.0f);
+    panel.RadiusPx = 4.0f;
+    panel.Fill = 0.6f;
+    panel.Intensity = 0.8f;
+    const FBox2f extent = HudSymbolsTestPrimExtent(panel);
+    HudSymbolsTestCheckPoint(*this, TEXT("extent min"), extent.Min, FVector2D(80.0, 70.0));
+    HudSymbolsTestCheckPoint(*this, TEXT("extent max"), extent.Max, FVector2D(120.0, 90.0));
+    FSOLHudSymbolPrims prims;
+    FSOLHudShapeBatch batch;
+    batch.Initialize(SOL::Help::GLOSSARY_MAX_SHAPES);
+    FSOLHudShapeBatch reference;
+    reference.Initialize(SOL::Help::GLOSSARY_MAX_SHAPES);
+    for (const float ownPad : { 0.0f, 3.0f })
+    {
+        panel.PadPx = ownPad;
+        prims.Reset();
+        prims.Add(panel);
+        batch.Reset();
+        reference.Reset();
+        const FString what = FString::Printf(TEXT("own pad %.1f"), ownPad);
+        TestEqual(what + TEXT(": one shape"), SOLHudSymbols::AddToBatch(prims, batch, palette, HUDSYMBOLSTEST_PAD_PX),
+            1);
+        reference.AddRoundedPanel(panel.A, panel.B, panel.RadiusPx,
+            palette.Colors[static_cast<int32>(ESOLHudPaletteRole::Secondary)], panel.Intensity, panel.Fill,
+            ownPad > 0.0f ? ownPad : HUDSYMBOLSTEST_PAD_PX);
+        HudSymbolsTestCheckSameShapes(*this, batch, reference, what + TEXT(": the AddRoundedPanel shape"));
+    }
+
+    // The key menu icon's fill per state and scale
+    struct FHudSymbolsTestIconState
+    {
+        ESOLKeyMenuIconState State;
+        bool bHovered;
+        bool bOpen;
+        int32 Prims;
+    };
+    const FHudSymbolsTestIconState states[] = { { ESOLKeyMenuIconState::Idle, false, false, 11 },
+        { ESOLKeyMenuIconState::Hover, true, false, 12 }, { ESOLKeyMenuIconState::Open, false, true, 13 } };
+    const FVector2D topLeft(40.25, 60.5);
+    for (const float scale : { 0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f })
+    {
+        const double s = scale;
+        const FVector2D bodyCentre = topLeft + FVector2D(0.5 * ICON_SIZE_PX * s, 0.5 * ICON_SIZE_PX * s);
+        const FVector2D bodyHalf(0.5 * ICON_SIZE_PX * s, 0.5 * ICON_BODY_HEIGHT_PX * s);
+        for (const FHudSymbolsTestIconState& state : states)
+        {
+            const FString what = FString::Printf(TEXT("scale %.2f state %d"), scale, static_cast<int32>(state.State));
+            const FSOLKeyMenuIconLook look = SOLKeyMenu::IconLook(state.bHovered, state.bOpen);
+            prims.Reset();
+            TestEqual(what + TEXT(": primitives (11 / 12 / 13)"),
+                SOLHudSymbols::AppendKeyMenuIcon(topLeft, scale, state.State, prims), state.Prims);
+            int32 fills = 0;
+            int32 outlines = 0;
+            float outlineRadius = -1.0f;
+            float fillRadius = -1.0f;
+            for (int32 index = 0; index < prims.Count; ++index)
+            {
+                const FSOLHudSymbolPrim& prim = prims.Prims[index];
+                if (prim.Kind == ESOLHudPrimKind::RoundedOutline)
+                {
+                    ++outlines;
+                    outlineRadius = prim.RadiusPx;
+                    HudSymbolsTestCheckPoint(*this, what + TEXT(": outline centre on the key block's"), prim.A,
+                        bodyCentre);
+                    HudSymbolsTestCheckPoint(*this, what + TEXT(": outline half size 12 s x 9 s"), prim.B, bodyHalf);
+                    HudSymbolsTestNear(*this, what + TEXT(": outline corner ICON_CORNER_PX s"), prim.RadiusPx,
+                        ICON_CORNER_PX * s);
+                    continue;
+                }
+                if (prim.Kind != ESOLHudPrimKind::RoundedPanel)
+                {
+                    continue;
+                }
+                ++fills;
+                fillRadius = prim.RadiusPx;
+                TestTrue(what + TEXT(": fill role Primary"), prim.Role == ESOLHudPaletteRole::Primary);
+                HudSymbolsTestCheckPoint(*this, what + TEXT(": fill centre on the key block's"), prim.A, bodyCentre);
+                HudSymbolsTestCheckPoint(*this, what + TEXT(": fill half size 12 s x 9 s"), prim.B, bodyHalf);
+                HudSymbolsTestNear(*this, what + TEXT(": fill corner ICON_CORNER_PX s"), prim.RadiusPx,
+                    ICON_CORNER_PX * s);
+                HudSymbolsTestNear(*this, what + TEXT(": fill corner not clamped by the shape renderer"),
+                    SOLHudShapeMath::RoundedPanelCornerPx(prim.B, prim.RadiusPx), prim.RadiusPx);
+                HudSymbolsTestNear(*this, what + TEXT(": fill coverage"), prim.Fill, ICON_FILL_COVERAGE,
+                    HUDSYMBOLSTEST_INTENSITY_TOLERANCE);
+                HudSymbolsTestNear(*this, what + TEXT(": fill intensity is the look's fill"), prim.Intensity,
+                    look.Fill, HUDSYMBOLSTEST_INTENSITY_TOLERANCE);
+            }
+            TestEqual(what + TEXT(": one fill when hovered or open, none when idle"), fills,
+                state.State == ESOLKeyMenuIconState::Idle ? 0 : 1);
+            TestEqual(what + TEXT(": one rounded outline"), outlines, 1);
+            if (fills == 1 && outlines == 1)
+            {
+                // The fill's corner is the outline's
+                HudSymbolsTestNear(*this, what + TEXT(": the fill corner equals the outline corner"), fillRadius,
+                    outlineRadius);
+            }
+        }
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudSymbolsRoundedOutlineTest, "SOLTest.HudSymbols.RoundedOutline",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// (issue #61 part 61f look round 2, written before the code) The RoundedOutline primitive (centre A, half size B,
+// corner radius RadiusPx, Intensity, Role) spans A +- B; AddToBatch replays it as exactly
+// FSOLHudShapeBatch::AddRoundedOutline with its corner radius, the 1 px glow line's half width
+// (SOL::Hologram::HUD_LINE_HALF_WIDTH_PX, the prim's HalfWidthPx left 0 as for a Line), its role's colour and
+// intensity, and the pad (its own PadPx > 0 replacing the replay's): the same quad, the same colour and the same
+// MaterialTexCoords (corner, g), where g follows the batch's glow override (0 without one). This is the menus' and the
+// glossary's replay only; the flight HUD replays the primitive through its own GlowRoundedOutline (and the fill through
+// GlowRoundedPanel), which no unit test reaches: the key menu smoke's a-icon-glow check is their only coverage, and it
+// covers the batch path only (the HUD batch's icon quads: kind, corner and glow carriage, the half width's alpha), not
+// the Canvas fallback
+bool FSOLHudSymbolsRoundedOutlineTest::RunTest(const FString& /*parameters*/)
+{
+    constexpr float overrideScale = 0.45f;      // A glow override inside the sanitizer's range
+    const FSOLHudSymbolPalette palette = SOLHudSymbols::HudPalette();
+    FSOLHudSymbolPrim outline;
+    outline.Kind = ESOLHudPrimKind::RoundedOutline;
+    outline.Role = ESOLHudPaletteRole::Secondary;
+    outline.A = FVector2f(100.0f, 80.0f);
+    outline.B = FVector2f(20.0f, 10.0f);
+    outline.RadiusPx = 4.0f;
+    outline.Intensity = 0.8f;
+    const FBox2f extent = HudSymbolsTestPrimExtent(outline);
+    HudSymbolsTestCheckPoint(*this, TEXT("extent min"), extent.Min, FVector2D(80.0, 70.0));
+    HudSymbolsTestCheckPoint(*this, TEXT("extent max"), extent.Max, FVector2D(120.0, 90.0));
+
+    FSOLHudSymbolPrims prims;
+    FSOLHudShapeBatch batch;
+    batch.Initialize(SOL::Help::GLOSSARY_MAX_SHAPES);
+    FSOLHudShapeBatch reference;
+    reference.Initialize(SOL::Help::GLOSSARY_MAX_SHAPES);
+    for (const bool bOverride : { false, true })
+    {
+        for (const float ownPad : { 0.0f, 3.0f })
+        {
+            outline.PadPx = ownPad;
+            prims.Reset();
+            prims.Add(outline);
+            batch.Reset();
+            reference.Reset();
+            if (bOverride)
+            {
+                batch.SetGlowOverride(overrideScale);
+                reference.SetGlowOverride(overrideScale);
+            }
+            const FString what = FString::Printf(TEXT("own pad %.1f, %s"), ownPad,
+                bOverride ? TEXT("with an override") : TEXT("without an override"));
+            TestEqual(what + TEXT(": one shape"), SOLHudSymbols::AddToBatch(prims, batch, palette,
+                HUDSYMBOLSTEST_PAD_PX), 1);
+            reference.AddRoundedOutline(outline.A, outline.B, outline.RadiusPx, SOL::Hologram::HUD_LINE_HALF_WIDTH_PX,
+                palette.Colors[static_cast<int32>(ESOLHudPaletteRole::Secondary)], outline.Intensity,
+                ownPad > 0.0f ? ownPad : HUDSYMBOLSTEST_PAD_PX);
+            HudSymbolsTestCheckSameShapes(*this, batch, reference, what + TEXT(": the AddRoundedOutline shape"));
+
+            // The colour and the carrier (corner, g) too, which the shape comparison leaves out
+            const TArray<FSlateVertex>& a = batch.GetVertices();
+            const TArray<FSlateVertex>& b = reference.GetVertices();
+            if (a.Num() == b.Num())
+            {
+                for (int32 index = 0; index < a.Num(); ++index)
+                {
+                    TestTrue(FString::Printf(TEXT("%s: vertex %d colour"), *what, index),
+                        a[index].Color == b[index].Color);
+                    HudSymbolsTestNear(*this, FString::Printf(TEXT("%s: vertex %d carrier corner"), *what, index),
+                        a[index].MaterialTexCoords.X, outline.RadiusPx);
+                    HudSymbolsTestNear(*this, FString::Printf(TEXT("%s: vertex %d carrier glow scale"), *what, index),
+                        a[index].MaterialTexCoords.Y, bOverride ? overrideScale : 0.0f);
+                }
+            }
+        }
+    }
     return true;
 }
 

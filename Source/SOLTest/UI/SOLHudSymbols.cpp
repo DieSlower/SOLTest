@@ -144,7 +144,8 @@ namespace
     //////////////////////////////////////////////////////////////////////////
     // Raises a glossary primitive's features below SOL::Help::GLOSSARY_MIN_FEATURE_PX to it, its centre kept (D42):
     // radii, both ellipse radii, an edge arrow's length, a box's size, a panel's half size (half the floor), a dashed
-    // line's dash and gap; lines, text, cards and frames are untouched
+    // line's dash and gap, a rounded outline's corner radius; lines, text, cards, frames and rounded panels are
+    // untouched
     void HudSymbolsApplyFloor(FSOLHudSymbolPrim& prim)
     {
         const float floorPx = SOL::Help::GLOSSARY_MIN_FEATURE_PX;
@@ -154,6 +155,8 @@ namespace
         case ESOLHudPrimKind::Arc:
         case ESOLHudPrimKind::Dot:
         case ESOLHudPrimKind::Icon:
+        case ESOLHudPrimKind::RoundedOutline:
+            // A rounded outline's feature is its corner radius (its half size is the outline's span, not a feature)
             prim.RadiusPx = FMath::Max(prim.RadiusPx, floorPx);
             break;
         case ESOLHudPrimKind::EdgeArrow:
@@ -187,6 +190,10 @@ namespace
         case ESOLHudPrimKind::DashedLine:
             prim.DashPx = FMath::Max(prim.DashPx, floorPx);
             prim.GapPx = FMath::Max(prim.GapPx, floorPx);
+            break;
+        case ESOLHudPrimKind::RoundedPanel:
+            // Not a feature: a fill under an outline whose corner its builder floors (the key menu icon passes its
+            // floored corner radius to the fill, so the two stay in step)
             break;
         default:
             break;
@@ -243,9 +250,9 @@ namespace
     }
 
     //////////////////////////////////////////////////////////////////////////
-    // Appends the key menu icon: the outer rounded square, the raised keycap face (each 4 lines + 4 corner arcs, every
-    // corner radius at least minCornerPx, the glossary's floor, so the lines still meet the arcs), the face fill when
-    // hovered or open, the connector when open, and the "?" text centred on the face
+    // Appends the key menu icon, the keyboard glyph (61f): the key block's rounded outline (one RoundedOutline stroke,
+    // its corner radius at least minCornerPx, the glossary's floor), the block fill when hovered or open, the connector
+    // when open, then the nine key dots and the space bar (never floored)
     int32 HudSymbolsAppendKeyMenuIcon(const FVector2D& topLeft, const float uiScale, const ESOLKeyMenuIconState state,
         const float minCornerPx, FSOLHudSymbolPrims& out)
     {
@@ -260,68 +267,75 @@ namespace
         const double s = uiScale;
         const double size = ICON_SIZE_PX * s;
 
-        // The outer square and the face: inset on every side, then raised (moved up), with concentric corners
-        const FBox2D outer(topLeft, topLeft + FVector2D(size, size));
-        const double inset = ICON_FACE_INSET_PX * s;
-        const FVector2D raise(0.0, ICON_FACE_RAISE_PX * s);
-        const FBox2D face(outer.Min + FVector2D(inset, inset) - raise, outer.Max - FVector2D(inset, inset) - raise);
-        const double radii[] = { FMath::Max(ICON_CORNER_PX * s, static_cast<double>(minCornerPx)),
-            FMath::Max(FMath::Max(ICON_CORNER_PX - ICON_FACE_INSET_PX, 0.0f) * s, static_cast<double>(minCornerPx)) };
-        const FBox2D* const rects[] = { &outer, &face };
-        const float halfWidth = SOLHudSymbols::LineHalfWidthPx(SOL::HudGeometry::CANVAS_LINE_PX);
-        const float quarter = static_cast<float>(0.25 * UE_DOUBLE_PI);
-        int32 added = 0;
-        for (int32 index = 0; index < static_cast<int32>(UE_ARRAY_COUNT(rects)); ++index)
-        {
-            // Four straight edges between the corners, then a quarter arc per corner (screen angles, +Y down)
-            const FBox2D& rect = *rects[index];
-            const double r = radii[index];
-            const double x0 = rect.Min.X;
-            const double y0 = rect.Min.Y;
-            const double x1 = rect.Max.X;
-            const double y1 = rect.Max.Y;
-            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x0 + r, y0), FVector2D(x1 - r, y0),
-                SOL::HudGeometry::CANVAS_LINE_PX);
-            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x1, y0 + r), FVector2D(x1, y1 - r),
-                SOL::HudGeometry::CANVAS_LINE_PX);
-            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x1 - r, y1), FVector2D(x0 + r, y1),
-                SOL::HudGeometry::CANVAS_LINE_PX);
-            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(x0, y1 - r), FVector2D(x0, y0 + r),
-                SOL::HudGeometry::CANVAS_LINE_PX);
-            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x0 + r, y0 + r)),
-                static_cast<float>(r), halfWidth, -3.0f * quarter, quarter, 0.0f);
-            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x1 - r, y0 + r)),
-                static_cast<float>(r), halfWidth, -quarter, quarter, 0.0f);
-            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x1 - r, y1 - r)),
-                static_cast<float>(r), halfWidth, quarter, quarter, 0.0f);
-            added += HudSymbolsAddArc(out, primary, look.Intensity, FVector2f(FVector2D(x0 + r, y1 - r)),
-                static_cast<float>(r), halfWidth, 3.0f * quarter, quarter, 0.0f);
-        }
+        // The key block: the full icon width, ICON_BODY_HEIGHT_PX tall, centred vertically in the icon rect
+        const double margin = 0.5 * (ICON_SIZE_PX - ICON_BODY_HEIGHT_PX) * s;
+        const FBox2D body(topLeft + FVector2D(0.0, margin), topLeft + FVector2D(size, size - margin));
+        const double r = FMath::Max(ICON_CORNER_PX * s, static_cast<double>(minCornerPx));
+        const double y0 = body.Min.Y;
 
-        // The face fill (hover and open) and the connector from the bottom centre down into the gap (open)
+        // The outline: one stroke along the rounded block (look round 2: no side step, seam or hot pixel where
+        // separate lines met arcs); the corner is left unclamped here, the batch clamps it to the half size at replay
+        int32 added = 0;
+        FSOLHudSymbolPrim outline;
+        outline.Kind = ESOLHudPrimKind::RoundedOutline;
+        outline.Role = primary;
+        outline.A = FVector2f(body.GetCenter());
+        outline.B = FVector2f(0.5 * body.GetSize());
+        outline.RadiusPx = static_cast<float>(r);
+        outline.HalfWidthPx = SOLHudSymbols::LineHalfWidthPx(SOL::HudGeometry::CANVAS_LINE_PX);
+        outline.Intensity = look.Intensity;
+        added += out.Add(outline) ? 1 : 0;
+
+        // The block fill (hover and open): one rounded panel over the block with the outline's (floored) corner, so it
+        // follows the rounded outline; then the connector from the block's bottom centre to the card's top (open)
+        const double centreX = body.GetCenter().X;
         if (look.Fill > 0.0f)
         {
-            added += HudSymbolsAddBox(out, primary, look.Fill, static_cast<float>(face.Min.X),
-                static_cast<float>(face.Min.Y), static_cast<float>(face.GetSize().X),
-                static_cast<float>(face.GetSize().Y));
+            FSOLHudSymbolPrim fill;
+            fill.Kind = ESOLHudPrimKind::RoundedPanel;
+            fill.Role = primary;
+            fill.A = FVector2f(body.GetCenter());
+            fill.B = FVector2f(0.5 * body.GetSize());
+            fill.RadiusPx = static_cast<float>(r);
+            fill.Intensity = look.Fill;
+            fill.Fill = ICON_FILL_COVERAGE;
+            added += out.Add(fill) ? 1 : 0;
         }
         if (look.bConnector)
         {
-            const double centreX = outer.GetCenter().X;
-            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(centreX, outer.Max.Y),
-                FVector2D(centreX, outer.Max.Y + CONNECTOR_PX * s), SOL::HudGeometry::CANVAS_LINE_PX);
+            // On the nearest whole canvas pixel (both ends share the X, a vertical line): the body centre X (28 UI px x
+            // the scale) is already whole at 720p, 1080p, 1440p and 4K, so this only keeps the line on a whole device
+            // pixel at other UI scales
+            const double connectorX = FMath::RoundToDouble(centreX);
+            added += HudSymbolsAddLine(out, primary, look.Intensity, FVector2D(connectorX, body.Max.Y),
+                FVector2D(connectorX, topLeft.Y + size + CONNECTOR_PX * s), SOL::HudGeometry::CANVAS_LINE_PX);
         }
 
-        // The "?" glyph centred on the face (the pure layer has no font metrics: centre alignment, the drawer measures)
-        FSOLHudSymbolPrim glyph;
-        glyph.Kind = ESOLHudPrimKind::Text;
-        glyph.Role = primary;
-        glyph.Intensity = ICON_GLYPH_INTENSITY;
-        glyph.A = FVector2f(face.GetCenter());
-        glyph.B = FVector2f(0.5f, 0.5f);
-        glyph.UiScale = uiScale;
-        glyph.Text = SOLMenuText::KEY_MENU_ICON_GLYPH;
-        added += out.Add(glyph) ? 1 : 0;
+        // The keys: five dots, then four between them a row lower (offsets in key pitches from the centre)
+        constexpr double rowOnePitches[] = { -2.0, -1.0, 0.0, 1.0, 2.0 };
+        constexpr double rowTwoPitches[] = { -1.5, -0.5, 0.5, 1.5 };
+        const double pitch = ICON_KEY_PITCH_PX * s;
+        FSOLHudSymbolPrim dot;
+        dot.Kind = ESOLHudPrimKind::Dot;
+        dot.Role = primary;
+        dot.Intensity = ICON_GLYPH_INTENSITY;
+        dot.RadiusPx = static_cast<float>(ICON_KEY_DOT_RADIUS_PX * s);
+        for (const double pitches : rowOnePitches)
+        {
+            dot.A = FVector2f(FVector2D(centreX + pitches * pitch, y0 + ICON_KEY_ROW1_PX * s));
+            added += out.Add(dot) ? 1 : 0;
+        }
+        for (const double pitches : rowTwoPitches)
+        {
+            dot.A = FVector2f(FVector2D(centreX + pitches * pitch, y0 + ICON_KEY_ROW2_PX * s));
+            added += out.Add(dot) ? 1 : 0;
+        }
+
+        // The space bar
+        const double barY = y0 + ICON_SPACE_BAR_Y_PX * s;
+        const double barHalf = ICON_SPACE_BAR_HALF_PX * s;
+        added += HudSymbolsAddLine(out, primary, ICON_GLYPH_INTENSITY, FVector2D(centreX - barHalf, barY),
+            FVector2D(centreX + barHalf, barY), SOL::HudGeometry::CANVAS_LINE_PX);
         return added;
     }
 
@@ -346,6 +360,8 @@ namespace
         case ESOLHudPrimKind::Box:
             return FBox2f(FVector2f::Min(prim.A, prim.A + prim.B), FVector2f::Max(prim.A, prim.A + prim.B));
         case ESOLHudPrimKind::Panel:
+        case ESOLHudPrimKind::RoundedPanel:
+        case ESOLHudPrimKind::RoundedOutline:
             return FBox2f(prim.A - prim.B, prim.A + prim.B);
         case ESOLHudPrimKind::Icon:
         {
@@ -465,6 +481,14 @@ namespace
                 break;
             case ESOLHudPrimKind::Panel:
                 batch.AddPanel(prim.A, prim.B, color, prim.Intensity, prim.Fill, padPx);
+                break;
+            case ESOLHudPrimKind::RoundedPanel:
+                // The corner radius rides in RadiusPx
+                batch.AddRoundedPanel(prim.A, prim.B, prim.RadiusPx, color, prim.Intensity, prim.Fill, padPx);
+                break;
+            case ESOLHudPrimKind::RoundedOutline:
+                // The corner radius rides in RadiusPx; the batch's glow override (if any) passes through untouched
+                batch.AddRoundedOutline(prim.A, prim.B, prim.RadiusPx, halfWidth, color, prim.Intensity, padPx);
                 break;
             case ESOLHudPrimKind::Icon:
                 // Icons keep their category's colour, as the overlay layer draws them
@@ -667,12 +691,12 @@ int32 SOLHudSymbols::Build(const ESOLHudSymbol symbol, const FVector2f& centre, 
     }
     case ESOLHudSymbol::KeyMenuIcon:
     {
-        // The keycap icon in its idle look, centred; every corner arc at least the glossary floor, so the floor below
-        // never grows an arc away from its lines (SDD 61 4.3, 61c trap 5)
+        // The keyboard glyph in its idle look, centred; the outline's corner radius at least the glossary floor (SDD 61
+        // 4.3, 61c trap 5). The one exemption from the floor below (61f): the key dots scale with the UI scale, so it
+        // is skipped (the idle glyph has no other feature the floor would raise)
         const double half = 0.5 * SOL::KeyMenu::ICON_SIZE_PX * scale;
-        HudSymbolsAppendKeyMenuIcon(c - FVector2D(half, half), scale, ESOLKeyMenuIconState::Idle,
+        return HudSymbolsAppendKeyMenuIcon(c - FVector2D(half, half), scale, ESOLKeyMenuIconState::Idle,
             SOL::Help::GLOSSARY_MIN_FEATURE_PX, out);
-        break;
     }
     case ESOLHudSymbol::Card:
     {

@@ -161,8 +161,9 @@ private:
     // Adds the sample's lines, laid out in the art area
     void BuildSample(float pxPerUnit, const FSOLHudSymbolPalette& palette);
 
-    // Adds a built symbol's Text primitives (the key menu icon's "?", SDD 61 4.3) to the layer's text list in the HUD's
-    // Small font, placed by their alignment (SOLHudSymbols::TextTopLeft) on Slate's measure with the glow outline
+    // Adds a built symbol's Text primitives (no symbol has one since 61f replaced the key icon's "?") to the layer's
+    // text list in the HUD's Small font, placed by their alignment (SOLHudSymbols::TextTopLeft) on Slate's measure with
+    // the glow outline
     void AddSymbolTexts(const FSOLHudSymbolPrims& prims, const FSOLHudSymbolPalette& palette);
 
     TSharedPtr<SSOLHudShapeLayer> mLayer;

@@ -233,6 +233,24 @@ Agent: `opus`, high.
    history, not re-shot**; only the regenerated `33-help` pages change. The in-game text truth check, `STATUS.md` #61 to Done,
    SDD 61 and this plan closed, metrics; commit and push (`Issue #61: Part 61f - review fixes, gallery and close`).
 
+**CLOSE-OUT (2026-12-09): this plan is closed.** The design and the as-built record are in
+[`SDDs/61-hud-key-menu.md`](../SDDs/61-hud-key-menu.md) (decisions D21-D27, sections 4.3, 4.3a, 4.5, 4.9, 4.12, 5, 7, 9).
+What 61f shipped, on top of 61a-61e:
+- the 24 UI px keyboard glyph icon (1 `RoundedOutline` stroke, 9 key dots, a space bar, a `RoundedPanel` fill when hovered
+  or open, a connector snapped to a whole pixel when open; 11 / 12 / 13 shapes) replacing the keycap "?";
+- two new HUD shape kinds in `M_SOLHudShape` (5 rounded panel, 6 rounded outline) with their carriers, an automation test
+  guarding the asset against the script and the C++ constants (`SOLTest.HudShapes.MaterialAsset`);
+- the hide rule: overlay icons and edge arrows centred under the open key card are hidden (`IsHiddenByCard`,
+  `KeyCardRect`, `DrawOverlayIcons` after `DrawInfoBlock`);
+- the icon halo scaled to the UI scale (`IconGlowFactor`, candidate B);
+- the whole-ticket review and its fixes, the re-measure (1080p GPU +0.043 ms against 0.05, scoped CPU +0.016 ms against
+  at most 0.02, XR-4 GPU +0.316 ms; the absolute closed figures (1080p P0 0.113 ms, XR-4 P0 0.619 ms, card open 0.939 ms, 78% of the one-eye ceiling) are in
+  SDD 61 section 7), and the smoke at 190 asserted checks per run (47 per size x 4 + 2, final count after the two
+  `CheckIconGlow` checks), plus K22 (`OverlayArrowSlotsUnderCard`) and K23 (`OverlayBodyIconsUnderCard`);
+- the docs sync (ARCHITECTURE, GAME_MECHANICS, TECH_DEBT with the new follow-ups, STATUS to Done, SDD 21 and 37 amendments,
+  VR_PERFORMANCE_TARGETS section 7).
+The resume-state history below is kept as written.
+
 ## Risks (from SDD 61 section 8)
 
 - Glow-text capacity (settled by `MENU_LAYER_MAX_TEXTS` 128; the smoke asserts zero drops), menu-layer shapes (peak
@@ -471,6 +489,116 @@ Agent: `opus`, high.
      values (see the 61c commit rules above); (d) the open card is crossed by the steering ring (57.7-73.1 UI px) and
      the "controls changed" notice (58 UI px): reported only, per D17.
   4. 61f (whole-ticket review, 2-3 gallery shots from `Saved\KeyMenuSmoke\` or a cleaner frame, close).
+     **STATE 2026-12-09 (work paused at the user's request: "Stop work, we need to update"; nothing is running):**
+     - HEAD `6ce374c` (61e) pushed. The whole-ticket review (fresh opus xhigh, report only, 5a1b69d..6ce374c) is DONE:
+       **no blocker**. Its findings are NOT yet applied (no code touched since 61e):
+       1. (important) SDD 61 lines 11-13 and section 12 say "no open questions": list the open items instead (the D16
+          width, now answered; the CPU gate question: scoped stat +0.016 ms under the 0.02 gate, `HUD Time` +0.027 over
+          it, the user has not been asked: ask it). Add the CPU gate question to the 61f list.
+       2. (important) SDD 4.4 and 7 "Rebind" bullet still say widths are measured "the first DrawHUD after a rebuild,
+          off the hot path": as built they are lazy (`UpdateKeyMenuWidths`, 74 `FSlateFontMeasure` calls on the frame the
+          card opens after a rebind or resize, and every frame while a resize changes `mUiScale` with the card open).
+          Measure or state that frame's cost and the Slate draw-window delta (`STAT_SlateDrawWindowTime` is captured by
+          the profile smoke, not reported in SDD 7); explain the 45 -> 51 UI draws (+6 not from clip states).
+       3. (important) The Help glossary row, `PLAYER_GUIDE.md:160` and `GAME_MECHANICS.md:49` say a click on the icon or
+          card "never fires": soften (first-tick rule, 0.2 s close fade C7, the toggle is the Fire binding, not LMB) and
+          regenerate the guide in the same commit (`PlayerGuide.UpToDate`, flight-hud pages only).
+       4. (nits) K11 `KeyMenuTest.cpp` ~1593-1642: stale "proposed" labels, three asserts restate static_asserts; no
+          automation test for `GlowArc`/`DrawGlyph`/the toggle branch (smoke-only, state it); D20 floor: `KeyFontPx` includes
+          the outline (about 16 not 15), so the 10 px floor reads about 9.4 px of face line height (measure with outline 0 or
+          say 10 px includes the outline); no vertical-fit assert at 900/1200/1800/4320 (`ROW_PX` 17 vs native 16-17);
+          half-pixel outline shift at non-100% DPI (smokes ran at 100% only); TECH_DEBT overlay-icon entry: add that a
+          press on an icon under the card does nothing (C8); SDD 4.10 lists proposed and tuned values together (mark
+          which is current); lines over 120 columns: `TargetZoomHudTest.cpp:274` (142), `HudEventBusTest.cpp:234`,
+          `InteractMenusTest.cpp:1753`, `SOLKeyMenuSmoke.cpp:1120` (121); smoke restore sets default keys not the keys
+          found at start (`SOLKeyMenuSmoke.cpp:281`); ARCHITECTURE section 3 frame order omits the rect hand-over; one
+          line comparing the XR-4 +0.321 ms with `VR_PERFORMANCE_TARGETS.md` section 7's provisional holo-menu ceiling.
+     - **User answers 2026-12-09:** (a) card width: **accept the spread** (454.00 / 460.33 / 471.00 / 467.33 UI px,
+       height 173.00; record it as decided in SDD 9, remove the open-question marking, keep the band check). (b) overlay
+       icons over the card: the user said "Not sure what you mean, give me more visual examples": three screenshots
+       were sent 2026-12-09; the question is STILL OPEN, ask it again with the pictures in view (options: hide icons
+       under the open key card only / under every HUD card / leave as debt). (c) icon: the user's 2026-12-06 answer on
+       the glyph sheet (`...\scratchpad\hud_hint_menu\glyphs.png` of session ca7076ee, 8a "Icon design") was "F" = the
+       keycap "?" (row f), but on 2026-12-09 they wrote "The brightness looks good, but we picked the keyboard icon,
+       not the ?" (row d is the keyboard glyph). **Conflict, STILL OPEN: ask which icon they want (the sheet was
+       re-sent 2026-12-09).** If the keyboard glyph (d) is wanted it is a change of 61c's `AppendKeyMenuIcon`
+       (`UI/SOLHudSymbols.cpp`), `ICON_*` constants, K9, the glossary symbol and `KEY_MENU_ICON_GLYPH`, the guide
+       pages, smokes' icon-rect checks (the icon rect and hit rect stay 18 UI px), then the review fix list above.
+       Brightness values are approved as they are.
+     - **FINAL ANSWERS (user, 2026-12-09, second question batch, then "pause work"):** (c) **ICON = the keyboard glyph,
+       row (d)** (rounded key block with key dots and a space bar, 18 UI px, same idle 0.7 / hover / open look and the
+       approved brightness values; the keycap "?" (f) is replaced; the glossary row, symbol, guide pages, K9 and icon
+       smoke checks follow it); (b) **hide the overlay icons whose centre lies inside the OPEN key card while it is
+       open** (key card only; info, TARGET and radial untouched; a small change in `SOLOverlayIconLayer` / the HUD's card
+       rect hand-over; add a test and a key menu smoke check, update the TECH_DEBT overlay entry); CPU limit: **the
+       card's own scoped timer counts** (+0.016 ms against 0.02: accepted; record it as decided in SDD 7 and remove it
+       from the open items). The earlier "STILL OPEN" notes in this block are therefore answered.
+     - **The user said "continue the work" later on 2026-12-09: 61f is running** (step 1: test author subagent for the
+       keyboard glyph, hide-under-card rule and the review's test nits; then implementation, smokes with a GPU
+       re-measure of the keyboard glyph, a fresh opus xhigh review of the 61f delta, one docs pass, gallery, close).
+     - **61f progress 2026-12-09 (all uncommitted in the working tree):** step 1 tests (K9, K11, K16-K19, glossary), step 2
+       implementation (keyboard glyph 18 UI px, `SOLKeyMenu::IsHiddenByCard`, `FSOLOverlayIconFrame::KeyCardRect`,
+       `DrawOverlayIcons` moved after `DrawInfoBlock` so the rect arrives the same frame), step 3 smokes (182 checks per
+       full run, hide-under-card steps, 1280x720 shots added) and perf re-measure (1080p GPU +0.044 ms vs 0.05, scoped CPU
+       +0.016 ms vs 0.02, XR-4 +0.324 ms: gates met). Full suite: only `PlayerGuide.UpToDate` fails (docs pass).
+       Smoke flakes seen: one 1280x720 key menu run (real mouse pattern) and one XR-4 profile run (`b-target` after P7;
+       a link to the hide rule not ruled out): investigate in the next verification step.
+       Found, not ours to fix now: `DropTarget` called directly lands sideways from the aim at short range (40-690 px at
+       10 km), probably a one-frame position mismatch (`SOLInteractionSubsystem.cpp:96` has the same call): TECH_DEBT.
+     - **USER ANSWER 2026-12-09 on the icon look (after the 720p / 1080p / 4K crops): "Do option A, and you can make the
+       icon a bit larger, try 24px".** Option A = fix all three: (1) 720p dot legibility (bigger dots, more row spacing,
+       taller body), (2) hover/open fill as a rounded panel (no corner notches at 4K), (3) connector snapped to the body's
+       pixel column (no 1 px jog at 1080p). Icon square 18 -> **24 UI px** (try it, look-check at 720/1080/4K; the hit
+       slack stays 6 UI px each side; brightness as approved). Then tests, smokes and perf are redone.
+     - **STATE after the 24 px redo (2026-12-09, all still uncommitted in the working tree, unit tests green except
+       `PlayerGuide.UpToDate`):** 24 px keyboard glyph (body 24 x 18, corner 4, 9 dots radius 1.0 pitch 4, space bar,
+       pixel-snapped connector), hover/open fill = ONE `RoundedPanel` (new shape kind 5 in the regenerated
+       `Content/SOL/UI/M_SOLHudShape.uasset`, `AddRoundedPanel`, corner in `MaterialTexCoords` as (corner, 0), 1 px edge,
+       the Panel's scanlines and flicker per the user; `ICON_FILL_COVERAGE` 1.0 with Intensity = `ICON_*_FILL`),
+       `ESOLHudPrimKind::RoundedPanel` (corner in `RadiusPx`) with both replay paths. Verified: key menu smoke 182/182 x 3
+       (real cursor parked on a second monitor), shader no compile errors in `-game` logs (a fresh-vs-DDC compile is not
+       distinguishable), XR-4 profile flake did not recur in 4 runs (hide rule cannot cause it: the card rect is invalid
+       every frame it is not open), perf 1080p GPU +0.041 (gate 0.05), scoped CPU +0.018 (gate 0.02, worst run exactly
+       0.020: the gate reads "at most 0.02" in SDD 7, say so), XR-4 GPU +0.307, `SlateDrawWindowTime` +0.074 (1080p).
+     - **USER ANSWERS 2026-12-09, look round 2 (after the 24 px crops):** (1) outline defect (1 px side step at 4K idle,
+       faint halo seam at 1080p hover/open, join hot pixels at 4K, from 4 lines + 4 arcs): **fix it with a one-stroke
+       rounded outline**; (2) idle/hover/open too alike at 1280x720 (mean body brightness 194 / 209 / 223 of 255; at 4K
+       72 / 144 / 183, the halo floods the 24 px body): **"scale the halo to the icon at small sizes"**.
+     - **Plan for round 2 (design checked with the advisor):** (0) EXPERIMENT FIRST: `g` scales the halo's WEIGHT only, it
+       cannot shrink its reach, and the core falloff is already at its cap, so wrap the icon replay temporarily in
+       `SetGlowOverride(0)` and measure 720p idle/hover/open interior (background pixels, not dots); if the states still
+       do not separate with the halo fully off, the flood is not the halo: take the numbers back to the user, do not build the
+       factor. (1) Land the outline FIRST: new shape kind 6 `RoundedOutline` (glow-lit stroke along a rounded rect,
+       the Line kind's core/halo law, carrier `MaterialTexCoords` = (corner, glowScale), glowScale 0 = the material's glow;
+       the shader decodes it per kind because the generic path reads x as the glow and y as a flag; check the `EncodeKind` /
+       `DecodeKind` kind-id clamp and the 8192 size range); icon body = ONE `ESOLHudPrimKind::RoundedOutline` prim
+       (corner in `RadiusPx`, floored by `minCornerPx`, the fill radius equals it); counts become 11 / 12 / 13 (outline + 9 dots
+       + bar, + fill, + connector); the glossary test's "18 primitives" and "arc ends meet line ends" asserts go; interior
+       brightness will DROP at every size (8 shapes' halos become one), re-measure 720 / 1080 / 4K and tell the user the idle
+       interior got dimmer. (2) THEN the halo: a pure `SOLKeyMenu::IconGlowFactor(uiScale)` (1.0 at 1080p and above, monotone,
+       clamped; no behaviour below scale 1.0, only 720p-4K is supported), applied by the HUD around the icon replay through
+       the batch glow override (base `g` = the HUD's own glow scale x factor); tests pin only the function's SHAPE until the
+       user picks tuned numbers; the verifier shoots 2-3 factor values in one pass and the user picks from one sheet.
+       (3) Then: fresh opus xhigh review of the whole 61f delta (incl. the material asset and the draw-order move), one docs
+       pass (guide regenerate, SDD, ARCHITECTURE, TECH_DEBT: outline/DropTarget placement note, glow debt), gallery, close.
+     - **VERIFICATION 3 DONE + USER ANSWERS 2026-12-09 (round 2 closed):** smoke 182/182 on 8 of 8 runs, no shader errors in
+       the `-game` logs, one-stroke outline clean, perf gates met (1080p GPU +0.043, scoped CPU +0.016, XR-4 GPU +0.316,
+       full suite 2335/2336 with only `PlayerGuide.UpToDate` red). User picked halo **B** (`ICON_GLOW_FULL_SCALE` 3.0,
+       `ICON_GLOW_MIN_FACTOR` 0.2, i.e. the current constants, factor 0.33 at 720p, 0.5 at 1080p, 1.0 at 4K) and chose to
+       **keep the material's row jitter** on the icon (the 1 px steps are SDD 21's designed jitter; gallery frames are picked
+       without a visible jitter row). The one-stroke outline did NOT dim the idle interior at 720p (204 / 215 / 227 with no
+       scaling): the separation comes from the halo factor alone (B: 106 / 162 / 204 at 720p, 96 / 155 / 198 at 1080p,
+       89 / 151 / 197 at 4K). Next: fresh opus xhigh review of the whole 61f delta, docs pass, gallery, commit.
+     - **User direction 2026-12-09: when #61 is closed and pushed, STOP development and go to #24** (the 120 Limit Theory
+       features, decisions with the user), **then a review of how the project is done and where it is going; the repo
+       might become private.** No other roadmap ticket is started after #61.
+     - After the answers (when the user says continue): apply the review fixes (opus high agent, SDD/doc edits by a sonnet agent), gallery shots
+       (`Docs/Images/61-*`: closed icon, open card, info card moved up at 1920x1080 and one at 3840x2160; sources in
+       `Saved\KeyMenuSmoke\*.png`, six files, from the 61e smoke; the shots show the overlay icons over the card, so
+       take them after the question (b) is settled), STATUS #61 to Done, SDD/plan closed, metrics, commit and push
+       `Issue #61: Part 61f - review fixes, gallery and close`.
+     - Weekly usage on 2026-12-09 01:00 UTC: 1% (the window reset 2026-12-08 10:00 UTC; next reset 2026-12-15 10:00 UTC);
+       the user's temporary 90% pause allowance applied to the previous window; the standing 70% pause rule applies.
      The user raised the weekly pause point from 70% to **90%** on 2026-12-08 ("you can work this week to 90%"); the
      current weekly window resets at 2026-12-08 10:00 UTC (epoch 1796724000), so the new window starts near 0%.
   (the old step 2 text follows, kept for the 61e / 61f wording:) 61e (`-SOLSmokeKeyMenu`, opus high, with the instructions in

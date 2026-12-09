@@ -19,8 +19,9 @@
  * = the shape's extra parameter (line: 255, arc: half aperture / pi, panel: fill; 8 bits, so an arc's ends sit within
  * pi / 510 rad of the asked aperture, about 3 px at a 500 px radius), MaterialTexCoords = the shape's own glow scale
  * (g, 1) while a glow override is set, else (0, 0) = the material's GlowScale (SDD 37 section 4.6, read through
- * Customized UV 2). Buffers are reserved once by Initialize; a shape that would exceed the capacity is dropped
- * (counted), never reallocated.
+ * Customized UV 2); a RoundedPanel carries (corner radius, 0) there instead (issue #61 part 61f) and a RoundedOutline
+ * (corner radius, its own glow scale or 0), its stroke half width in the alpha (61f look round 2). Buffers are
+ * reserved once by Initialize; a shape that would exceed the capacity is dropped (counted), never reallocated.
  */
 struct SOLTEST_API FSOLHudShapeBatch
 {
@@ -36,6 +37,9 @@ struct SOLTEST_API FSOLHudShapeBatch
 
     // Lets the shapes added from now on use the material's GlowScale again
     void ClearGlowOverride() { mGlowOverride = FVector2f::ZeroVector; }
+
+    // Returns the glow override new shapes get: (g, 1) while one is set, (0, 0) with none (verification)
+    FVector2f GetGlowOverride() const { return mGlowOverride; }
 
     // Adds a glow line from a to b (local X along a -> b, origin at the midpoint); false if dropped
     bool AddLine(const FVector2f& a, const FVector2f& b, float halfWidthPx, const FLinearColor& color, float intensity,
@@ -68,6 +72,24 @@ struct SOLTEST_API FSOLHudShapeBatch
     bool AddPanel(const FVector2f& center, const FVector2f& halfSizePx, const FLinearColor& color, float intensity,
         float fill, float padPx);
 
+    // Adds an axis-aligned rounded panel (issue #61 part 61f): a fill (0..1) in the colour x intensity with its own
+    // corner radius (SOLHudShapeMath::RoundedPanelCornerPx of cornerPx) and a HUD_ROUNDED_PANEL_EDGE_PX linear edge,
+    // the Panel's scanlines and flicker. Size 1 = half X, kind param = half Y (as AddPanel), MaterialTexCoords =
+    // (corner, 0): the corner rides there exactly because the size slot cannot also hold it (a fill kind has no glow,
+    // so the glow override does not apply to it). Quad half extents half size + max(padPx, edge / 2); false if dropped
+    bool AddRoundedPanel(const FVector2f& center, const FVector2f& halfSizePx, float cornerPx,
+        const FLinearColor& color, float intensity, float fill, float padPx);
+
+    // Adds an axis-aligned rounded outline (61f look round 2): ONE glow stroke of halfWidthPx along the border of a
+    // rounded rectangle (corner SOLHudShapeMath::RoundedPanelCornerPx of cornerPx), the Line kind's core and halo, in
+    // sRGB(colour x intensity). Size 1 = half X, kind param = half Y (as AddRoundedPanel), alpha = round(halfWidthPx x
+    // HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX) / 255 (clamped to [0, 255]: the size slots hold the half size),
+    // MaterialTexCoords = (corner, g) with g the glow override's scale (an override of 0 as
+    // HUD_ROUNDED_OUTLINE_MIN_GLOW), 0 with none (the material's GlowScale). Quad half extents half size + halfWidthPx
+    // + padPx; false if dropped
+    bool AddRoundedOutline(const FVector2f& center, const FVector2f& halfSizePx, float cornerPx, float halfWidthPx,
+        const FLinearColor& color, float intensity, float padPx);
+
     // Returns the vertices in canvas pixel space
     const TArray<FSlateVertex>& GetVertices() const { return mVertices; }
 
@@ -85,9 +107,15 @@ struct SOLTEST_API FSOLHudShapeBatch
 
 private:
 
-    // Appends one quad given its local-frame half extents, frame axes and the vertex parameters; false if full
+    // Appends one quad given its local-frame half extents, frame axes and the vertex parameters (MaterialTexCoords =
+    // the glow override); false if full
     bool AddQuad(const FVector2f& origin, const FVector2f& axisX, const FVector2f& axisY, const FVector2f& halfExtent,
         float size1, float encodedKind, const FColor& color);
+
+    // Appends one quad as AddQuad does, with the given MaterialTexCoords instead of the glow override; false if full
+    bool AddQuadWithMaterialTexCoords(const FVector2f& origin, const FVector2f& axisX, const FVector2f& axisY,
+        const FVector2f& halfExtent, float size1, float encodedKind, const FColor& color,
+        const FVector2f& materialTexCoords);
 
     TArray<FSlateVertex> mVertices;     // 4 per shape, canvas pixels
     TArray<SlateIndex> mIndices;        // 6 per shape

@@ -301,3 +301,15 @@ readouts, which follow the HUD through a per-shape override in Customized UV 2 w
 glow-text outline alpha and the route overlay's Canvas halo (`GLOW_HALO_INTENSITY`) scale by `g` too; at 0% the text
 outline pass and the route's halo triangles are skipped. Measured cost (SDD 37 section 8): +0.001 to +0.003 ms GPU at
 1920x1080, the flight HUD 0.32 ms at one XR-4 eye.
+
+## Amendment 6: issue #61 part 61f (rounded shape kinds)
+
+`M_SOLHudShape` (built by `Tools/UI/create_hud_shape_material.py`) gained two kinds for the HUD key icon (SDD 61 4.3a):
+kind 5 `RoundedPanel`, a crisp rounded fill with the Panel's scanlines and flicker and a 1 px edge
+(`HUD_ROUNDED_PANEL_EDGE_PX`, no feather), and kind 6 `RoundedOutline`, a glow-lit stroke along a rounded rectangle with
+the Line kind's core / halo law. Both carry their corner radius in `FSlateVertex::MaterialTexCoords` as `(corner, 0)` and
+`(corner, g)` (g 0 = the material's own `GlowScale`; an explicit 0 is sent as `HUD_ROUNDED_OUTLINE_MIN_GLOW` 1e-4), and
+kind 6 carries the half stroke width in the vertex alpha in 1/16 px steps; kinds 0-4 are unchanged and keep the
+`(g, flag)` meaning of SDD 37 4.6 (amended there). The row jitter (`HUD_JITTER_MAX_FRACTION`) applies to the new kinds as
+to the others, and the user chose to keep it on the key icon (SDD 61 D26). An automation test guards the asset against
+drifting from the script and from the C++ constants.

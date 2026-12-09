@@ -230,9 +230,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLHudEventBusKeyMenuCommandTest, "SOLTest.Hud
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// (Issue #61 part 61b, test-after) A bus test only: the ToggleKeyMenu command exists and one send reaches a subscriber
-// once, synchronously, with that value, and is counted. What the HUD does with it (the toggle in HandleHudCommand) needs
-// a world and is asserted by the 61e key menu smoke (IsKeyMenuOpen flips after a real press at the icon)
+// (Issue #61 part 61b, test-after) A bus test only: the ToggleKeyMenu command exists and one send reaches a
+// subscriber once, synchronously, with that value, and is counted. What the HUD does with it (the toggle in
+// HandleHudCommand) needs a world and is asserted by the 61e key menu smoke (IsKeyMenuOpen flips after a real press
+// at the icon)
 bool FSOLHudEventBusKeyMenuCommandTest::RunTest(const FString& /*parameters*/)
 {
     FSOLHudBus bus;

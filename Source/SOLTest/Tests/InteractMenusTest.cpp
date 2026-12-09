@@ -1680,8 +1680,9 @@ bool FSOLInteractMenusListPlaceTest::RunTest(const FString& /*parameters*/)
 
 namespace
 {
-    // The key menu rects of the tests (canvas px (= viewport px), s = 1): an 18 px icon (hit rect grown by
-    // ICON_HIT_SLACK_PX 6 to (10, 84)-(40, 114)) and an open card below it
+    // The key menu rects of the tests (canvas px (= viewport px), s = 1): a synthetic 18 px icon, independent of
+    // SOL::KeyMenu::ICON_SIZE_PX (24 since the 61f icon-look redo: the subsystem only stores and tests the rects it is
+    // handed), hit rect grown by ICON_HIT_SLACK_PX 6 to (10, 84)-(40, 114), and an open card below it
     constexpr double INTERACTKEYMENU_ICON_MIN_X = 16.0;
     constexpr double INTERACTKEYMENU_ICON_MIN_Y = 90.0;
     constexpr double INTERACTKEYMENU_ICON_SIZE = 18.0;
@@ -1748,9 +1749,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLInteractMenusKeyMenuHoverTest, "SOLTest.Int
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// With no key menu rects (61b as shipped: the HUD hands none over) the overlay hover is unchanged; with rects the icon
-// (grown by the slack, edge included) and the open card are hovered only by a free cursor, and while either is hovered
-// no overlay icon is (C8); with the radial menu open the key menu is never hovered and the menu's object keeps the hover
+// With no key menu rects (61b as shipped: the HUD hands none over) the overlay hover is unchanged; with rects the
+// icon (grown by the slack, edge included) and the open card are hovered only by a free cursor, and while either is
+// hovered no overlay icon is (C8); with the radial menu open the key menu is never hovered and the menu's object
+// keeps the hover
 bool FSOLInteractMenusKeyMenuHoverTest::RunTest(const FString& /*parameters*/)
 {
     const TStrongObjectPtr<USOLInteractionSubsystem> interaction = InteractKeyMenuNewSubsystem();

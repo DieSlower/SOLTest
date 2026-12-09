@@ -9,6 +9,7 @@
 
 #if !UE_BUILD_SHIPPING
 
+#include "Interaction/SOLInteractMenus.h"
 #include "Interaction/SOLObjectRef.h"
 
 class APlayerController;
@@ -40,8 +41,15 @@ class USOLTargetingSubsystem;
  * rises by exactly one per open and not on close, hover or the return from the map (D19); the info card is 8 UI px
  * under the TARGET card; with the radial menu, the info, TARGET and key cards open nothing is dropped and the
  * menu layer's peak counts are logged (fail above 448 shapes). The overlaps of the open card with the top-centre
- * autopilot block, the steering ring and the "controls changed" notice are reported in px, not judged (D17).
- * Screenshots (closed, open, info under TARGET) at 1920x1080 and 3840x2160 go to Saved/KeyMenuSmoke and are kept. One
+ * autopilot block, the steering ring and the "controls changed" notice are reported in px, not judged (D17). The icon
+ * is 24 x 24 UI px; with the card open its quads in the HUD batch carry the HUD glow x SOLKeyMenu::IconGlowFactor
+ * (outline, connector, dots, bar; the fill none) and the batch's glow override is cleared after it (61f look round
+ * 2). Under the card (61f): a target dropped where the card opens is a pointer hit while the card is
+ * closed, gone from the first frame the card is drawn open (no one-frame flash) and every open frame, and back with
+ * every closed-baseline hit on the first frame of the close fade (the rect invalid, the card still drawn, C7), judged
+ * per frame with contiguous frame stamps; the icon and edge arrow counts are logged around both transitions.
+ * Screenshots (closed, hovered, open, info under TARGET, the target with the card closed and open) at 1280x720,
+ * 1920x1080 and 3840x2160 go to Saved/KeyMenuSmoke and are kept. One
  * "SmokeKeyMenu CHECK" line per check, a "SmokeKeyMenu TIMEOUT" warning per step or run timeout, a "SmokeKeyMenu:
  * done" verdict line (with the expected check count), then quit. The "Show flight HUD" setting is changed only as a
  * pending value and reverted; the rebinds and Alt+O are applied and put back (the default keys, the orbit lines as
@@ -70,6 +78,7 @@ private:
         Park,               // Cursor away, card closed: the icon as drawn, idle, clear of the date card
         ShotClosed,         // Screenshot with the card closed (1920x1080, 3840x2160)
         Hover,              // Cursor on the icon: hover look, no cue
+        ShotHover,          // Screenshot with the icon hovered (1280x720, 1920x1080, 3840x2160)
         PressOpen,          // Real press on the icon: the card opens, one cue, rects handed over
         CardSize,           // Drawn card vs the layout from this size's widths; clear of the speed card
         ShotOpen,           // Screenshot with the card open
@@ -111,6 +120,11 @@ private:
         RadialCursor,       // Cursor on Earth's icon (the same 11-action radial at every size)
         RadialOpen,         // Press held: the radial menu with the info, TARGET and key cards, nothing dropped
         RadialCancel,       // Release in the centre; target, info and card cleared
+        UnderCardDrop,      // Card closed: a target dropped far along the camera ray through the card's centre (61f)
+        UnderCardShotClosed,    // Its icon drawn where the card opens; screenshot; per-frame samples start
+        UnderCardOpen,      // Real press on the icon: the card opens and hides that icon in the same frame
+        UnderCardShotOpen,  // Screenshot with the icon hidden under the open card
+        UnderCardClose,     // Real press on the icon: the icon back on the first frame of the close fade (C7)
         Lock,               // Near Earth's surface: the surface-lock line, the icon follows the date card
         LockBack,           // Back to the standoff
         Count
@@ -142,6 +156,19 @@ private:
 
     // Requests a window screenshot with the UI into Saved/KeyMenuSmoke (only at the sizes that keep them)
     void TakeShot(const TCHAR* name) const;
+
+    // Drops a target on the camera ray through a screen point, far enough that its icon is drawn at full size
+    void DropTargetAtScreen(ASOLShipPawn& pawn, const FVector2D& screenPx);
+
+    // Records what the last DrawHUD left for the under-card check (one sample per frame, within the reserved buffer)
+    void RecordUnderCardSample();
+
+    // Judges the under-card samples of this size (open and close transitions) and logs the frames around them
+    void JudgeUnderCard();
+
+    // Checks the open icon's own glow in the HUD batch as the last DrawHUD left it (61f look round 2): the batch's
+    // glow override cleared, the icon's quads carrying the HUD glow x IconGlowFactor (two checks)
+    void CheckIconGlow(const ASOLFlightHud& hud, const FBox2D& icon, float uiScale);
 
     // Logs one check and counts it
     void Check(const TCHAR* label, bool bPassed, const FString& detail);
@@ -189,6 +216,29 @@ private:
     FSOLObjectRef mTarget;                  // The dropped target (this size)
     FSOLObjectRef mRadialObject;            // The object the radial menu is opened on (Earth)
     FVector2D mRadialPx = FVector2D::ZeroVector;
+
+    // One frame of the under-card check (61f), as one DrawHUD left it
+    struct FUnderCardSample
+    {
+        uint64 Frame = 0;                       // GFrameCounter when recorded (that DrawHUD ran the frame before)
+        uint64 RectsFrame = 0;                  // GFrameCounter of the DrawHUD that last handed the key rects over
+        bool bCardDrawn = false;                // The key card was drawn (open or fading)
+        FBox2D HandedCard = FBox2D(ForceInit);  // The open card rect handed over (invalid while closed or fading)
+        int32 Icons = 0;                        // Overlay icons and edge arrows drawn
+        int32 Arrows = 0;
+        int32 HitsInCard = 0;                   // Pointer hits centred inside the handed card
+        int32 MissingOutside = 0;               // Closed-baseline hits centred outside the handed card now gone
+                                                // (NPC ships excluded: they move on their own)
+        int32 MissingShips = 0;                 // Closed-baseline NPC ship hits now gone (logged, not judged)
+        int32 ExtraHits = 0;                    // Hits not in the closed baseline
+        bool bTargetHit = false;                // The under-card target is a pointer hit
+        FVector2D TargetPx = FVector2D::ZeroVector;
+    };
+    FSOLObjectRef mUnderCardTarget;             // The target dropped under the card (this size)
+    TArray<FSOLIconHit> mUnderCardBaseHits;     // The pointer hits with the card closed, the target placed (reserved)
+    TArray<FUnderCardSample> mUnderCardSamples; // Per frame, UnderCardShotClosed to UnderCardClose (reserved)
+    int32 mUnderCardBaseIcons = 0;              // Overlay icons and edge arrows with the card closed (the baseline)
+    int32 mUnderCardBaseArrows = 0;
 
     // Menu layer counts (D12 budgets)
     int32 mPeakShapes = 0;

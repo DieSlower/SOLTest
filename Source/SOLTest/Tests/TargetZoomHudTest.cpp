@@ -271,7 +271,8 @@ bool FSOLTargetZoomHudRectClearanceTest::RunTest(const FString& /*parameters*/)
 // directly above the radar clears every HUD card at the four supported canvases at s = H / 720, the five-line info
 // card by at least 2 UI px, and the info card's rect starts 8 UI px under the TARGET card's. The cards' rects are
 // content plus HUD_PANEL_PADDING_PX 8 s around text lines at the HUD's line pitches (Medium 20 s, Small
-// HUD_LINE_SMALL_PX 16 s) whose last line is the engine small font's Canvas StrLen height as the zoom HUD smoke measured it (15 px at s = 1).
+// HUD_LINE_SMALL_PX 16 s) whose last line is the engine small font's Canvas StrLen height as the zoom HUD smoke
+// measured it (15 px at s = 1).
 // Still re-typed here because the HUD keeps them file-local (UI/SOLFlightHud.cpp) or measures them: that font height,
 // the Medium pitch (HUD_LINE_MEDIUM_PX) and the target card's width (HUD_TARGET_PANEL_WIDTH_PX 250). Only the smoke
 // pins those to the real drawing; the x ranges here are the widest the cards can take

@@ -129,9 +129,53 @@ bool FSOLHudShapeBatch::AddPanel(const FVector2f& center, const FVector2f& halfS
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Adds an axis-aligned rounded panel: a fill with its own corner radius (carried in MaterialTexCoords) and a 1 px edge
+bool FSOLHudShapeBatch::AddRoundedPanel(const FVector2f& center, const FVector2f& halfSizePx, const float cornerPx,
+    const FLinearColor& color, const float intensity, const float fill, const float padPx)
+{
+    // The quad reaches at least half the edge past the outline, where the fill reaches 0
+    const float pad = FMath::Max(padPx, 0.5f * static_cast<float>(SOL::Hologram::HUD_ROUNDED_PANEL_EDGE_PX));
+    return AddQuadWithMaterialTexCoords(center, FVector2f(1.0f, 0.0f), FVector2f(0.0f, 1.0f),
+        FVector2f(halfSizePx.X + pad, halfSizePx.Y + pad), halfSizePx.X,
+        SOLHudShapeMath::EncodeKind(ESOLHudShapeKind::RoundedPanel, halfSizePx.Y),
+        HudBatchColor(color, intensity, fill),
+        FVector2f(SOLHudShapeMath::RoundedPanelCornerPx(halfSizePx, cornerPx), 0.0f));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Adds an axis-aligned rounded outline: one glow stroke along a rounded rectangle's border (corner and own glow scale
+// carried in MaterialTexCoords, the stroke's half width in the alpha)
+bool FSOLHudShapeBatch::AddRoundedOutline(const FVector2f& center, const FVector2f& halfSizePx, const float cornerPx,
+    const float halfWidthPx, const FLinearColor& color, const float intensity, const float padPx)
+{
+    using namespace SOL::Hologram;
+    // The half width travels in whole 1/16 px steps of the 8-bit alpha
+    const float widthSteps = FMath::Clamp(FMath::RoundToFloat(halfWidthPx * HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX),
+        0.0f, HUDBATCH_ALPHA_MAX);
+
+    // The override's flag (y = 1) has no slot here: 0 means none, so an override of 0 rides as a tiny positive scale
+    const bool bHasOverride = mGlowOverride.Y > 0.5f;
+    const float glowScale = bHasOverride ? FMath::Max(mGlowOverride.X, HUD_ROUNDED_OUTLINE_MIN_GLOW) : 0.0f;
+    return AddQuadWithMaterialTexCoords(center, FVector2f(1.0f, 0.0f), FVector2f(0.0f, 1.0f),
+        halfSizePx + FVector2f(halfWidthPx + padPx, halfWidthPx + padPx), halfSizePx.X,
+        SOLHudShapeMath::EncodeKind(ESOLHudShapeKind::RoundedOutline, halfSizePx.Y),
+        HudBatchColor(color, intensity, widthSteps / HUDBATCH_ALPHA_MAX),
+        FVector2f(SOLHudShapeMath::RoundedPanelCornerPx(halfSizePx, cornerPx), glowScale));
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Appends one quad given its local-frame half extents, frame axes and the vertex parameters; false if full
 bool FSOLHudShapeBatch::AddQuad(const FVector2f& origin, const FVector2f& axisX, const FVector2f& axisY,
     const FVector2f& halfExtent, const float size1, const float encodedKind, const FColor& color)
+{
+    return AddQuadWithMaterialTexCoords(origin, axisX, axisY, halfExtent, size1, encodedKind, color, mGlowOverride);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Appends one quad with the given MaterialTexCoords; false if full
+bool FSOLHudShapeBatch::AddQuadWithMaterialTexCoords(const FVector2f& origin, const FVector2f& axisX,
+    const FVector2f& axisY, const FVector2f& halfExtent, const float size1, const float encodedKind,
+    const FColor& color, const FVector2f& materialTexCoords)
 {
     if (GetShapeCount() >= mMaxShapes)
     {
@@ -156,7 +200,7 @@ bool FSOLHudShapeBatch::AddQuad(const FVector2f& origin, const FVector2f& axisX,
         vertex.TexCoords[1] = local.Y;
         vertex.TexCoords[2] = size1;
         vertex.TexCoords[3] = encodedKind;
-        vertex.MaterialTexCoords = mGlowOverride;
+        vertex.MaterialTexCoords = materialTexCoords;
         vertex.Color = color;
         vertex.SecondaryColor = FColor::Transparent;
         vertex.PixelSize[0] = 0;

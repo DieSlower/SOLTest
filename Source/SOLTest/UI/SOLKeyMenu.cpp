@@ -11,10 +11,14 @@
 namespace
 {
     // The icon and card geometry the layout and the icon builder rely on
-    static_assert(2.0f * SOL::KeyMenu::ICON_CORNER_PX <= SOL::KeyMenu::ICON_SIZE_PX,
-        "SOL::KeyMenu: the icon's two corner arcs must fit along its side");
-    static_assert(SOL::KeyMenu::ICON_FACE_RAISE_PX <= SOL::KeyMenu::ICON_FACE_INSET_PX,
-        "SOL::KeyMenu: the raised keycap face must stay inside the icon");
+    static_assert(SOL::KeyMenu::ICON_BODY_HEIGHT_PX <= SOL::KeyMenu::ICON_SIZE_PX,
+        "SOL::KeyMenu: the keyboard glyph's key block must fit in the icon");
+    static_assert(2.0f * SOL::KeyMenu::ICON_CORNER_PX <= SOL::KeyMenu::ICON_BODY_HEIGHT_PX,
+        "SOL::KeyMenu: the key block's two corner arcs must fit along its short side");
+    static_assert(2.0f * SOL::KeyMenu::ICON_KEY_PITCH_PX + SOL::KeyMenu::ICON_KEY_DOT_RADIUS_PX
+        <= 0.5f * SOL::KeyMenu::ICON_SIZE_PX, "SOL::KeyMenu: the outer key dots must stay inside the key block");
+    static_assert(SOL::KeyMenu::ICON_SPACE_BAR_Y_PX < SOL::KeyMenu::ICON_BODY_HEIGHT_PX,
+        "SOL::KeyMenu: the space bar must lie inside the key block");
     static_assert(SOL::KeyMenu::CAP_HEIGHT_PX <= SOL::KeyMenu::ROW_PX, "SOL::KeyMenu: a keycap must fit in its row");
     static_assert(SOL::KeyMenu::ORBIT_ENTRY >= 0 && SOL::KeyMenu::ORBIT_ENTRY < SOL::KeyMenu::ENTRY_COUNT,
         "SOL::KeyMenu: ORBIT_ENTRY must be an entry of the table");
@@ -389,4 +393,26 @@ ESOLKeyMenuLabel SOLKeyMenu::PickLabel(const int32 entry, const bool bOrbitLines
         return ESOLKeyMenuLabel::Table;
     }
     return bOrbitLinesOn ? ESOLKeyMenuLabel::OrbitsOn : ESOLKeyMenuLabel::OrbitsOff;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns whether a draw centre lies inside or on the open key card's rect (a rect without area hides nothing)
+bool SOLKeyMenu::IsHiddenByCard(const FVector2D& drawCentre, const FBox2D& openCardRect)
+{
+    // The comparisons are false for a NaN centre, so it lies nowhere
+    return openCardRect.bIsValid && openCardRect.Max.X > openCardRect.Min.X && openCardRect.Max.Y > openCardRect.Min.Y
+        && drawCentre.X >= openCardRect.Min.X && drawCentre.X <= openCardRect.Max.X
+        && drawCentre.Y >= openCardRect.Min.Y && drawCentre.Y <= openCardRect.Max.Y;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Returns the icon's glow factor at a UI scale: the scale over the full-glow scale, floored and capped at 1
+float SOLKeyMenu::IconGlowFactor(const float uiScale)
+{
+    using namespace SOL::KeyMenu;
+    if (!FMath::IsFinite(uiScale) || uiScale <= 0.0f)
+    {
+        return 1.0f;
+    }
+    return FMath::Clamp(uiScale / ICON_GLOW_FULL_SCALE, ICON_GLOW_MIN_FACTOR, 1.0f);
 }

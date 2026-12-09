@@ -1015,6 +1015,13 @@ const FSOLHudShapeBatch* ASOLFlightHud::GetMenuLayerBatch() const
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Returns the HUD layer's shape batch as last filled, or null without a shape layer
+const FSOLHudShapeBatch* ASOLFlightHud::GetHudLayerBatch() const
+{
+    return mShapeLayer.IsValid() ? &mShapeLayer->GetBatch() : nullptr;
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Returns the menu layer's text lines as last filled, or null without a menu layer
 const FSOLHudTextList* ASOLFlightHud::GetMenuLayerTexts() const
 {
@@ -1211,7 +1218,7 @@ int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims, const ES
             break;
         case ESOLHudPrimKind::Arc:
         {
-            // The radial menu's arcs go to the menu layer, a HUD mark's (the key menu icon's corners) to the HUD layer
+            // The radial menu's arcs go to the menu layer, a HUD mark's to the HUD layer
             const bool bDrawn = arcs == ESOLReplayArcs::HudLayer
                 ? GlowArc(prim.A, prim.RadiusPx, prim.HalfWidthPx, prim.MidAngleRad, prim.HalfApertureRad, color,
                     prim.Intensity)
@@ -1223,6 +1230,20 @@ int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims, const ES
             }
             break;
         }
+        case ESOLHudPrimKind::RoundedPanel:
+            // The key menu icon's fill (61f); the corner radius rides in RadiusPx
+            if (!GlowRoundedPanel(prim.A, prim.B, prim.RadiusPx, color, prim.Intensity, prim.Fill))
+            {
+                continue;
+            }
+            break;
+        case ESOLHudPrimKind::RoundedOutline:
+            // The key menu icon's one-stroke outline (61f look round 2); the corner radius rides in RadiusPx
+            if (!GlowRoundedOutline(prim.A, prim.B, prim.RadiusPx, prim.HalfWidthPx, color, prim.Intensity))
+            {
+                continue;
+            }
+            break;
         case ESOLHudPrimKind::Text:
             if (!DrawGlyph(prim, color))
             {
@@ -1230,7 +1251,7 @@ int32 ASOLFlightHud::ReplaySymbolPrims(const FSOLHudSymbolPrims& prims, const ES
             }
             break;
         default:
-            // Panels, icons, cards and frames come from the glossary's Build, never from a HUD builder
+            // Borderless panels, icons, cards and frames come from the glossary's Build, never from a HUD builder
             ensureMsgf(false, TEXT("ReplaySymbolPrims: primitive kind %d is not a HUD primitive"),
                 static_cast<int32>(prim.Kind));
             continue;
@@ -1269,6 +1290,53 @@ bool ASOLFlightHud::GlowArc(const FVector2f& center, const float radiusPx, const
         DrawLine(previous.X, previous.Y, next.X, next.Y, scaled, SOL::HudGeometry::CANVAS_LINE_PX);
         previous = next;
     }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Draws a rounded fill on the HUD batch with the Glow* pad, or (Canvas fallback) its bounding rect
+bool ASOLFlightHud::GlowRoundedPanel(const FVector2f& center, const FVector2f& halfSizePx, const float cornerPx,
+    const FLinearColor& color, const float intensity, const float fill)
+{
+    if (mBatch != nullptr)
+    {
+        return mBatch->AddRoundedPanel(center, halfSizePx, cornerPx, color, intensity, fill, mGlowPadPx);
+    }
+    if (Canvas == nullptr || !(halfSizePx.X > 0.0f) || !(halfSizePx.Y > 0.0f))
+    {
+        return false;
+    }
+    // Square corners: the Canvas fallback has no rounded fill
+    DrawRect(HudScaled(color, intensity * FMath::Clamp(fill, 0.0f, 1.0f)), center.X - halfSizePx.X,
+        center.Y - halfSizePx.Y, 2.0f * halfSizePx.X, 2.0f * halfSizePx.Y);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Draws a rounded outline on the HUD batch with the Glow* pad (the batch's glow override rides along), or (Canvas
+// fallback) its four straight edges
+bool ASOLFlightHud::GlowRoundedOutline(const FVector2f& center, const FVector2f& halfSizePx, const float cornerPx,
+    const float halfWidthPx, const FLinearColor& color, const float intensity)
+{
+    if (mBatch != nullptr)
+    {
+        const float halfWidth = halfWidthPx > 0.0f ? halfWidthPx : SOL::Hologram::HUD_LINE_HALF_WIDTH_PX;
+        return mBatch->AddRoundedOutline(center, halfSizePx, cornerPx, halfWidth, color, intensity, mGlowPadPx);
+    }
+    if (Canvas == nullptr || !(halfSizePx.X > 0.0f) || !(halfSizePx.Y > 0.0f))
+    {
+        return false;
+    }
+    // Square corners: the Canvas fallback is a fallback, so the rect's four edges stand in for the rounded stroke
+    const FLinearColor scaled = HudScaled(color, intensity);
+    const float x0 = center.X - halfSizePx.X;
+    const float y0 = center.Y - halfSizePx.Y;
+    const float x1 = center.X + halfSizePx.X;
+    const float y1 = center.Y + halfSizePx.Y;
+    DrawLine(x0, y0, x1, y0, scaled, SOL::HudGeometry::CANVAS_LINE_PX);
+    DrawLine(x1, y0, x1, y1, scaled, SOL::HudGeometry::CANVAS_LINE_PX);
+    DrawLine(x1, y1, x0, y1, scaled, SOL::HudGeometry::CANVAS_LINE_PX);
+    DrawLine(x0, y1, x0, y0, scaled, SOL::HudGeometry::CANVAS_LINE_PX);
     return true;
 }
 
@@ -1438,7 +1506,19 @@ void ASOLFlightHud::DrawKeyMenu(const FBox2D& dateCardRect)
     AddHudAvoidBox(icon);
     mSymbolScratch.Reset();
     SOLHudSymbols::AppendKeyMenuIcon(icon.Min, mUiScale, iconLook.State, mSymbolScratch);
+
+    // The icon's halo scaled to the icon (61f look round 2): the HUD's glow scale g x IconGlowFactor for the outline,
+    // dots, space bar and connector (the rounded fill carries its corner there instead and keeps the material's g);
+    // set only on the HUD batch around this replay and cleared straight after, so nothing later inherits it
+    if (mBatch != nullptr)
+    {
+        mBatch->SetGlowOverride(mHudGlowScale * SOLKeyMenu::IconGlowFactor(mUiScale));
+    }
     ReplaySymbolPrims(mSymbolScratch, ESOLReplayArcs::HudLayer);
+    if (mBatch != nullptr)
+    {
+        mBatch->ClearGlowOverride();
+    }
 
     // The card's anim: a frame gap (map, menu, hidden HUD) keeps an open card open with no draw-in replay and no cue;
     // the cue only for an open that a toggle since this DrawHUD's start armed
@@ -1468,12 +1548,14 @@ void ASOLFlightHud::DrawKeyMenu(const FBox2D& dateCardRect)
         DrawKeyMenuCard(cardLook);
     }
 
-    // The click rects as drawn (canvas px), the card's only while open (C7: a closing card takes no click)
+    // The click rects as drawn (canvas px), the card's only while open (C7: a closing card takes no click); the same
+    // card rect hides the overlay icons under it, drawn after this (61f)
+    mKeyMenuOpenCardRect = bOpen ? mKeyMenuLayout.Card : FBox2D(ForceInit);
     if (bHasShip && Interaction != nullptr)
     {
         FSOLKeyMenuRects rects;
         rects.Icon = icon;
-        rects.Card = bOpen ? mKeyMenuLayout.Card : FBox2D(ForceInit);
+        rects.Card = mKeyMenuOpenCardRect;
         rects.UiScale = mUiScale;
         Interaction->SetKeyMenuRects(rects);
     }
@@ -1696,6 +1778,7 @@ void ASOLFlightHud::DrawHUD()
     mLastHintsRect = FBox2D(ForceInit);
     mWasKeyMenuIconDrawn = false;
     mLastKeyMenuIconRect = FBox2D(ForceInit);
+    mKeyMenuOpenCardRect = FBox2D(ForceInit);
     mIsKeyMenuCueDue = mIsKeyMenuCueArmed;              // Only this draw may play the cue: a hidden path drops it
     mIsKeyMenuCueArmed = false;
     mAutopilotBlockBottomY = 0.0f;
@@ -1785,7 +1868,8 @@ void ASOLFlightHud::DrawHUD()
     FSOLHudView view;
     const bool bHasView = BuildView(view);
 
-    // World-anchored overlays first so the panels draw on top of them
+    // The map's overlays and the routes (world-anchored) first so the panels draw on top of them; the flight overlay
+    // icons come later, after the info block, so the open key card's rect reaches them the same frame
     FSOLMapOverlayView overlayView;
     overlayView.LocationCm = view.Location;
     overlayView.Rotation = view.Rotation;
@@ -1817,10 +1901,13 @@ void ASOLFlightHud::DrawHUD()
         // Destination pick (2d): reference ring, disc, height guide line and destination marker over the icons
         mMapPickOverlay.Draw(*Canvas, overlayView, *MapMode, *AnchorSubsystem, mUiScale);
     }
-    DrawOverlayIcons(bHasView && !IsMapOpen() ? &view : nullptr);
     UpdateMergeReadout(bHasView && !IsMapOpen());
     DrawLaneTunnelLabels(bHasView && !IsMapOpen() ? &view : nullptr);
     DrawInfoBlock();
+
+    // The overlay icons after the info block, so the open key card's rect of this frame hides the icons under it (61f;
+    // the glow shapes are additive, so their place in the batch does not change the picture)
+    DrawOverlayIcons(bHasView && !IsMapOpen() ? &view : nullptr);
     AddHudAvoidBox(mLastHintsRect);
     DrawInteraction();
 
@@ -2985,6 +3072,7 @@ void ASOLFlightHud::DrawOverlayIcons(const FSOLHudView* view)
         frame.Highlighted = Interaction->GetHovered();
         frame.Selected = Interaction->GetSelectedObject();
     }
+    frame.KeyCardRect = mKeyMenuOpenCardRect;
     mIconLayer.Draw(*mBatch, frame, BodyRegistry->GetRegistry(), *AnchorSubsystem);
     if (Interaction != nullptr)
     {

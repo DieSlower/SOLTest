@@ -4,30 +4,30 @@
 
 What building SOLTest has cost so far. **Generated** by `Tools/Metrics/update_metrics.py` (`Tools\UpdateMetrics.bat`); do not edit by hand. Rule and design: `CLAUDE.md` (Project metrics), [SDD 41](SDDs/41-project-metrics-tracking.md).
 
-Last updated: 2026-12-08. Tracking since 2026-09-27 (16 sessions).
+Last updated: 2026-12-09. Tracking since 2026-09-27 (16 sessions).
 
 ## Totals
 
 | Metric | Value |
 |---|---|
-| Work time (wall-clock, agent running; parallel agents do not add up) | 217.3 h |
-| Human answer time (waiting on the user's replies) | 15.7 h |
-| Agent time (sum of every subagent's run time; parallel agents add up) | 904.0 h |
-| Tokens, all | 11,710.0M |
-| of which new input / cache writes / cache reads / output | 0.1M / 303.3M / 11,360.0M / 46.6M |
-| Notional API price (list rates, see Method) | $4,556 |
-| Subagents dispatched | 839 |
+| Work time (wall-clock, agent running; parallel agents do not add up) | 223.7 h |
+| Human answer time (waiting on the user's replies) | 15.8 h |
+| Agent time (sum of every subagent's run time; parallel agents add up) | 911.6 h |
+| Tokens, all | 11,983.8M |
+| of which new input / cache writes / cache reads / output | 0.1M / 309.4M / 11,626.6M / 47.7M |
+| Notional API price (list rates, see Method) | $4,659 |
+| Subagents dispatched | 857 |
 
 ## By model
 
 | Model | New input | Cache writes | Cache reads | Output | Notional price |
 |---|---:|---:|---:|---:|---:|
-| claude-opus-5-5 | 0.1M | 230.0M | 9,576.6M | 40.3M | $3,873 |
-| claude-sonnet-5-5 | 0.0M | 57.7M | 979.1M | 4.1M | $441 |
+| claude-opus-5-5 | 0.1M | 235.1M | 9,811.1M | 41.3M | $3,964 |
+| claude-sonnet-5-5 | 0.0M | 58.8M | 1,011.2M | 4.3M | $453 |
 | claude-sonnet-5 | 0.0M | 15.3M | 803.4M | 2.1M | $241 |
 | claude-fable-5-2 | 0.0M | 0.1M | 0.3M | 0.0M | $1.31 |
 | claude-haiku-5-5 | 0.0M | 0.2M | 0.6M | 0.0M | $0.03 |
-| **Total** | 0.1M | 303.3M | 11,360.0M | 46.6M | **$4,556** |
+| **Total** | 0.1M | 309.4M | 11,626.6M | 47.7M | **$4,659** |
 
 ## Subagents by type, model and effort
 
@@ -35,19 +35,19 @@ Effort is the level the agent's messages actually ran at (`default` = none recor
 
 | Agent type | Model | Effort | Agents | Tokens | Agent time | Notional price |
 |---|---|---|---:|---:|---:|---:|
-| general-purpose | claude-opus-5-5 | high | 347 | 6,215.4M | 386.6 h | $2,412 |
+| general-purpose | claude-opus-5-5 | high | 361 | 6,421.4M | 393.5 h | $2,491 |
 | general-purpose | claude-opus-5-5 | medium | 217 | 1,983.9M | 437.2 h | $777 |
-| general-purpose | claude-opus-5-5 | xhigh | 104 | 1,528.5M | 52.4 h | $640 |
-| general-purpose | claude-sonnet-5-5 | medium | 128 | 231.2M | 15.2 h | $96.78 |
+| general-purpose | claude-opus-5-5 | xhigh | 106 | 1,563.0M | 52.9 h | $652 |
+| general-purpose | claude-sonnet-5-5 | medium | 129 | 242.6M | 15.3 h | $100 |
 | claude | claude-opus-5-5 | medium | 5 | 119.3M | 9.4 h | $43.48 |
 | general-purpose | claude-sonnet-5 | high | 9 | 40.0M | 1.8 h | $13.20 |
 | Explore | claude-sonnet-5-5 | xhigh | 2 | 43.8M | 0.4 h | $12.08 |
 | general-purpose | claude-sonnet-5-5 | high | 4 | 34.3M | 0.6 h | $9.41 |
-| general-purpose | claude-sonnet-5-5 | low | 19 | 8.9M | 0.4 h | $5.38 |
+| general-purpose | claude-sonnet-5-5 | low | 20 | 10.4M | 0.4 h | $5.99 |
 | Explore | claude-sonnet-5-5 | medium | 1 | 0.2M | 0.0 h | $0.14 |
 | general-purpose | claude-haiku-5-5 | low | 2 | 0.7M | 0.0 h | $0.02 |
 | general-purpose | claude-haiku-5-5 | medium | 1 | 0.0M | 0.0 h | $0.01 |
-| **Total** | | | **839** | **10,206.3M** | **904.0 h** | **$4,010** |
+| **Total** | | | **857** | **10,459.7M** | **911.6 h** | **$4,104** |
 
 ## Main contexts by model and effort
 
@@ -57,9 +57,9 @@ The interactive sessions (not counted as agents).
 |---|---|---:|---:|
 | claude-sonnet-5-5 | medium | 661.8M | $293 |
 | claude-sonnet-5 | high | 780.8M | $227 |
-| claude-sonnet-5-5 | xhigh | 60.8M | $23.87 |
+| claude-sonnet-5-5 | xhigh | 81.2M | $32.38 |
 | claude-fable-5-2 | medium | 0.3M | $1.31 |
-| **Total** | | **1,503.7M** | **$546** |
+| **Total** | | **1,524.1M** | **$554** |
 
 ## Method and caveats
 

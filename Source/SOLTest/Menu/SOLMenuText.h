@@ -510,9 +510,6 @@ namespace SOLMenuText
     inline constexpr const TCHAR* KEY_MENU_ORBITS_ON = TEXT("orbits ON");
     inline constexpr const TCHAR* KEY_MENU_ORBITS_OFF = TEXT("orbits OFF");
 
-    // The glyph on the HUD key menu icon's keycap face (SDD 61 4.3, C5)
-    inline constexpr const TCHAR* KEY_MENU_ICON_GLYPH = TEXT("?");
-
     // D38: a keyboard diagram legend used only when the layout legend (SOLKeyboardLayout) does not fit its key cap, by
     // engine key name (the numpad Enter mirror shares "Enter" with the main Enter, which fits and keeps its legend). At
     // most SOL::Help::DIAGRAM_ABBREVIATION_MAX_CHARS characters and shorter than the layout legend; the hover popup
@@ -602,11 +599,14 @@ namespace SOLMenuText
                 "on) and the nearest body, and the surface-lock state. Surface-lock ({SurfaceLock}) keeps the ship "
                 "upright over the nearest body when you are close enough.") },
         { TEXT("Flight HUD"), TEXT("KeyMenuIcon"), TEXT(""), TEXT("Key card"),
-            TEXT("A small keycap with a question mark sits under the date card. Click it with the free cursor to open "
-                "a card of 24 key bindings, and click it again to close it. The card shows the keys you have set, so "
-                "it follows your rebinds, and its orbit lines entry reads ON or OFF to match ({ToggleOrbitLines}). "
-                "A long key name shrinks to fit its keycap, cut off at the smallest size. The card is closed every "
-                "time you start; a click on the icon or the open card never fires your weapon.") },
+            TEXT("A small keyboard icon sits under the date card. Press {Fire} on it with the free cursor to open "
+                "a card of 24 key bindings, and again to close it. The card shows the keys you have set, so it "
+                "follows your rebinds, and its orbit lines entry reads ON or OFF to match ({ToggleOrbitLines}). A "
+                "long key name shrinks to fit its keycap, cut off at the smallest size. While the card is open, the "
+                "overlay icons and edge arrows under it are hidden. The card is closed every time you start. Once "
+                "the icon lights up under the cursor, {Fire} on it toggles the card, and {Fire} on the open card is "
+                "taken by the card; neither fires your weapon. A press on the icon in the instant before it lights "
+                "up, or on the card while it fades out, still fires.") },
         { TEXT("Flight HUD"), TEXT(""), HUD_STEER_HINT_FORMAT, TEXT("Key hints and notices"),
             TEXT("Short hints appear when they can help. The steer hint shows under the reticle until you first "
                 "steer with the mouse, and a one-time notice appears after an update changed your default controls. "

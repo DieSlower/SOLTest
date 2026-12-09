@@ -5,14 +5,22 @@
 
 #include "Menu/SOLKeyBindings.h"
 #include "Menu/SOLMenuText.h"
+#include "Npc/SOLNpcTierProcessor.h"
 #include "SOLConstants.h"
 #include "UI/SOLHoloMenuMath.h"
 #include "UI/SOLHudShapeBatch.h"
 #include "UI/SOLHudShapeMath.h"
 #include "UI/SOLHudSymbols.h"
 #include "UI/SOLKeyMenu.h"
+#include "UI/SOLOverlayIconLayer.h"
+#include "Universe/SOLAnchorSubsystem.h"
+#include "Universe/SOLBodyRegistry.h"
+#include "Universe/SOLBodyRegistrySubsystem.h"
 
+#include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/StrongObjectPtr.h"
 
 #include <limits>
 
@@ -22,7 +30,22 @@
  * Tests for the issue #61 HUD key menu (Docs/SDDs/61-hud-key-menu.md sections 4.3-4.5, 4.10 and 5, cases K1-K12),
  * written against the spec before the production code existed; K13 (AreRectsFresh) was added test-after by the 61b
  * review, K14 (the key text draw position and clip) by the 61c look check and K15 (IsCardContinuous,
- * ShouldPlayOpenCue) by the 61c review.
+ * ShouldPlayOpenCue) by the 61c review. Part 61f (user answers 2026-12-09, written before the code): K9 and K11 follow
+ * the keyboard glyph that replaces the keycap "?" (mockup row (d)); K16 (HiddenByCard) and K17 (OverlayIconsUnderCard)
+ * hide the overlay icons under the open key card; K18 (CardFitsVertically) and K19 (IconDotsScale) close the
+ * whole-ticket review's test nits. The 61f icon-look redo (user answer 2026-12-09 after the 720p / 1080p / 4K crops,
+ * written before the code): the icon grows from 18 to 24 UI px with larger, wider spaced key dots (K9, K11, K19), the
+ * hover / open fill becomes a rounded panel that follows the outline's corners (K9's coverage check), the open
+ * connector sits on a whole device pixel (K9, K20 ConnectorOnPixel), and K5 / K6 pin the card 6 UI px lower. The 61f
+ * look round 2 (user answers 2026-12-09 after the 24 px crops, written before the code): the key block's outline is ONE
+ * RoundedOutline primitive instead of 4 Line + 4 Arc (K9; the 1 px side step, halo seam and join hot pixels go), and
+ * the icon's halo scales with the UI scale (K21 IconGlowFactor, K11 its two constants). K21 was written before the
+ * numbers were picked, so it pins the function's SHAPE with the constants read symbolically; the user then picked
+ * candidate B (ICON_GLOW_FULL_SCALE 3, ICON_GLOW_MIN_FACTOR 0.2), which K11 pins with the factor at 720p, 1080p, 4K and
+ * the floor. How the HUD applies it (SetGlowOverride(the HUD's glow scale x IconGlowFactor(s)) around the icon's
+ * replay, then ClearGlowOverride) is not unit-testable here: the key menu smoke's a-icon-glow and
+ * a-glow-override-cleared checks read the HUD batch with the card open (the icon's quads carry that g, the fill none,
+ * and the batch's override is cleared after the icon), at the four smoke sizes.
  *
  * API CONTRACT USED BY THESE TESTS
  * ================================
@@ -30,17 +53,31 @@
  * cap, no floor). Screen rects are FBox2D in canvas px (= viewport px). "Native" widths are text widths measured at the
  * font's native size, i.e. UI px at s = 1 (the HUD draws them x s).
  *
- * --- SOLConstants.h, namespace SOL::KeyMenu (new) ---
- *     inline constexpr float ICON_SIZE_PX = 18.0f;
- *     inline constexpr float ICON_GAP_PX = 6.0f;
- *     inline constexpr float ICON_CORNER_PX = 4.0f;              // proposed (tuned in 61c)
- *     inline constexpr float ICON_FACE_INSET_PX = 3.0f;          // proposed
- *     inline constexpr float ICON_FACE_RAISE_PX = 1.0f;          // proposed
- *     inline constexpr float ICON_IDLE_INTENSITY = 0.7f;
- *     inline constexpr float ICON_HOVER_FILL = 0.05f;            // 61c look check (proposed 0.12)
- *     inline constexpr float ICON_OPEN_FILL = 0.15f;             // 61c look check (proposed 0.25)
- *     inline constexpr float ICON_GLYPH_INTENSITY = 1.0f;        // 61c look check (new)
- *     inline constexpr float CONNECTOR_PX = ICON_GAP_PX;         // 61c look check (proposed 3)
+ * --- SOLConstants.h, namespace SOL::KeyMenu (values as built and tuned; the 61c look check tuned the fills, the
+ *     connector and the cap and separator glows; 61f changed the icon to the keyboard glyph and its look redo grew it
+ *     to 24 UI px) ---
+ *     inline constexpr float ICON_SIZE_PX = 24.0f;               // Icon rect side (layout and hit rect; was 18)
+ *     inline constexpr float ICON_GAP_PX = 6.0f;                 // Date card to icon, icon to card
+ *     inline constexpr float ICON_BODY_HEIGHT_PX = 18.0f;        // The key block (4:3), full icon width, centred
+ *     inline constexpr float ICON_CORNER_PX = 4.0f;              // The key block's corner radius
+ *     inline constexpr float ICON_KEY_DOT_RADIUS_PX = 1.0f;      // One key dot (2 px across at 720p)
+ *     inline constexpr float ICON_KEY_PITCH_PX = 4.0f;           // Key dot pitch along a row (2 px gaps at 720p)
+ *     inline constexpr float ICON_KEY_ROW1_PX = 5.0f;            // The 5-dot row below the body top
+ *     inline constexpr float ICON_KEY_ROW2_PX = 9.0f;            // The 4-dot row below the body top (rows 4 apart)
+ *     inline constexpr float ICON_SPACE_BAR_Y_PX = 13.0f;        // The space bar below the body top
+ *     inline constexpr float ICON_SPACE_BAR_HALF_PX = 5.0f;      // Half the space bar's length
+ *     inline constexpr float ICON_IDLE_INTENSITY = 0.7f;         // Idle outline glow
+ *     inline constexpr float ICON_HOVER_FILL = 0.05f;            // Hover fill glow
+ *     inline constexpr float ICON_OPEN_FILL = 0.15f;             // Open fill glow
+ *     inline constexpr float ICON_FILL_COVERAGE = 1.0f;          // The rounded-panel fill's Fill (coverage)
+ *     inline constexpr float ICON_GLYPH_INTENSITY = 1.0f;        // Key dots and space bar in every state
+ *     inline constexpr float ICON_GLOW_FULL_SCALE = 3.0f;        // Look round 2 (the user's pick, candidate B): the UI
+ *                                                                // scale at and above which the icon gets the HUD's
+ *                                                                // full glow (4K)
+ *     inline constexpr float ICON_GLOW_MIN_FACTOR = 0.2f;        // Look round 2 (candidate B): IconGlowFactor's floor
+ *     (K11 pins both, and IconGlowFactor at s = 0.1, 1, 1.5 and 3)
+ *     inline constexpr float CONNECTOR_PX = ICON_GAP_PX;         // 6: the open connector reaches the card's top edge
+ *     (removed by 61f: ICON_FACE_INSET_PX, ICON_FACE_RAISE_PX; SOLMenuText::KEY_MENU_ICON_GLYPH is no longer drawn)
  *     inline constexpr int32 COLUMNS = 3;
  *     inline constexpr int32 ROWS = 8;
  *     inline constexpr int32 ENTRY_COUNT = COLUMNS * ROWS;       // 24
@@ -51,8 +88,8 @@
  *     inline constexpr float CAP_PAD_PX = 4.0f;
  *     inline constexpr float CAP_LABEL_GAP_PX = 5.0f;
  *     inline constexpr float COLUMN_GAP_PX = 12.0f;
- *     inline constexpr float CAP_INTENSITY = 0.18f;              // 61c look check (proposed 0.35)
- *     inline constexpr float SEPARATOR_INTENSITY = 0.3f;         // 61c look check (new)
+ *     inline constexpr float CAP_INTENSITY = 0.18f;              // Keycap outline glow, fainter than the labels
+ *     inline constexpr float SEPARATOR_INTENSITY = 0.3f;         // The faint line under the title
  *     inline constexpr float MIN_LABEL_PX_1080 = 10.0f;          // D20: smallest key text, screen px at a 1080 px
  *     inline constexpr float MIN_LABEL_REFERENCE_HEIGHT_PX = 1080.0f;  // high viewport (proportional to the height)
  * --- SOLConstants.h, namespace SOL::HoloMenu (new) ---
@@ -141,22 +178,64 @@
  *         // else { Idle, ICON_IDLE_INTENSITY, 0, false } (the HUD passes the interaction hover flag, false whenever
  *         // the cursor is not free, so a not-clickable icon is Idle unless the card is open)
  *         SOLTEST_API FSOLKeyMenuIconLook IconLook(bool bHovered, bool bOpen);
+ *         // Look round 2, new: the factor the HUD multiplies its glow scale g by for the icon's glow-lit shapes (the
+ *         // halo scaled to the icon): clamp(uiScale / ICON_GLOW_FULL_SCALE, ICON_GLOW_MIN_FACTOR, 1); 1 for a uiScale
+ *         // that is not finite and > 0 (K21)
+ *         SOLTEST_API float IconGlowFactor(float uiScale);
+ *         // Also covered (see UI/SOLKeyMenu.h): KeyTextDrawX, KeyTextClip (K14), AreRectsFresh (K13),
+ *         // IsCardContinuous, ShouldPlayOpenCue (K15), PickLabel
+ *         // 61f, new: false for an openCardRect that is not valid or has zero area (the "card not open" sentinel: the
+ *         // HUD hands the card rect over only while the card is open, C7, so during the 0.2 s close fade the icons are
+ *         // drawn again at once); otherwise true exactly when drawCentre lies inside the rect, edges inclusive (a NaN
+ *         // centre lies nowhere)
+ *         SOLTEST_API bool IsHiddenByCard(const FVector2D& drawCentre, const FBox2D& openCardRect);
  *     }
  *
- * --- UI/SOLHudSymbols.h (added; forward-declares enum class ESOLKeyMenuIconState : uint8) ---
- *     // Appends (no reset) the keycap icon with its top-left at topLeft, returns the primitives appended: 8 Line + 8
- *     // Arc outline primitives (Primary, Intensity = IconLook's; 4 + 4 for the outer rounded square, arcs of radius
- *     // ICON_CORNER_PX s, 4 + 4 for the face inset ICON_FACE_INSET_PX s and raised ICON_FACE_RAISE_PX s, arcs of
- *     // radius max(ICON_CORNER_PX - ICON_FACE_INSET_PX, 0) s), Hover and Open add one Box (Primary, Intensity =
- *     // IconLook's Fill), Open adds the connector Line from the icon's bottom centre CONNECTOR_PX s down, exactly one
- *     // Text "?" centred on the face (A = icon centre - (0, ICON_FACE_RAISE_PX s), B = (0.5, 0.5) centre alignment,
- *     // UiScale = uiScale); everything but the connector inside the icon rect; 16 / 17 / 18 shapes when replayed
- *     // (AddToBatch) for Idle / Hover / Open; a uiScale that is not finite and > 0 or a non-finite topLeft returns 0
- *     // and appends nothing
+ * --- UI/SOLOverlayIconLayer.h, FSOLOverlayIconFrame (61f, one field added) ---
+ *     FBox2D KeyCardRect = FBox2D(ForceInit);   // The open key card's rect (canvas px), the same rect the HUD hands
+ *                                               // to SetKeyMenuRects (C7, C8); invalid while the card is closed or
+ *                                               // fading out. FSOLOverlayIconLayer::Draw skips every icon (all
+ *                                               // categories) and every edge arrow whose draw centre
+ *                                               // SOLKeyMenu::IsHiddenByCard hides: not drawn, not counted in
+ *                                               // GetLastIconCount / GetLastArrowCount. No other card (info, TARGET,
+ *                                               // radial menu) is part of it
+ *
+ * --- UI/SOLHudSymbols.h (forward-declares enum class ESOLKeyMenuIconState : uint8) ---
+ *     // Look round 2, new primitive kind (appended after RoundedPanel): a glow-lit rounded-rect stroke, centre A, half
+ *     // size B, corner radius RadiusPx (as RoundedPanel: the struct has no spare field), Intensity, Role; it spans
+ *     // A +- B; AddToBatch replays it as FSOLHudShapeBatch::AddRoundedOutline (shape kind 6)
+ *     ESOLHudPrimKind::RoundedOutline
+ *     // Appends (no reset) the keyboard glyph icon (61f, mockup row (d)) with its top-left at topLeft and returns the
+ *     // primitives appended. The icon rect is topLeft .. + ICON_SIZE_PX s (24 s); inside it:
+ *     //   body: ONE RoundedOutline (look round 2; the 4 Line + 4 Arc outline is gone): A = the body's centre (the icon
+ *     //     centre), B = (ICON_SIZE_PX / 2 s, ICON_BODY_HEIGHT_PX / 2 s) = (12 s, 9 s), so the body is full icon width
+ *     //     and vertically centred (3 s above and below), RadiusPx = ICON_CORNER_PX s (4 s), Primary, Intensity =
+ *     //     IconLook's line intensity;
+ *     //   keys: 9 Dot (Primary, ICON_GLYPH_INTENSITY, radius ICON_KEY_DOT_RADIUS_PX s): 5 at body.Min.Y +
+ *     //     ICON_KEY_ROW1_PX s, x = centre.X + {-2, -1, 0, 1, 2} ICON_KEY_PITCH_PX s (= {-8, -4, 0, 4, 8} s); 4 at
+ *     //     body.Min.Y + ICON_KEY_ROW2_PX s, x = centre.X + {-1.5, -0.5, 0.5, 1.5} ICON_KEY_PITCH_PX s (= {-6, -2, 2,
+ *     //     6} s);
+ *     //   space bar: 1 Line (Primary, ICON_GLYPH_INTENSITY) at body.Min.Y + ICON_SPACE_BAR_Y_PX s from centre.X -
+ *     //     ICON_SPACE_BAR_HALF_PX s to centre.X + ICON_SPACE_BAR_HALF_PX s;
+ *     //   fill (icon-look redo): Hover and Open add ONE RoundedPanel (a crisp rounded rect) with the body's centre and
+ *     //     half size and the SAME corner radius as the outline primitive, Primary, Fill ICON_FILL_COVERAGE, Intensity
+ *     //     = IconLook's Fill; AS DRAWN (SOLHudShapeMath::RoundedPanelDistancePx) it covers the ROUNDED body (every
+ *     //     point inside the outline, including 0.8 ICON_CORNER_PX s from each corner arc's centre on the 45 degree
+ *     //     diagonal) and leaves each corner outside its arc uncovered (1.2 ICON_CORNER_PX s on the same diagonal), so
+ *     //     neither a dark notch nor a square fill corner shows at the rounded outline; Idle adds no fill primitive;
+ *     //   connector: Open adds one vertical Line (A.X == B.X exactly; Primary, IconLook's Intensity) from the body's
+ *     //     bottom edge (y = body.Max.Y) straight down to icon.Max.Y + CONNECTOR_PX s (the card's top edge), at an X
+ *     //     on a whole device pixel (an integer canvas px) within 0.5 px of the body's centre X (icon centre X);
+ *     //   no Text primitive, no Arc primitive; exactly one Line when Idle or Hover (the space bar), two when Open (the
+ *     //     space bar and the connector).
+ *     // 11 / 12 / 13 primitives and replayed shapes for Idle / Hover / Open (outline 1 + key dots 9 + space bar 1, +
+ *     // the fill, + the connector); everything but the connector inside the icon rect; a uiScale that is not finite
+ *     // and > 0 or a non-finite topLeft returns 0 and appends nothing
  *     SOLTEST_API int32 SOLHudSymbols::AppendKeyMenuIcon(const FVector2D& topLeft, float uiScale,
  *         ESOLKeyMenuIconState state, FSOLHudSymbolPrims& out);
- * --- UI/SOLHudSymbols.h, ESOLHudPrimKind::Text: B is the alignment, (0, 0) = A is the top-left (the default),
- *     (0.5, 0.5) = A is the centre ---
+ *     // Build(ESOLHudSymbol::KeyMenuIcon) (glossary, SOLTest.HudSymbols.KeyMenuIconGlossary): the 11 primitives of the
+ *     // idle icon with the outline's corner radius max(ICON_CORNER_PX s, SOL::Help::GLOSSARY_MIN_FEATURE_PX); the key
+ *     // dots and the space bar scale with s and are NOT raised to the glossary floor
  */
 
 // Helpers here carry names unique across the test files so unity builds do not collide
@@ -167,17 +246,56 @@ namespace
     constexpr double KEYMENUTEST_EXACT = 0.0;                  // Values that must be identical
     constexpr double KEYMENUTEST_OUTSIDE_PX = 1.0;             // "1 px outside" a hit rect
     constexpr float KEYMENUTEST_FULL_INTENSITY = 1.0f;         // Hover and open line intensity (SDD 61 4.3)
-    constexpr int32 KEYMENUTEST_ICON_MAX_SHAPES = 18;          // Shape bound of one icon (SDD 61 4.3, 4.8)
-    constexpr int32 KEYMENUTEST_OUTLINE_LINES = 8;             // The outer square's and the face's 4 straight edges
-    constexpr int32 KEYMENUTEST_OUTLINE_ARCS = 8;              // Their 4 corner arcs each
-    constexpr int32 KEYMENUTEST_CORNERS = 4;                   // Corners of one rounded square
-    constexpr int32 KEYMENUTEST_IDLE_SHAPES = 16;              // Replayed shapes: the outline (idle), + the fill box
-    constexpr int32 KEYMENUTEST_HOVER_SHAPES = 17;             // (hover), + the connector (open); the Text adds none
-    constexpr int32 KEYMENUTEST_OPEN_SHAPES = 18;
-    constexpr float KEYMENUTEST_TEXT_CENTRE_ALIGN = 0.5f;      // A Text prim's B for centre alignment
+    constexpr int32 KEYMENUTEST_CORNERS = 4;                   // The key block's 4 rounded corners
+    constexpr int32 KEYMENUTEST_KEY_DOTS = 9;                  // 5 + 4 key dots
+    constexpr int32 KEYMENUTEST_OUTLINES = 1;                  // Look round 2: the body is one RoundedOutline
+    constexpr int32 KEYMENUTEST_SPACE_BARS = 1;
+    constexpr int32 KEYMENUTEST_IDLE_SHAPES = KEYMENUTEST_OUTLINES + KEYMENUTEST_KEY_DOTS + KEYMENUTEST_SPACE_BARS;
+    static_assert(KEYMENUTEST_IDLE_SHAPES == 11, "primitives = replayed shapes: outline 1, dots 9, space bar 1");
+    constexpr int32 KEYMENUTEST_FILLS = 1;                     // Hover / open add one RoundedPanel fill, and open adds
+    constexpr int32 KEYMENUTEST_CONNECTORS = 1;                // the connector
+    constexpr int32 KEYMENUTEST_ICON_MAX_SHAPES = 13;          // Shape bound of one icon: the open glyph, 11 + 1 + 1
+    static_assert(KEYMENUTEST_IDLE_SHAPES + KEYMENUTEST_FILLS + KEYMENUTEST_CONNECTORS
+        == KEYMENUTEST_ICON_MAX_SHAPES, "the bound is the open icon");
     constexpr float KEYMENUTEST_PAD_PX = 2.0f;                 // Glow pad of the symbol replay
+
+    // The rounded fill's coverage check (icon-look redo), on the fill as drawn (KeyMenuTestFillCovers): a grid of
+    // sample points over the body, each kept when it lies inside the rounded outline by at least the inset; the 45
+    // degree corner points inside (0.8 r from the arc centre, must be covered) and outside the arc (1.2 r, inside the
+    // bounding rect at 1.414 r, must not be covered)
+    constexpr int32 KEYMENUTEST_FILL_GRID_X = 48;              // Grid intervals across the body (half a UI px at 24)
+    constexpr int32 KEYMENUTEST_FILL_GRID_Y = 36;              // ... and down it (half a UI px at 18)
+    constexpr double KEYMENUTEST_FILL_SAMPLE_INSET_PX = 0.01;  // Samples lie this far inside the rounded outline
+    constexpr double KEYMENUTEST_FILL_CORNER_IN = 0.8;         // Corner point inside the arc, in corner radii
+    constexpr double KEYMENUTEST_FILL_CORNER_OUT = 1.2;        // Corner point outside the arc, in corner radii
+
+    // The open connector's pixel snap (K9, K20): within half a device px of the body centre X, on a whole pixel
+    constexpr double KEYMENUTEST_CONNECTOR_SNAP_PX = 0.5;
+    constexpr float KEYMENUTEST_SNAP_SCALES[] = { 1.0f, 1.5f, 2.0f, 3.0f, 1.7777f };   // 720p, 1080p, 1440p, 4K, and
+                                                                                        // one off-grid scale
+    const FVector2D KEYMENUTEST_SNAP_TOP_LEFT(100.3, 200.6);   // A fractional icon top-left (off the pixel grid)
+
+    // One literal anchor of the 24 UI px icon at s = 1 with the date card bottom 78.7 (K5, K6): the icon rect, and the
+    // card's top 6 UI px lower than with the old 18 UI px icon (108.7)
+    constexpr double KEYMENUTEST_ICON_LITERAL_MIN_X = 16.0;
+    constexpr double KEYMENUTEST_ICON_LITERAL_MIN_Y = 84.7;
+    constexpr double KEYMENUTEST_ICON_LITERAL_MAX_X = 40.0;
+    constexpr double KEYMENUTEST_ICON_LITERAL_MAX_Y = 108.7;
+    constexpr double KEYMENUTEST_CARD_TOP_LITERAL_PX = 114.7;
     constexpr int32 KEYMENUTEST_NO_BINDING = -1;
-    const TCHAR* const KEYMENUTEST_ICON_GLYPH = TEXT("?");
+
+    // The key dots' X offsets from the icon centre in ICON_KEY_PITCH_PX (61f mockup row (d): 5 keys, then 4 between)
+    constexpr double KEYMENUTEST_ROW1_PITCHES[] = { -2.0, -1.0, 0.0, 1.0, 2.0 };
+    constexpr double KEYMENUTEST_ROW2_PITCHES[] = { -1.5, -0.5, 0.5, 1.5 };
+    static_assert(UE_ARRAY_COUNT(KEYMENUTEST_ROW1_PITCHES) + UE_ARRAY_COUNT(KEYMENUTEST_ROW2_PITCHES)
+        == KEYMENUTEST_KEY_DOTS, "one offset per key dot");
+
+    // UI scales the glyph's dots are checked at (K19), the smallest dot radius and the smallest edge-to-edge gap
+    // between two key dots from the 720p-equivalent scale 1 up (icon-look redo: the 0.8 px dots 2.5 px apart merged
+    // into a comb at 1280 x 720)
+    constexpr float KEYMENUTEST_DOT_SCALES[] = { 1.0f, 1.5f, 3.0f };
+    constexpr double KEYMENUTEST_MIN_DOT_RADIUS_PX = 1.0;
+    constexpr double KEYMENUTEST_MIN_DOT_GAP_PX = 2.0;
 
     // The six heights of the formulas (s = 0.75, 1, 1.25, 1.5, 2, 3) and the four supported sizes (SDD 61 5)
     constexpr float KEYMENUTEST_HEIGHTS[] = { 540.0f, 720.0f, 900.0f, 1080.0f, 1440.0f, 2160.0f };
@@ -565,6 +683,8 @@ namespace
         case ESOLHudPrimKind::Box:
             return FBox2D(FVector2D::Min(a, a + b), FVector2D::Max(a, a + b));
         case ESOLHudPrimKind::Panel:
+        case ESOLHudPrimKind::RoundedPanel:
+        case ESOLHudPrimKind::RoundedOutline:
             return FBox2D(a - b, a + b);
         default:
             return FBox2D(a, a);
@@ -572,19 +692,69 @@ namespace
     }
 
     //////////////////////////////////////////////////////////////////////////
-    // Returns whether a primitive is the open connector: a Line from the icon's bottom centre CONNECTOR_PX s down
+    // Returns the keyboard glyph's body rect (61f): the full icon width, ICON_BODY_HEIGHT_PX s tall, vertically centred
+    FBox2D KeyMenuTestBodyRect(const FBox2D& icon, const double s)
+    {
+        const double margin = 0.5 * (SOL::KeyMenu::ICON_SIZE_PX - SOL::KeyMenu::ICON_BODY_HEIGHT_PX) * s;
+        return FBox2D(FVector2D(icon.Min.X, icon.Min.Y + margin), FVector2D(icon.Max.X, icon.Max.Y - margin));
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether a value is within the pixel tolerance of another
+    bool KeyMenuTestSamePx(const double a, const double b)
+    {
+        return FMath::Abs(a - b) <= KEYMENUTEST_TOLERANCE_PX;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether a primitive is the open connector: a vertical Line (A.X == B.X exactly) from the body's bottom
+    // edge straight down to icon.Max.Y + CONNECTOR_PX s (the card's top edge), within half a device px of the body's
+    // centre X (it is snapped to the pixel grid, K20)
     bool KeyMenuTestIsConnector(const FSOLHudSymbolPrim& prim, const FBox2D& icon, const double s)
+    {
+        if (prim.Kind != ESOLHudPrimKind::Line || prim.A.X != prim.B.X)
+        {
+            return false;
+        }
+        const FBox2D extent = KeyMenuTestPrimExtent(prim);
+        return FMath::Abs(extent.Min.X - icon.GetCenter().X) <= KEYMENUTEST_CONNECTOR_SNAP_PX + KEYMENUTEST_TOLERANCE_PX
+            && KeyMenuTestSamePx(extent.Min.Y, KeyMenuTestBodyRect(icon, s).Max.Y)
+            && KeyMenuTestSamePx(extent.Max.Y, icon.Max.Y + SOL::KeyMenu::CONNECTOR_PX * s);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether a primitive is the space bar: a horizontal Line at body.Min.Y + ICON_SPACE_BAR_Y_PX s from the
+    // icon centre - ICON_SPACE_BAR_HALF_PX s to + ICON_SPACE_BAR_HALF_PX s
+    bool KeyMenuTestIsSpaceBar(const FSOLHudSymbolPrim& prim, const FBox2D& icon, const double s)
     {
         if (prim.Kind != ESOLHudPrimKind::Line)
         {
             return false;
         }
         const FBox2D extent = KeyMenuTestPrimExtent(prim);
+        const double barY = KeyMenuTestBodyRect(icon, s).Min.Y + SOL::KeyMenu::ICON_SPACE_BAR_Y_PX * s;
+        const double half = SOL::KeyMenu::ICON_SPACE_BAR_HALF_PX * s;
         const double centreX = icon.GetCenter().X;
-        return FMath::Abs(extent.Min.X - centreX) <= KEYMENUTEST_TOLERANCE_PX
-            && FMath::Abs(extent.Max.X - centreX) <= KEYMENUTEST_TOLERANCE_PX
-            && FMath::Abs(extent.Min.Y - icon.Max.Y) <= KEYMENUTEST_TOLERANCE_PX
-            && FMath::Abs(extent.Max.Y - (icon.Max.Y + SOL::KeyMenu::CONNECTOR_PX * s)) <= KEYMENUTEST_TOLERANCE_PX;
+        return KeyMenuTestSamePx(extent.Min.Y, barY) && KeyMenuTestSamePx(extent.Max.Y, barY)
+            && KeyMenuTestSamePx(extent.Min.X, centreX - half) && KeyMenuTestSamePx(extent.Max.X, centreX + half);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Writes the nine key dot centres of the keyboard glyph (61f): row 1's five, then row 2's four
+    void KeyMenuTestKeyDotCentres(const FBox2D& icon, const double s, FVector2D (&out)[KEYMENUTEST_KEY_DOTS])
+    {
+        const FBox2D body = KeyMenuTestBodyRect(icon, s);
+        const double centreX = icon.GetCenter().X;
+        const double pitch = SOL::KeyMenu::ICON_KEY_PITCH_PX * s;
+        int32 next = 0;
+        for (const double pitches : KEYMENUTEST_ROW1_PITCHES)
+        {
+            out[next++] = FVector2D(centreX + pitches * pitch, body.Min.Y + SOL::KeyMenu::ICON_KEY_ROW1_PX * s);
+        }
+        for (const double pitches : KEYMENUTEST_ROW2_PITCHES)
+        {
+            out[next++] = FVector2D(centreX + pitches * pitch, body.Min.Y + SOL::KeyMenu::ICON_KEY_ROW2_PX * s);
+        }
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -598,22 +768,132 @@ namespace
     }
 
     //////////////////////////////////////////////////////////////////////////
-    // Returns whether a primitive is an Arc of a radius centred on one of four corner centres
-    bool KeyMenuTestIsCornerArc(const FSOLHudSymbolPrim& prim, const FVector2D (&centres)[KEYMENUTEST_CORNERS],
-        const double radius)
+    // Returns the key dot a Dot primitive sits on, by position only (so a wrong radius or intensity is still reported
+    // against that dot), or INDEX_NONE for any other primitive (a Dot off the key dot centres is unexpected)
+    int32 KeyMenuTestKeyDotIndex(const FSOLHudSymbolPrim& prim, const FVector2D (&centres)[KEYMENUTEST_KEY_DOTS])
     {
-        if (prim.Kind != ESOLHudPrimKind::Arc || FMath::Abs(prim.RadiusPx - radius) > KEYMENUTEST_TOLERANCE_PX)
+        if (prim.Kind != ESOLHudPrimKind::Dot)
         {
-            return false;
+            return INDEX_NONE;
         }
-        for (const FVector2D& centre : centres)
+        for (int32 dot = 0; dot < KEYMENUTEST_KEY_DOTS; ++dot)
         {
-            if (FVector2D::Distance(FVector2D(prim.A), centre) <= KEYMENUTEST_TOLERANCE_PX)
+            if (FVector2D::Distance(FVector2D(prim.A), centres[dot]) <= KEYMENUTEST_TOLERANCE_PX)
+            {
+                return dot;
+            }
+        }
+        return INDEX_NONE;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether a point lies inside a rounded rect (corner radius radius) by at least inset px: within
+    // radius - inset of the rect shrunk by the radius on every side
+    bool KeyMenuTestInsideRounded(const FVector2D& point, const FBox2D& rect, const double radius, const double inset)
+    {
+        const FVector2D nearest(FMath::Clamp(point.X, rect.Min.X + radius, rect.Max.X - radius),
+            FMath::Clamp(point.Y, rect.Min.Y + radius, rect.Max.Y - radius));
+        return FVector2D::Distance(point, nearest) <= radius - inset;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether a point is covered by one of the fill primitives AS DRAWN, to the pixel tolerance: a Box is the
+    // shape renderer's horizontal capsule filling it (SOLHudShapeMath::BoxCapsule, as GlowBox draws it: "a capsule as
+    // tall as the box") with its glow core reaching SOL::Hologram::HUD_GLOW_CORE_HALF_PX past the capsule, NOT its
+    // rect; a Dot is a disc of its radius; a RoundedPanel is a crisp rounded rect (centre A, half size B, its own
+    // corner radius RadiusPx as the shape renderer clamps it, no feather: SOLHudShapeMath::RoundedPanelDistancePx); a
+    // fill primitive of any other kind covers nothing
+    bool KeyMenuTestFillCovers(const TArray<FSOLHudSymbolPrim>& fills, const FVector2D& point)
+    {
+        const float core = static_cast<float>(SOL::Hologram::HUD_GLOW_CORE_HALF_PX);
+        for (const FSOLHudSymbolPrim& fill : fills)
+        {
+            if (fill.Kind == ESOLHudPrimKind::Box)
+            {
+                // The capsule's segment and half width; within half width + core of the segment is drawn
+                const FBox2D extent = KeyMenuTestPrimExtent(fill);
+                const FVector2D size = extent.GetSize();
+                FVector2f start = FVector2f::ZeroVector;
+                FVector2f end = FVector2f::ZeroVector;
+                float halfWidth = 0.0f;
+                if (SOLHudShapeMath::BoxCapsule(static_cast<float>(extent.Min.X), static_cast<float>(extent.Min.Y),
+                    static_cast<float>(size.X), static_cast<float>(size.Y), core, start, end, halfWidth)
+                    && FVector2D::Distance(point, FMath::ClosestPointOnSegment2D(point, FVector2D(start),
+                        FVector2D(end))) <= halfWidth + core + KEYMENUTEST_TOLERANCE_PX)
+                {
+                    return true;
+                }
+            }
+            if (fill.Kind == ESOLHudPrimKind::Dot
+                && FVector2D::Distance(FVector2D(fill.A), point) <= fill.RadiusPx + KEYMENUTEST_TOLERANCE_PX)
+            {
+                return true;
+            }
+            if (fill.Kind == ESOLHudPrimKind::RoundedPanel
+                && SOLHudShapeMath::RoundedPanelDistancePx(FVector2f(point) - fill.A, fill.B, fill.RadiusPx)
+                    <= KEYMENUTEST_TOLERANCE_PX)
             {
                 return true;
             }
         }
         return false;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Asserts the fill primitives make a rounded panel over the body (corner radius radius): every grid sample inside
+    // the rounded outline and the four 45 degree corner points inside the arcs are covered; the four corner points
+    // outside the arcs (still inside the bounding rect) are not, so no square fill corner shows past the outline
+    void KeyMenuTestCheckRoundedFill(FAutomationTestBase& test, const FString& what,
+        const TArray<FSOLHudSymbolPrim>& fills, const FBox2D& body, const double radius)
+    {
+        // The grid, from the inset on one side to the inset on the other, kept where it lies inside the outline
+        const double inset = KEYMENUTEST_FILL_SAMPLE_INSET_PX;
+        const FVector2D first = body.Min + FVector2D(inset, inset);
+        const FVector2D span = body.GetSize() - FVector2D(2.0 * inset, 2.0 * inset);
+        int32 samples = 0;
+        int32 uncovered = 0;
+        FVector2D firstUncovered = FVector2D::ZeroVector;
+        for (int32 column = 0; column <= KEYMENUTEST_FILL_GRID_X; ++column)
+        {
+            for (int32 row = 0; row <= KEYMENUTEST_FILL_GRID_Y; ++row)
+            {
+                const FVector2D point(first.X + span.X * column / KEYMENUTEST_FILL_GRID_X,
+                    first.Y + span.Y * row / KEYMENUTEST_FILL_GRID_Y);
+                if (!KeyMenuTestInsideRounded(point, body, radius, inset))
+                {
+                    continue;
+                }
+                ++samples;
+                if (!KeyMenuTestFillCovers(fills, point))
+                {
+                    firstUncovered = uncovered == 0 ? point : firstUncovered;
+                    ++uncovered;
+                }
+            }
+        }
+        test.TestTrue(what + TEXT(": the grid samples the rounded body"),
+            samples > (KEYMENUTEST_FILL_GRID_X + 1) * (KEYMENUTEST_FILL_GRID_Y + 1) / 2);
+        test.TestEqual(FString::Printf(TEXT("%s: rounded body points the fill misses (first at (%.3f, %.3f))"), *what,
+            firstUncovered.X, firstUncovered.Y), uncovered, 0);
+
+        // The corners on their 45 degree diagonals (top-left, top-right, bottom-right, bottom-left)
+        FVector2D centres[KEYMENUTEST_CORNERS];
+        KeyMenuTestCornerCentres(body, radius, centres);
+        const FVector2D outward[KEYMENUTEST_CORNERS] = { FVector2D(-1.0, -1.0).GetSafeNormal(),
+            FVector2D(1.0, -1.0).GetSafeNormal(), FVector2D(1.0, 1.0).GetSafeNormal(),
+            FVector2D(-1.0, 1.0).GetSafeNormal() };
+        for (int32 corner = 0; corner < KEYMENUTEST_CORNERS; ++corner)
+        {
+            const FVector2D inside = centres[corner] + outward[corner] * (KEYMENUTEST_FILL_CORNER_IN * radius);
+            const FVector2D outside = centres[corner] + outward[corner] * (KEYMENUTEST_FILL_CORNER_OUT * radius);
+            const FString item = FString::Printf(TEXT("%s: corner %d"), *what, corner);
+            test.TestTrue(item + TEXT(" setup: the outside point lies in the bounding rect"),
+                body.IsInsideOrOn(outside));
+            test.TestTrue(item + TEXT(" inside the arc (0.8 r) covered: no dark notch"),
+                KeyMenuTestFillCovers(fills, inside));
+            test.TestFalse(item + TEXT(" outside the arc (1.2 r) not covered: no square fill corner"),
+                KeyMenuTestFillCovers(fills, outside));
+        }
     }
 }
 
@@ -1019,7 +1299,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuIconRectTest, "SOLTest.KeyMenu.IconR
 
 //////////////////////////////////////////////////////////////////////////
 // K5: icon (HUD_MARGIN_PX s, B + ICON_GAP_PX s) to + ICON_SIZE_PX s for any date card bottom B at the six heights;
-// it moves by exactly 20 s when B does; linear in s; invalid inputs give an invalid rect
+// it moves by exactly 20 s when B does; linear in s; one literal 24 UI px icon at s = 1; invalid inputs give an invalid
+// rect
 bool FSOLKeyMenuIconRectTest::RunTest(const FString& /*parameters*/)
 {
     for (const float height : KEYMENUTEST_HEIGHTS)
@@ -1053,6 +1334,12 @@ bool FSOLKeyMenuIconRectTest::RunTest(const FString& /*parameters*/)
             KeyMenuTestScaled(unit, s));
     }
 
+    // One literal anchor (61f icon-look redo): at s = 1 with B = 78.7 the 24 UI px icon is (16, 84.7)-(40, 108.7)
+    KeyMenuTestBox(*this, TEXT("s 1 B 78.7: the 24 UI px icon"),
+        SOLKeyMenu::IconRect(KeyMenuTestDateCard(KEYMENUTEST_DATE_BOTTOM_PX, 1.0), 1.0f),
+        FBox2D(FVector2D(KEYMENUTEST_ICON_LITERAL_MIN_X, KEYMENUTEST_ICON_LITERAL_MIN_Y),
+            FVector2D(KEYMENUTEST_ICON_LITERAL_MAX_X, KEYMENUTEST_ICON_LITERAL_MAX_Y)));
+
     // Invalid date card rect, non-finite bottom or scale: invalid
     TestFalse(TEXT("invalid date card: invalid icon"), SOLKeyMenu::IconRect(FBox2D(ForceInit), 1.0f).bIsValid);
     const FBox2D nanBottom(FVector2D(8.0, 8.0), FVector2D(KEYMENUTEST_DATE_RIGHT_PX,
@@ -1075,7 +1362,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuCardRectTest, "SOLTest.KeyMenu.CardR
 //////////////////////////////////////////////////////////////////////////
 // K6: content origin (HUD_MARGIN_PX s, icon bottom + (ICON_GAP_PX + padding) s), card rect top icon bottom +
 // ICON_GAP_PX s, left edge (margin - padding) s; at the four sizes and both date card bottoms the open card misses
-// the speed card, the icon misses the date card and the icon's hit rect reaches the date card edge, not into it
+// the speed card, the icon misses the date card and the icon's hit rect reaches the date card edge, not into it; one
+// literal card top at s = 1 (114.7 UI px with the 24 UI px icon)
 bool FSOLKeyMenuCardRectTest::RunTest(const FString& /*parameters*/)
 {
     FSOLKeyMenuWidths widths;
@@ -1113,6 +1401,13 @@ bool FSOLKeyMenuCardRectTest::RunTest(const FString& /*parameters*/)
             TestTrue(at + TEXT(" card inside the viewport width"), layout.Card.Max.X <= size.Width);
         }
     }
+
+    // One literal anchor (61f icon-look redo): at s = 1 with B = 78.7 the card's top is 78.7 + 6 + 24 + 6 = 114.7 UI
+    // px, 6 UI px lower than with the 18 UI px icon
+    const FBox2D unitIcon = SOLKeyMenu::IconRect(KeyMenuTestDateCard(KEYMENUTEST_DATE_BOTTOM_PX, 1.0), 1.0f);
+    FSOLKeyMenuLayout unitLayout;
+    SOLKeyMenu::ComputeLayout(unitIcon, 1.0f, widths, unitLayout);
+    KeyMenuTestNear(*this, TEXT("s 1 B 78.7: card top 114.7"), unitLayout.Card.Min.Y, KEYMENUTEST_CARD_TOP_LITERAL_PX);
 
     // An invalid icon gives the (0, 0) origin
     const FVector2D none = SOLKeyMenu::CardContentOrigin(FBox2D(ForceInit), 1.0f);
@@ -1296,11 +1591,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuIconLookTest, "SOLTest.KeyMenu.IconL
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// K9: idle 0.7 / no fill / no connector; hover 1 / hover fill; open 1 / open fill / connector (hover while open is
-// open); the shared symbol builder replays to 16 / 17 / 18 shapes (idle / hover / open): 8 Line + 8 Arc outline
-// primitives (outer arcs at ICON_CORNER_PX s, face arcs at ICON_CORNER_PX - ICON_FACE_INSET_PX, x s), the fill as one
-// Box, the connector only when open, everything else inside the icon rect, and exactly one "?" text centred on the
-// raised face (centre alignment, the UI scale); an invalid scale or top-left appends nothing
+// K9 (61f: the keyboard glyph, 24 UI px after the icon-look redo, one-stroke outline after look round 2): idle 0.7 /
+// no fill / no connector; hover 1 / hover fill; open 1 / open fill / connector (hover while open is open); the shared
+// symbol builder appends and replays 11 / 12 / 13 primitives (idle / hover / open): the key block as ONE
+// RoundedOutline (centre the body's, half size 12 s x 9 s, corner ICON_CORNER_PX s) at the look's intensity, 9 key
+// dots and the space bar at ICON_GLYPH_INTENSITY, the fill as one RoundedPanel with the outline's centre, half size
+// and corner radius at the look's fill intensity that, as drawn, covers the ROUNDED body and not the corners outside
+// its arcs, the connector (vertical, within half a device px of the body's centre X) from the body's bottom edge only
+// when open, everything else inside the icon rect; no Text, no Arc, one Line (two when open); an invalid scale or
+// top-left appends nothing
 bool FSOLKeyMenuIconLookTest::RunTest(const FString& /*parameters*/)
 {
     // The looks
@@ -1350,21 +1649,20 @@ bool FSOLKeyMenuIconLookTest::RunTest(const FString& /*parameters*/)
         const double s = SOLHoloMenu::UiScaleForHeight(height);
         const FBox2D icon(topLeft, topLeft + FVector2D(SOL::KeyMenu::ICON_SIZE_PX * s, SOL::KeyMenu::ICON_SIZE_PX * s));
 
-        // The outline's corner arcs: the outer square's at radius ICON_CORNER_PX s, the face's (inset, then raised) at
-        // ICON_CORNER_PX - ICON_FACE_INSET_PX (not below 0) x s, each centred one radius in from its corner
-        const double inset = SOL::KeyMenu::ICON_FACE_INSET_PX * s;
-        const FVector2D raise(0.0, SOL::KeyMenu::ICON_FACE_RAISE_PX * s);
-        const FBox2D face(icon.Min + FVector2D(inset, inset) - raise, icon.Max - FVector2D(inset, inset) - raise);
-        const double outerRadius = SOL::KeyMenu::ICON_CORNER_PX * s;
-        const double faceRadius = FMath::Max(SOL::KeyMenu::ICON_CORNER_PX - SOL::KeyMenu::ICON_FACE_INSET_PX, 0.0f) * s;
-        FVector2D outerCorners[KEYMENUTEST_CORNERS];
-        FVector2D faceCorners[KEYMENUTEST_CORNERS];
-        KeyMenuTestCornerCentres(icon, outerRadius, outerCorners);
-        KeyMenuTestCornerCentres(face, faceRadius, faceCorners);
+        // The key block: full icon width, ICON_BODY_HEIGHT_PX s tall and centred (half size 12 s x 9 s), corner radius
+        // ICON_CORNER_PX s; the nine key dot centres
+        const FBox2D body = KeyMenuTestBodyRect(icon, s);
+        const FVector2D bodyCentre = body.GetCenter();
+        const FVector2D bodyHalf(0.5 * SOL::KeyMenu::ICON_SIZE_PX * s, 0.5 * SOL::KeyMenu::ICON_BODY_HEIGHT_PX * s);
+        const double cornerRadius = SOL::KeyMenu::ICON_CORNER_PX * s;
+        FVector2D dotCentres[KEYMENUTEST_KEY_DOTS];
+        KeyMenuTestKeyDotCentres(icon, s, dotCentres);
         for (const FKeyMenuTestState& state : states)
         {
             const FSOLKeyMenuIconLook look = SOLKeyMenu::IconLook(state.bHovered, state.bOpen);
             const FString what = FString::Printf(TEXT("icon state %d at s %.2f"), static_cast<int32>(state.State), s);
+            const bool bIdle = state.State == ESOLKeyMenuIconState::Idle;
+            const bool bOpenState = state.State == ESOLKeyMenuIconState::Open;
 
             // Appended after a sentinel, nothing dropped
             prims.Reset();
@@ -1375,90 +1673,132 @@ bool FSOLKeyMenuIconLookTest::RunTest(const FString& /*parameters*/)
             prims.Add(sentinel);
             const int32 added = SOLHudSymbols::AppendKeyMenuIcon(topLeft, static_cast<float>(s), state.State, prims);
             TestEqual(what + TEXT(": returns the primitives appended"), added, prims.Count - 1);
-            TestTrue(what + TEXT(": appended something"), added > 0);
             TestEqual(what + TEXT(": nothing dropped"), prims.DroppedCount, 0);
             TestTrue(what + TEXT(": sentinel kept"), prims.Prims[0].Kind == ESOLHudPrimKind::Text
                 && KeyMenuTestSameText(prims.Prims[0].Text, KEYMENUTEST_SENTINEL));
 
-            // 16 / 17 / 18 shapes when replayed (the Texts add none), never past the bound
+            // One shape per primitive when replayed (the sentinel Text adds none), never past the bound
             batch.Reset();
             const int32 shapes = SOLHudSymbols::AddToBatch(prims, batch, palette, KEYMENUTEST_PAD_PX);
-            const int32 expectedShapes = state.State == ESOLKeyMenuIconState::Idle ? KEYMENUTEST_IDLE_SHAPES
-                : state.State == ESOLKeyMenuIconState::Hover ? KEYMENUTEST_HOVER_SHAPES : KEYMENUTEST_OPEN_SHAPES;
-            TestEqual(what + TEXT(": shapes replayed"), shapes, expectedShapes);
-            TestTrue(what + TEXT(": within the shape bound"), shapes <= KEYMENUTEST_ICON_MAX_SHAPES);
+            TestEqual(what + TEXT(": one shape replayed per primitive"), shapes, added);
+            TestTrue(what + TEXT(": within the shape bound (13)"), shapes <= KEYMENUTEST_ICON_MAX_SHAPES);
 
-            // One "?" text, the fill box, the connector, the outline's lines and arcs, the intensities, the extents
+            // Classify every primitive by its kind and geometry (a key dot is a Dot on a key dot centre, the space bar
+            // and the connector are Lines told apart by their span; any other primitive is unexpected), then check its
+            // role, intensity and extent
+            bool bDotMatched[KEYMENUTEST_KEY_DOTS] = {};
+            TArray<FSOLHudSymbolPrim> fills;
             int32 texts = 0;
-            int32 boxes = 0;
             int32 connectors = 0;
-            int32 outlineLines = 0;
-            int32 outerArcs = 0;
-            int32 faceArcs = 0;
+            int32 spaceBars = 0;
+            int32 outlines = 0;
+            int32 lines = 0;
+            int32 arcs = 0;
+            int32 dots = 0;
+            int32 unexpected = 0;
+            float outlineRadius = -1.0f;
             for (int32 index = 1; index < prims.Count; ++index)
             {
                 const FSOLHudSymbolPrim& prim = prims.Prims[index];
                 const FBox2D extent = KeyMenuTestPrimExtent(prim);
                 const FString item = FString::Printf(TEXT("%s: primitive %d (kind %d)"), *what, index,
                     static_cast<int32>(prim.Kind));
+                TestTrue(item + TEXT(" role Primary"), prim.Role == ESOLHudPaletteRole::Primary);
+                lines += prim.Kind == ESOLHudPrimKind::Line ? 1 : 0;
+                arcs += prim.Kind == ESOLHudPrimKind::Arc ? 1 : 0;
                 if (KeyMenuTestIsConnector(prim, icon, s))
                 {
+                    // From the body's bottom edge to the card's top edge, at the look's line intensity
                     ++connectors;
                     KeyMenuTestNear(*this, item + TEXT(" connector intensity"), prim.Intensity, look.Intensity,
                         KEYMENUTEST_FACTOR_TOLERANCE);
                     continue;
                 }
                 TestTrue(item + TEXT(" inside the icon rect"), KeyMenuTestContains(icon, extent));
+                const int32 keyDot = KeyMenuTestKeyDotIndex(prim, dotCentres);
                 if (prim.Kind == ESOLHudPrimKind::Text)
                 {
-                    // Centred on the raised face: the icon centre moved up by the raise, centre alignment, the scale
                     ++texts;
-                    TestTrue(item + TEXT(" is the ? glyph"), KeyMenuTestSameText(prim.Text, KEYMENUTEST_ICON_GLYPH));
-                    KeyMenuTestNear(*this, item + TEXT(" glyph x at the face centre"), prim.A.X, icon.GetCenter().X);
-                    KeyMenuTestNear(*this, item + TEXT(" glyph y at the face centre"), prim.A.Y,
-                        icon.GetCenter().Y - SOL::KeyMenu::ICON_FACE_RAISE_PX * s);
-                    TestTrue(item + TEXT(" glyph centre-aligned (B = (0.5, 0.5))"),
-                        prim.B.X == KEYMENUTEST_TEXT_CENTRE_ALIGN && prim.B.Y == KEYMENUTEST_TEXT_CENTRE_ALIGN);
-                    KeyMenuTestNear(*this, item + TEXT(" glyph UI scale"), prim.UiScale, s,
-                        KEYMENUTEST_FACTOR_TOLERANCE);
-                    // The same full glyph intensity in every state (idle, hover and open)
-                    KeyMenuTestNear(*this, item + TEXT(" glyph intensity"), prim.Intensity,
-                        SOL::KeyMenu::ICON_GLYPH_INTENSITY, KEYMENUTEST_FACTOR_TOLERANCE);
                 }
-                else if (prim.Kind == ESOLHudPrimKind::Box)
+                else if (keyDot != INDEX_NONE)
                 {
-                    ++boxes;
-                    TestTrue(item + TEXT(" fill role"), prim.Role == ESOLHudPaletteRole::Primary);
+                    // One of the nine key dots, each drawn once, at the glyph intensity and radius
+                    ++dots;
+                    TestFalse(item + TEXT(" key dot drawn only once"), bDotMatched[keyDot]);
+                    bDotMatched[keyDot] = true;
+                    KeyMenuTestNear(*this, item + TEXT(" key dot radius"), prim.RadiusPx,
+                        SOL::KeyMenu::ICON_KEY_DOT_RADIUS_PX * s);
+                    KeyMenuTestNear(*this, item + TEXT(" key dot intensity"), prim.Intensity,
+                        SOL::KeyMenu::ICON_GLYPH_INTENSITY, KEYMENUTEST_FACTOR_TOLERANCE);
+                    TestTrue(item + TEXT(" key dot inside the body"), KeyMenuTestContains(body, extent));
+                }
+                else if (prim.Kind == ESOLHudPrimKind::RoundedOutline)
+                {
+                    // The key block's one-stroke outline: the body's centre and half size, corner ICON_CORNER_PX s,
+                    // at the look's line intensity
+                    ++outlines;
+                    outlineRadius = prim.RadiusPx;
+                    KeyMenuTestNear(*this, item + TEXT(" outline centre x"), prim.A.X, bodyCentre.X);
+                    KeyMenuTestNear(*this, item + TEXT(" outline centre y"), prim.A.Y, bodyCentre.Y);
+                    KeyMenuTestNear(*this, item + TEXT(" outline half width (12 s)"), prim.B.X, bodyHalf.X);
+                    KeyMenuTestNear(*this, item + TEXT(" outline half height (9 s)"), prim.B.Y, bodyHalf.Y);
+                    KeyMenuTestNear(*this, item + TEXT(" outline corner ICON_CORNER_PX s"), prim.RadiusPx,
+                        cornerRadius);
+                    KeyMenuTestNear(*this, item + TEXT(" outline intensity"), prim.Intensity, look.Intensity,
+                        KEYMENUTEST_FACTOR_TOLERANCE);
+                    KeyMenuTestBox(*this, item + TEXT(" outline spans the body"), extent, body);
+                }
+                else if (prim.Kind == ESOLHudPrimKind::RoundedPanel)
+                {
+                    // The rounded fill: over the body (its centre and half size) at the look's fill intensity
+                    fills.Add(prim);
                     KeyMenuTestNear(*this, item + TEXT(" fill intensity"), prim.Intensity, look.Fill,
                         KEYMENUTEST_FACTOR_TOLERANCE);
-                }
-                else if (prim.Kind == ESOLHudPrimKind::Line || prim.Kind == ESOLHudPrimKind::Arc)
-                {
-                    TestTrue(item + TEXT(" line role"), prim.Role == ESOLHudPaletteRole::Primary);
-                    KeyMenuTestNear(*this, item + TEXT(" line intensity"), prim.Intensity, look.Intensity,
+                    KeyMenuTestNear(*this, item + TEXT(" fill coverage"), prim.Fill, SOL::KeyMenu::ICON_FILL_COVERAGE,
                         KEYMENUTEST_FACTOR_TOLERANCE);
-                    if (prim.Kind == ESOLHudPrimKind::Line)
-                    {
-                        ++outlineLines;
-                    }
-                    else if (KeyMenuTestIsCornerArc(prim, outerCorners, outerRadius))
-                    {
-                        ++outerArcs;
-                    }
-                    else if (KeyMenuTestIsCornerArc(prim, faceCorners, faceRadius))
-                    {
-                        ++faceArcs;
-                    }
+                    KeyMenuTestBox(*this, item + TEXT(" fill spans the body"), extent, body);
+                }
+                else if (KeyMenuTestIsSpaceBar(prim, icon, s))
+                {
+                    ++spaceBars;
+                    TestTrue(item + TEXT(" space bar inside the body"), KeyMenuTestContains(body, extent));
+                    KeyMenuTestNear(*this, item + TEXT(" space bar intensity"), prim.Intensity,
+                        SOL::KeyMenu::ICON_GLYPH_INTENSITY, KEYMENUTEST_FACTOR_TOLERANCE);
+                }
+                else
+                {
+                    ++unexpected;
                 }
             }
-            TestEqual(what + TEXT(": exactly one text"), texts, 1);
-            TestEqual(what + TEXT(": fill boxes"), boxes, state.State == ESOLKeyMenuIconState::Idle ? 0 : 1);
-            TestEqual(what + TEXT(": connectors"), connectors, state.State == ESOLKeyMenuIconState::Open ? 1 : 0);
-            TestEqual(what + TEXT(": outline lines"), outlineLines, KEYMENUTEST_OUTLINE_LINES);
-            TestEqual(what + TEXT(": outer corner arcs (radius ICON_CORNER_PX s)"), outerArcs, KEYMENUTEST_CORNERS);
-            TestEqual(what + TEXT(": face corner arcs (radius ICON_CORNER_PX - ICON_FACE_INSET_PX, x s)"), faceArcs,
-                KEYMENUTEST_CORNERS);
-            TestEqual(what + TEXT(": outline arcs"), outerArcs + faceArcs, KEYMENUTEST_OUTLINE_ARCS);
+            TestEqual(what + TEXT(": no text (the \"?\" is gone)"), texts, 0);
+            TestEqual(what + TEXT(": no arc (the 4 corner arcs are gone)"), arcs, 0);
+            TestEqual(what + TEXT(": lines: the space bar, + the connector when open"), lines,
+                KEYMENUTEST_SPACE_BARS + (bOpenState ? KEYMENUTEST_CONNECTORS : 0));
+            TestEqual(what + TEXT(": connectors"), connectors, bOpenState ? KEYMENUTEST_CONNECTORS : 0);
+            TestEqual(what + TEXT(": one rounded outline"), outlines, KEYMENUTEST_OUTLINES);
+            TestEqual(what + TEXT(": key dots"), dots, KEYMENUTEST_KEY_DOTS);
+            TestEqual(what + TEXT(": one space bar"), spaceBars, KEYMENUTEST_SPACE_BARS);
+            TestEqual(what + TEXT(": no other primitive"), unexpected, 0);
+            for (int32 dot = 0; dot < KEYMENUTEST_KEY_DOTS; ++dot)
+            {
+                TestTrue(FString::Printf(TEXT("%s: key dot %d drawn"), *what, dot), bDotMatched[dot]);
+            }
+
+            // The fill: none when idle; otherwise one RoundedPanel with the outline's corner radius that makes a
+            // rounded panel over the body
+            const int32 fillCount = fills.Num();
+            TestEqual(what + TEXT(": fill primitives (none idle, one hovered or open)"), fillCount,
+                bIdle ? 0 : KEYMENUTEST_FILLS);
+            if (!bIdle && fillCount == KEYMENUTEST_FILLS)
+            {
+                KeyMenuTestNear(*this, what + TEXT(": the fill's corner radius is the outline's"), fills[0].RadiusPx,
+                    outlineRadius);
+                KeyMenuTestCheckRoundedFill(*this, what, fills, body, cornerRadius);
+            }
+
+            // The total: 11, 12 when hovered, 13 when open
+            TestEqual(what + TEXT(": 11 / 12 / 13 primitives"), added,
+                KEYMENUTEST_IDLE_SHAPES + (bIdle ? 0 : KEYMENUTEST_FILLS) + (bOpenState ? KEYMENUTEST_CONNECTORS : 0));
         }
     }
 
@@ -1590,32 +1930,66 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuConstantsTest, "SOLTest.KeyMenu.Cons
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 //////////////////////////////////////////////////////////////////////////
-// K11: every SOL::KeyMenu value of SDD 61 4.10 (proposed values pinned at their current number; the 61c look check
-// may tune them and update this pin), the grid counts, the menu-layer text capacity and the D20 minimum
+// K11: every SOL::KeyMenu value of SDD 61 4.10 as built (the look values tuned by the 61c look check, the keyboard
+// glyph's by 61f and its 24 UI px icon-look redo; the look round 2 glow factor constants by sanity only), the glyph's
+// proportions, the grid counts, the menu-layer text capacity and the D20 minimum; and every cap lies inside its row in
+// a computed layout (the behaviour the old "a cap fits in its row" assert only restated)
 bool FSOLKeyMenuConstantsTest::RunTest(const FString& /*parameters*/)
 {
-    // Geometry and look (UI px at the 720 px canvas)
-    KeyMenuTestNear(*this, TEXT("ICON_SIZE_PX"), SOL::KeyMenu::ICON_SIZE_PX, 18.0, KEYMENUTEST_EXACT);
+    // Icon geometry (UI px at the 720 px canvas): the 61f keyboard glyph after the icon-look redo (user answer
+    // 2026-12-09: "make the icon a bit larger, try 24px"; larger dots and rows 4 apart for 720p legibility)
+    KeyMenuTestNear(*this, TEXT("ICON_SIZE_PX (was 18)"), SOL::KeyMenu::ICON_SIZE_PX, 24.0, KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("ICON_GAP_PX"), SOL::KeyMenu::ICON_GAP_PX, 6.0, KEYMENUTEST_EXACT);
-    KeyMenuTestNear(*this, TEXT("ICON_CORNER_PX (proposed)"), SOL::KeyMenu::ICON_CORNER_PX, 4.0, KEYMENUTEST_EXACT);
-    KeyMenuTestNear(*this, TEXT("ICON_FACE_INSET_PX (proposed)"), SOL::KeyMenu::ICON_FACE_INSET_PX, 3.0,
+    KeyMenuTestNear(*this, TEXT("ICON_BODY_HEIGHT_PX (4:3)"), SOL::KeyMenu::ICON_BODY_HEIGHT_PX, 18.0,
         KEYMENUTEST_EXACT);
-    KeyMenuTestNear(*this, TEXT("ICON_FACE_RAISE_PX (proposed)"), SOL::KeyMenu::ICON_FACE_RAISE_PX, 1.0,
+    KeyMenuTestNear(*this, TEXT("ICON_CORNER_PX"), SOL::KeyMenu::ICON_CORNER_PX, 4.0, KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("ICON_KEY_DOT_RADIUS_PX"), SOL::KeyMenu::ICON_KEY_DOT_RADIUS_PX, 1.0,
         KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("ICON_KEY_PITCH_PX"), SOL::KeyMenu::ICON_KEY_PITCH_PX, 4.0, KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("ICON_KEY_ROW1_PX"), SOL::KeyMenu::ICON_KEY_ROW1_PX, 5.0, KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("ICON_KEY_ROW2_PX"), SOL::KeyMenu::ICON_KEY_ROW2_PX, 9.0, KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("ICON_SPACE_BAR_Y_PX"), SOL::KeyMenu::ICON_SPACE_BAR_Y_PX, 13.0, KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("ICON_SPACE_BAR_HALF_PX"), SOL::KeyMenu::ICON_SPACE_BAR_HALF_PX, 5.0,
+        KEYMENUTEST_EXACT);
+
+    // The glyph's proportions: the body centred in the icon, the dot rows and the bar inside it, and neighbouring key
+    // dots apart by more than a dot (a 2 UI px gap: no comb at 720p)
+    TestTrue(TEXT("the body fits the icon square"), SOL::KeyMenu::ICON_BODY_HEIGHT_PX <= SOL::KeyMenu::ICON_SIZE_PX);
+    TestTrue(TEXT("rows and bar inside the body, top to bottom"), SOL::KeyMenu::ICON_KEY_ROW1_PX
+        < SOL::KeyMenu::ICON_KEY_ROW2_PX && SOL::KeyMenu::ICON_KEY_ROW2_PX < SOL::KeyMenu::ICON_SPACE_BAR_Y_PX
+        && SOL::KeyMenu::ICON_SPACE_BAR_Y_PX < SOL::KeyMenu::ICON_BODY_HEIGHT_PX);
+    KeyMenuTestNear(*this, TEXT("gap between neighbouring dots in a row"), SOL::KeyMenu::ICON_KEY_PITCH_PX
+        - 2.0 * SOL::KeyMenu::ICON_KEY_DOT_RADIUS_PX, KEYMENUTEST_MIN_DOT_GAP_PX, KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("dot rows ICON_KEY_PITCH_PX apart"), SOL::KeyMenu::ICON_KEY_ROW2_PX
+        - SOL::KeyMenu::ICON_KEY_ROW1_PX, SOL::KeyMenu::ICON_KEY_PITCH_PX, KEYMENUTEST_EXACT);
+
+    // Icon look (approved by the user 2026-12-09): low fills with open clearly above hover, the glyph at full Primary,
+    // the connector reaching the card's top edge
     KeyMenuTestNear(*this, TEXT("ICON_IDLE_INTENSITY"), SOL::KeyMenu::ICON_IDLE_INTENSITY, 0.7,
         KEYMENUTEST_FACTOR_TOLERANCE);
-    // (61c look check: low fills, as the line halo already tints the face, with open clearly above hover; the "?" at
-    // full Primary; the connector reaching the card's top edge)
-    KeyMenuTestNear(*this, TEXT("ICON_HOVER_FILL (61c look check)"), SOL::KeyMenu::ICON_HOVER_FILL, 0.05,
-        KEYMENUTEST_FACTOR_TOLERANCE);
-    KeyMenuTestNear(*this, TEXT("ICON_OPEN_FILL (61c look check)"), SOL::KeyMenu::ICON_OPEN_FILL, 0.15,
-        KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("ICON_HOVER_FILL"), SOL::KeyMenu::ICON_HOVER_FILL, 0.05, KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("ICON_OPEN_FILL"), SOL::KeyMenu::ICON_OPEN_FILL, 0.15, KEYMENUTEST_FACTOR_TOLERANCE);
     TestTrue(TEXT("the open fill is brighter than the hover fill"),
         SOL::KeyMenu::ICON_OPEN_FILL > SOL::KeyMenu::ICON_HOVER_FILL);
-    KeyMenuTestNear(*this, TEXT("ICON_GLYPH_INTENSITY (61c look check)"), SOL::KeyMenu::ICON_GLYPH_INTENSITY, 1.0,
+    KeyMenuTestNear(*this, TEXT("ICON_GLYPH_INTENSITY"), SOL::KeyMenu::ICON_GLYPH_INTENSITY, 1.0, KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("CONNECTOR_PX = ICON_GAP_PX"), SOL::KeyMenu::CONNECTOR_PX, 6.0, KEYMENUTEST_EXACT);
+
+    // The icon's halo scale (look round 2, the user's pick: candidate B), and the factor it gives at 720p (1/3), 1080p
+    // (1/2), 4K (full) and below the knee (the floor)
+    KeyMenuTestNear(*this, TEXT("ICON_GLOW_FULL_SCALE (candidate B)"), SOL::KeyMenu::ICON_GLOW_FULL_SCALE, 3.0,
         KEYMENUTEST_EXACT);
-    KeyMenuTestNear(*this, TEXT("CONNECTOR_PX = ICON_GAP_PX (61c look check)"), SOL::KeyMenu::CONNECTOR_PX, 6.0,
-        KEYMENUTEST_EXACT);
+    KeyMenuTestNear(*this, TEXT("ICON_GLOW_MIN_FACTOR (candidate B)"), SOL::KeyMenu::ICON_GLOW_MIN_FACTOR, 0.2,
+        KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("IconGlowFactor(1.0) = 1/3 (720p)"), SOLKeyMenu::IconGlowFactor(1.0f), 1.0 / 3.0,
+        KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("IconGlowFactor(1.5) = 1/2 (1080p)"), SOLKeyMenu::IconGlowFactor(1.5f), 0.5,
+        KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("IconGlowFactor(3.0) = 1 (4K)"), SOLKeyMenu::IconGlowFactor(3.0f), 1.0,
+        KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("IconGlowFactor(0.1) = 0.2 (the floor)"), SOLKeyMenu::IconGlowFactor(0.1f), 0.2,
+        KEYMENUTEST_FACTOR_TOLERANCE);
+
+    // Card geometry and look
     KeyMenuTestNear(*this, TEXT("TITLE_ROW_PX (mockup figure, D16)"), SOL::KeyMenu::TITLE_ROW_PX, 21.0,
         KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("ROW_PX"), SOL::KeyMenu::ROW_PX, 17.0, KEYMENUTEST_EXACT);
@@ -1623,23 +1997,32 @@ bool FSOLKeyMenuConstantsTest::RunTest(const FString& /*parameters*/)
     KeyMenuTestNear(*this, TEXT("CAP_PAD_PX"), SOL::KeyMenu::CAP_PAD_PX, 4.0, KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("CAP_LABEL_GAP_PX"), SOL::KeyMenu::CAP_LABEL_GAP_PX, 5.0, KEYMENUTEST_EXACT);
     KeyMenuTestNear(*this, TEXT("COLUMN_GAP_PX"), SOL::KeyMenu::COLUMN_GAP_PX, 12.0, KEYMENUTEST_EXACT);
-    KeyMenuTestNear(*this, TEXT("CAP_INTENSITY (61c look check)"), SOL::KeyMenu::CAP_INTENSITY, 0.18,
-        KEYMENUTEST_FACTOR_TOLERANCE);
-    KeyMenuTestNear(*this, TEXT("SEPARATOR_INTENSITY (61c look check)"), SOL::KeyMenu::SEPARATOR_INTENSITY, 0.3,
+    KeyMenuTestNear(*this, TEXT("CAP_INTENSITY"), SOL::KeyMenu::CAP_INTENSITY, 0.18, KEYMENUTEST_FACTOR_TOLERANCE);
+    KeyMenuTestNear(*this, TEXT("SEPARATOR_INTENSITY"), SOL::KeyMenu::SEPARATOR_INTENSITY, 0.3,
         KEYMENUTEST_FACTOR_TOLERANCE);
 
     // The grid
     TestEqual(TEXT("COLUMNS"), SOL::KeyMenu::COLUMNS, 3);
     TestEqual(TEXT("ROWS"), SOL::KeyMenu::ROWS, 8);
-    TestEqual(TEXT("ENTRY_COUNT = COLUMNS x ROWS"), SOL::KeyMenu::ENTRY_COUNT,
-        SOL::KeyMenu::COLUMNS * SOL::KeyMenu::ROWS);
     TestEqual(TEXT("ENTRY_COUNT"), SOL::KeyMenu::ENTRY_COUNT, 24);
     TestEqual(TEXT("ORBIT_ENTRY"), SOL::KeyMenu::ORBIT_ENTRY, 19);
-    TestTrue(TEXT("ORBIT_ENTRY inside the table"), SOL::KeyMenu::ORBIT_ENTRY >= 0
-        && SOL::KeyMenu::ORBIT_ENTRY < SOL::KeyMenu::ENTRY_COUNT);
 
-    // A cap fits in its row (the content height TITLE_ROW_PX + ROWS x ROW_PX is checked by LayoutGrid)
-    TestTrue(TEXT("a cap fits in its row"), SOL::KeyMenu::CAP_HEIGHT_PX <= SOL::KeyMenu::ROW_PX);
+    // Every cap lies inside its row in a computed layout (the content height TITLE_ROW_PX + ROWS x ROW_PX is checked
+    // by LayoutGrid)
+    FSOLKeyMenuWidths widths;
+    KeyMenuTestFillWidths(widths);
+    float s = 1.0f;
+    const FBox2D icon = KeyMenuTestIconAt(KEYMENUTEST_REFERENCE_HEIGHT, KEYMENUTEST_DATE_BOTTOM_PX, s);
+    FSOLKeyMenuLayout layout;
+    SOLKeyMenu::ComputeLayout(icon, s, widths, layout);
+    for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+    {
+        const double rowTop = layout.Content.Min.Y
+            + (SOL::KeyMenu::TITLE_ROW_PX + KeyMenuTestRow(entry) * SOL::KeyMenu::ROW_PX) * s;
+        TestTrue(FString::Printf(TEXT("entry %d: cap inside its row"), entry),
+            layout.Caps[entry].Min.Y >= rowTop - KEYMENUTEST_TOLERANCE_PX
+            && layout.Caps[entry].Max.Y <= rowTop + SOL::KeyMenu::ROW_PX * s + KEYMENUTEST_TOLERANCE_PX);
+    }
 
     // Menu layer text capacity: the SDD 61 4.8 sum with headroom, and the spec value
     TestTrue(TEXT("MENU_LAYER_MAX_TEXTS >= 31 + 49 + 16"), SOL::HoloMenu::MENU_LAYER_MAX_TEXTS
@@ -1993,6 +2376,1022 @@ bool FSOLKeyMenuKeyTextDrawTest::RunTest(const FString& /*parameters*/)
             1.0f), 0.0, KEYMENUTEST_EXACT);
         TestFalse(FString::Printf(TEXT("entry %d: no clip"), bad), SOLKeyMenu::KeyTextClip(reference, bad,
             1.0f).bIsValid != 0);
+    }
+    return true;
+}
+
+// Helpers of the 61f cases K16-K19 (names unique across the test files so unity builds do not collide)
+namespace
+{
+    constexpr double KEYMENUTEST_JUST_OUTSIDE_PX = 0.01;        // Just past a rect edge
+
+    // K18: the viewport heights the open card must fit at, and the native key font heights the review measured
+    // (16 to 17 px with the glow outline) against ROW_PX 17
+    constexpr float KEYMENUTEST_FIT_HEIGHTS[] = { 900.0f, 1200.0f, 1800.0f, 4320.0f };
+    constexpr float KEYMENUTEST_NATIVE_FONT_PX[] = { 16.0f, 17.0f };
+
+    // K17: the overlay scene, a 1920 x 1080 view at s = 1.5 with a 90 degree horizontal field of view (focal = half
+    // the width), the camera unrotated (camera-local X forward, Y right, Z up are the render axes)
+    constexpr double KEYMENUTEST_VIEW_WIDTH_PX = 1920.0;
+    constexpr double KEYMENUTEST_VIEW_HEIGHT_PX = 1080.0;
+    constexpr double KEYMENUTEST_VIEW_FOCAL_PX = 960.0;
+    constexpr float KEYMENUTEST_VIEW_SCALE = 1.5f;
+    constexpr double KEYMENUTEST_VIEWPOINT_X_M = 1.5e11;        // An arbitrary universe viewpoint, far from the Sun
+    constexpr double KEYMENUTEST_VIEWPOINT_Y_M = 2.0e10;
+    constexpr double KEYMENUTEST_VIEWPOINT_Z_M = -3.0e9;
+    constexpr double KEYMENUTEST_TARGET_RADIUS_M = 5.0;         // Well under a pixel at these distances: no size fade
+    constexpr int32 KEYMENUTEST_SCENE_MAX_SHAPES = 2048;
+    constexpr double KEYMENUTEST_LEFT_STRIP_PX = 200.0;         // Holds the left edge arrow and no icon
+    constexpr double KEYMENUTEST_MIN_ICON_SPACING_PX = 60.0;    // The scene's icons sit far apart: no crowding skip
+    constexpr double KEYMENUTEST_PICK_HALF_PX = 4.0;            // A card rect around one icon centre
+    constexpr double KEYMENUTEST_EDGE_RECT_PX = 40.0;           // A card rect ending exactly on an icon centre
+
+    // One object of the K17 scene: its camera-local direction (X forward, Y right, Z up) and distance in render cm
+    struct FKeyMenuTestScenePoint
+    {
+        double Forward;
+        double Right;
+        double Up;
+        double DistanceCm;
+    };
+
+    // Dropped targets: three on screen, spread out right of the left strip (projected about (1248, 348), (480, 828)
+    // and (1536, 876) px), and one off screen to the left whose edge arrow sits on the left edge
+    constexpr FKeyMenuTestScenePoint KEYMENUTEST_SCENE_TARGETS[] = {
+        { 1.0, 0.3, 0.2, 1.0e6 },
+        { 1.0, -0.5, -0.3, 1.2e6 },
+        { 1.0, 0.6, -0.35, 1.4e6 },
+        { 1.0, -3.0, 0.0, 1.1e6 },
+    };
+    constexpr int32 KEYMENUTEST_SCENE_ON_SCREEN_TARGETS = 3;
+    constexpr int32 KEYMENUTEST_SCENE_ARROWS = 1;
+
+    // NPC ships, both on screen (projected about (672, 204) and (1056, 684) px)
+    constexpr FKeyMenuTestScenePoint KEYMENUTEST_SCENE_SHIPS[] = {
+        { 1.0, -0.3, 0.35, 0.8e6 },
+        { 1.0, 0.1, -0.15, 1.6e6 },
+    };
+    constexpr int32 KEYMENUTEST_SCENE_SHIP_ICONS = static_cast<int32>(UE_ARRAY_COUNT(KEYMENUTEST_SCENE_SHIPS));
+    constexpr int32 KEYMENUTEST_SCENE_ICONS = KEYMENUTEST_SCENE_ON_SCREEN_TARGETS + KEYMENUTEST_SCENE_SHIP_ICONS;
+
+    // K17 faded targets: a radius that makes every target's disc far larger than ICON_FADE_END_PX on screen (about
+    // 9600 px at 10 km), so each on-screen target is only a faded pointer hit (SDD 22 Amendment 2), and its arrow fades
+    constexpr double KEYMENUTEST_FADED_TARGET_RADIUS_M = 1.0e5;
+
+    // K22 edge arrow slots: KEYMENUTEST_ARROW_LEFT off-screen targets nearest the camera pinned to the left edge
+    // (inside the left strip), then KEYMENUTEST_ARROW_RIGHT (MAX_EDGE_ARROWS - 2) more, farther, pinned to the right
+    // edge (targets, then ships), all off screen; the arrow budget takes the nearest MAX_EDGE_ARROWS. With the left
+    // ones under the card the three outcomes differ: all KEYMENUTEST_ARROW_RIGHT drawn (hidden arrows claim no slot),
+    // MAX_EDGE_ARROWS - LEFT (they claim slots) or MAX_EDGE_ARROWS (they are not hidden)
+    constexpr int32 KEYMENUTEST_ARROW_LEFT = 4;
+    constexpr int32 KEYMENUTEST_ARROW_RIGHT = SOL::Overlay::MAX_EDGE_ARROWS - 2;
+    constexpr int32 KEYMENUTEST_ARROW_RIGHT_TARGETS = SOL::Overlay::MAX_TARGET_ICONS - KEYMENUTEST_ARROW_LEFT;
+    constexpr int32 KEYMENUTEST_ARROW_RIGHT_SHIPS = KEYMENUTEST_ARROW_RIGHT - KEYMENUTEST_ARROW_RIGHT_TARGETS;
+    static_assert(KEYMENUTEST_ARROW_RIGHT_TARGETS > 0 && KEYMENUTEST_ARROW_RIGHT_SHIPS > 0
+        && KEYMENUTEST_ARROW_RIGHT_SHIPS <= SOL::Overlay::MAX_SHIP_ICONS
+        && KEYMENUTEST_ARROW_LEFT + KEYMENUTEST_ARROW_RIGHT > SOL::Overlay::MAX_EDGE_ARROWS
+        && KEYMENUTEST_ARROW_RIGHT > SOL::Overlay::MAX_EDGE_ARROWS - KEYMENUTEST_ARROW_LEFT,
+        "K22 needs more off-screen objects than arrow slots, within the target and ship icon budgets");
+    constexpr double KEYMENUTEST_ARROW_LEFT_RIGHTWARD = -3.0;      // Camera-local Y / X: far off the left edge
+    constexpr double KEYMENUTEST_ARROW_RIGHT_RIGHTWARD = 3.0;      // ... and off the right edge
+    constexpr double KEYMENUTEST_ARROW_UP_FIRST = -0.3;            // Camera-local Z / X of the first, then stepped
+    constexpr double KEYMENUTEST_ARROW_UP_STEP = 0.025;
+    constexpr double KEYMENUTEST_ARROW_LEFT_CM = 1.0e6;            // Nearest: the left ones, then the right targets,
+    constexpr double KEYMENUTEST_ARROW_TARGETS_CM = 2.0e6;         // then the right ships, each stepped farther
+    constexpr double KEYMENUTEST_ARROW_SHIPS_CM = 3.0e6;
+    constexpr double KEYMENUTEST_ARROW_STEP_CM = 1.0e4;
+
+    // K23 body icons: Earth seen from far enough to be a small dot (a drawn icon) and from near enough that its disc
+    // fills well past ICON_FADE_END_PX (a faded pointer hit); only the Planet category is shown
+    constexpr double KEYMENUTEST_BODY_DRAWN_RANGE_M = 3.0e9;       // Earth's radius about 2 px at focal 960
+    constexpr double KEYMENUTEST_BODY_FADED_RANGE_M = 3.0e7;       // About 200 px
+
+    // The K17 scene: an empty body registry (no body icons: a bare anchor subsystem has no body registry to place
+    // bodies with, so the body categories stay with the key menu smoke), a bare anchor at the viewpoint, the layer, its
+    // batch, the object arrays the frame views point into, and the frame
+    struct FKeyMenuTestOverlayScene
+    {
+        TStrongObjectPtr<USOLAnchorSubsystem> Anchor;
+        FSOLBodyRegistry Registry;
+        FSOLOverlayIconLayer Layer;
+        FSOLHudShapeBatch Batch;
+        TArray<bool> TargetActive;
+        TArray<FVector3d> TargetPositionsM;
+        TArray<FSOLNpcCpuShip> Ships;
+        FSOLOverlayIconFrame Frame;
+    };
+
+    // The icons and arrows the layer drew last frame
+    struct FKeyMenuTestOverlayCounts
+    {
+        int32 Icons = 0;
+        int32 Targets = 0;
+        int32 Ships = 0;
+        int32 Arrows = 0;
+    };
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns a scene point's universe position: its camera-local offset from the (unrotated) camera, converted back
+    FVector3d KeyMenuTestSceneUniverseM(const USOLAnchorSubsystem& anchor, const FVector& cameraCm,
+        const FKeyMenuTestScenePoint& point)
+    {
+        const FVector local = FVector(point.Forward, point.Right, point.Up).GetSafeNormal() * point.DistanceCm;
+        return anchor.RenderToUniverseM(cameraCm + local);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Builds a K17-style scene in place from its targets and ships: the anchor at the viewpoint, the objects, the frame
+    // (Target and Ship icons shown, every other category off, darkening off, no key card rect)
+    void KeyMenuTestBuildOverlaySceneFrom(FKeyMenuTestOverlayScene& scene,
+        const TConstArrayView<FKeyMenuTestScenePoint> targets, const TConstArrayView<FKeyMenuTestScenePoint> ships)
+    {
+        const FVector3d viewpointM(KEYMENUTEST_VIEWPOINT_X_M, KEYMENUTEST_VIEWPOINT_Y_M, KEYMENUTEST_VIEWPOINT_Z_M);
+        scene.Anchor.Reset(NewObject<USOLAnchorSubsystem>());
+        scene.Anchor->SetObserverPositionM(viewpointM);
+        const FVector cameraCm = scene.Anchor->UniverseToRenderCm(viewpointM);
+        scene.Layer.Initialize(scene.Registry);
+        scene.Batch.Initialize(KEYMENUTEST_SCENE_MAX_SHAPES);
+
+        // The dropped targets and the NPC ships, from their camera-local directions
+        for (const FKeyMenuTestScenePoint& point : targets)
+        {
+            scene.TargetActive.Add(true);
+            scene.TargetPositionsM.Add(KeyMenuTestSceneUniverseM(*scene.Anchor, cameraCm, point));
+        }
+        for (const FKeyMenuTestScenePoint& point : ships)
+        {
+            FSOLNpcCpuShip ship;
+            ship.NpcIndex = scene.Ships.Num();      // A distinct object per ship, so its hit can be told apart
+            ship.PositionM = KeyMenuTestSceneUniverseM(*scene.Anchor, cameraCm, point);
+            ship.PrevPositionM = ship.PositionM;
+            scene.Ships.Add(ship);
+        }
+
+        // The frame
+        FSOLOverlayIconFrame& frame = scene.Frame;
+        frame.LocationCm = cameraCm;
+        frame.Rotation = FQuat::Identity;
+        frame.SizePx = FVector2D(KEYMENUTEST_VIEW_WIDTH_PX, KEYMENUTEST_VIEW_HEIGHT_PX);
+        frame.CenterPx = frame.SizePx * 0.5;
+        frame.FocalPx = KEYMENUTEST_VIEW_FOCAL_PX;
+        frame.UiScale = KEYMENUTEST_VIEW_SCALE;
+        frame.ViewpointM = viewpointM;
+        frame.bCategoryShown[static_cast<int32>(SOLOverlayIcons::EIconCategory::Target)] = true;
+        frame.bCategoryShown[static_cast<int32>(SOLOverlayIcons::EIconCategory::Ship)] = true;
+        frame.bDarkening = false;
+        frame.TargetActive = scene.TargetActive;
+        frame.TargetPositionsM = scene.TargetPositionsM;
+        frame.TargetRadiusM = KEYMENUTEST_TARGET_RADIUS_M;
+        frame.Ships = scene.Ships;
+        frame.KeyCardRect = FBox2D(ForceInit);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Builds the K17 scene in place (its three on-screen targets, one off-screen target and two ships)
+    void KeyMenuTestBuildOverlayScene(FKeyMenuTestOverlayScene& scene)
+    {
+        KeyMenuTestBuildOverlaySceneFrom(scene, KEYMENUTEST_SCENE_TARGETS, KEYMENUTEST_SCENE_SHIPS);
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether an object is among a list of pointer hits
+    bool KeyMenuTestHasHit(const TConstArrayView<FSOLIconHit> hits, const FSOLObjectRef& object)
+    {
+        return hits.ContainsByPredicate([&object](const FSOLIconHit& hit) { return hit.Object == object; });
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Asserts the hits of the last draw against the baseline: every baseline hit centred under the rect is gone (an
+    // icon hidden under the card is no pointer hit either), every other one is still there; returns the hits gone
+    int32 KeyMenuTestCheckHits(FAutomationTestBase& test, const FString& what, const TConstArrayView<FSOLIconHit> hits,
+        const FBox2D& rect, const TArray<FSOLIconHit>& baselineHits)
+    {
+        int32 gone = 0;
+        for (const FSOLIconHit& base : baselineHits)
+        {
+            const bool bUnder = rect.bIsValid && rect.Max.X > rect.Min.X && rect.Max.Y > rect.Min.Y
+                && base.CenterPx.X >= rect.Min.X && base.CenterPx.X <= rect.Max.X && base.CenterPx.Y >= rect.Min.Y
+                && base.CenterPx.Y <= rect.Max.Y;
+            const bool bHit = KeyMenuTestHasHit(hits, base.Object);
+            test.TestTrue(FString::Printf(TEXT("%s: object kind %d index %d %s"), *what,
+                static_cast<int32>(base.Object.Kind), base.Object.Index, bUnder ? TEXT("under the card: no hit")
+                : TEXT("outside the card: still a hit")), bHit != bUnder);
+            gone += bHit ? 0 : 1;
+        }
+        return gone;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Draws one frame of the scene with a key card rect and returns what the layer drew
+    FKeyMenuTestOverlayCounts KeyMenuTestDrawOverlay(FKeyMenuTestOverlayScene& scene, const FBox2D& keyCardRect)
+    {
+        scene.Frame.KeyCardRect = keyCardRect;
+        scene.Batch.Reset();
+        scene.Layer.SelectShips(scene.Frame);
+        scene.Layer.Draw(scene.Batch, scene.Frame, scene.Registry, *scene.Anchor);
+        FKeyMenuTestOverlayCounts counts;
+        counts.Icons = scene.Layer.GetLastIconCount();
+        counts.Targets = scene.Layer.GetLastIconCount(SOLOverlayIcons::EIconCategory::Target);
+        counts.Ships = scene.Layer.GetLastIconCount(SOLOverlayIcons::EIconCategory::Ship);
+        counts.Arrows = scene.Layer.GetLastArrowCount();
+        return counts;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns whether a point lies inside or on a rect with an area (the spec's rule, written out independently)
+    bool KeyMenuTestUnderCard(const FVector2D& point, const FBox2D& rect)
+    {
+        return rect.bIsValid && rect.Max.X > rect.Min.X && rect.Max.Y > rect.Min.Y && point.X >= rect.Min.X
+            && point.X <= rect.Max.X && point.Y >= rect.Min.Y && point.Y <= rect.Max.Y;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Draws the scene with a card rect and asserts the layer drew the baseline less exactly the icons whose baseline
+    // centre lies under the rect (per category) and less hiddenArrows edge arrows, and that exactly the baseline
+    // pointer hits under the rect are gone (KeyMenuTestCheckHits); returns the icons expected hidden
+    int32 KeyMenuTestCheckOverlay(FAutomationTestBase& test, const FString& what, FKeyMenuTestOverlayScene& scene,
+        const FBox2D& rect, const TArray<FSOLIconHit>& baselineHits, const FKeyMenuTestOverlayCounts& baseline,
+        const int32 hiddenArrows)
+    {
+        // The icons the rule hides, from the baseline frame's draw centres
+        int32 hiddenTargets = 0;
+        int32 hiddenShips = 0;
+        for (const FSOLIconHit& hit : baselineHits)
+        {
+            if (KeyMenuTestUnderCard(hit.CenterPx, rect))
+            {
+                hiddenTargets += hit.Object.Kind == ESOLObjectKind::DroppedTarget ? 1 : 0;
+                hiddenShips += hit.Object.Kind == ESOLObjectKind::Ship ? 1 : 0;
+            }
+        }
+
+        // What the layer drew with the rect
+        const FKeyMenuTestOverlayCounts counts = KeyMenuTestDrawOverlay(scene, rect);
+        test.TestEqual(what + TEXT(": target icons"), counts.Targets, baseline.Targets - hiddenTargets);
+        test.TestEqual(what + TEXT(": ship icons"), counts.Ships, baseline.Ships - hiddenShips);
+        test.TestEqual(what + TEXT(": all icons"), counts.Icons, baseline.Icons - hiddenTargets - hiddenShips);
+        test.TestEqual(what + TEXT(": edge arrows"), counts.Arrows, baseline.Arrows - hiddenArrows);
+        KeyMenuTestCheckHits(test, what, scene.Layer.GetHits(), rect, baselineHits);
+        return hiddenTargets + hiddenShips;
+    }
+
+    //////////////////////////////////////////////////////////////////////////
+    // Returns the baseline hit of an object, or nullptr
+    const FSOLIconHit* KeyMenuTestFindHit(const TArray<FSOLIconHit>& hits, const ESOLObjectKind kind,
+        const int32 index)
+    {
+        for (const FSOLIconHit& hit : hits)
+        {
+            if (hit.Object.Kind == kind && (index == INDEX_NONE || hit.Object.Index == index))
+            {
+                return &hit;
+            }
+        }
+        return nullptr;
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuHiddenByCardTest, "SOLTest.KeyMenu.HiddenByCard",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K16 (61f, user answer 2026-12-09): IsHiddenByCard hides a draw centre inside the open key card's rect, edges and
+// corners inclusive, and nothing just outside it; a rect that is not valid or has zero area is the "card not open"
+// sentinel and hides nothing (C7: the card rect is handed over only while the card is open, so the icons come back at
+// once when it starts to fade out); a NaN centre is never hidden; with the real card layout at the six heights the
+// card's centre is hidden and the icon above the card is not
+bool FSOLKeyMenuHiddenByCardTest::RunTest(const FString& /*parameters*/)
+{
+    const FBox2D card(FVector2D(100.25, 200.5), FVector2D(300.75, 400.25));
+    const FVector2D centre = card.GetCenter();
+    TestTrue(TEXT("centre hidden"), SOLKeyMenu::IsHiddenByCard(centre, card));
+
+    // On each edge and corner: hidden (inclusive)
+    for (const FVector2D& onEdge : { FVector2D(card.Min.X, centre.Y), FVector2D(card.Max.X, centre.Y),
+        FVector2D(centre.X, card.Min.Y), FVector2D(centre.X, card.Max.Y), card.Min, card.Max,
+        FVector2D(card.Min.X, card.Max.Y), FVector2D(card.Max.X, card.Min.Y) })
+    {
+        TestTrue(FString::Printf(TEXT("on the edge (%.2f, %.2f) hidden"), onEdge.X, onEdge.Y),
+            SOLKeyMenu::IsHiddenByCard(onEdge, card));
+    }
+
+    // Just outside each edge, and far away: drawn
+    for (const FVector2D& outside : { FVector2D(card.Min.X - KEYMENUTEST_JUST_OUTSIDE_PX, centre.Y),
+        FVector2D(card.Max.X + KEYMENUTEST_JUST_OUTSIDE_PX, centre.Y),
+        FVector2D(centre.X, card.Min.Y - KEYMENUTEST_JUST_OUTSIDE_PX),
+        FVector2D(centre.X, card.Max.Y + KEYMENUTEST_JUST_OUTSIDE_PX),
+        FVector2D(card.Min.X - KEYMENUTEST_JUST_OUTSIDE_PX, card.Min.Y - KEYMENUTEST_JUST_OUTSIDE_PX),
+        FVector2D::ZeroVector, FVector2D(1000.0, 1000.0) })
+    {
+        TestFalse(FString::Printf(TEXT("outside (%.2f, %.2f) drawn"), outside.X, outside.Y),
+            SOLKeyMenu::IsHiddenByCard(outside, card));
+    }
+
+    // The sentinel: an invalid rect (the default, and one with real corners but not valid) hides nothing
+    for (const FVector2D& point : { FVector2D::ZeroVector, centre })
+    {
+        TestFalse(TEXT("FBox2D(ForceInit) hides nothing"), SOLKeyMenu::IsHiddenByCard(point, FBox2D(ForceInit)));
+    }
+    FBox2D notValid = card;
+    notValid.bIsValid = false;
+    TestFalse(TEXT("a rect that is not valid hides nothing"), SOLKeyMenu::IsHiddenByCard(centre, notValid));
+
+    // A valid rect with zero area hides nothing, not even the point it is made of
+    TestFalse(TEXT("zero rect (a point) hides nothing"), SOLKeyMenu::IsHiddenByCard(centre, FBox2D(centre, centre)));
+    TestFalse(TEXT("zero width hides nothing"), SOLKeyMenu::IsHiddenByCard(centre,
+        FBox2D(FVector2D(centre.X, card.Min.Y), FVector2D(centre.X, card.Max.Y))));
+    TestFalse(TEXT("zero height hides nothing"), SOLKeyMenu::IsHiddenByCard(centre,
+        FBox2D(FVector2D(card.Min.X, centre.Y), FVector2D(card.Max.X, centre.Y))));
+
+    // A NaN centre lies nowhere
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (const FVector2D& bad : { FVector2D(nan, centre.Y), FVector2D(centre.X, nan), FVector2D(nan, nan) })
+    {
+        TestFalse(TEXT("NaN centre drawn"), SOLKeyMenu::IsHiddenByCard(bad, card));
+    }
+
+    // The real open card at the six heights: its centre and its corners hidden, the icon above it and a point 1 px
+    // below it drawn
+    FSOLKeyMenuWidths widths;
+    KeyMenuTestFillWidths(widths);
+    for (const float height : KEYMENUTEST_HEIGHTS)
+    {
+        float s = 1.0f;
+        const FBox2D icon = KeyMenuTestIconAt(height, KEYMENUTEST_DATE_BOTTOM_PX, s);
+        FSOLKeyMenuLayout layout;
+        SOLKeyMenu::ComputeLayout(icon, s, widths, layout);
+        const FString at = FString::Printf(TEXT("H %.0f"), height);
+        TestTrue(at + TEXT(" card centre hidden"), SOLKeyMenu::IsHiddenByCard(layout.Card.GetCenter(), layout.Card));
+        TestTrue(at + TEXT(" card corner hidden"), SOLKeyMenu::IsHiddenByCard(layout.Card.Max, layout.Card));
+        TestFalse(at + TEXT(" key icon above the card drawn"), SOLKeyMenu::IsHiddenByCard(icon.GetCenter(),
+            layout.Card));
+        TestFalse(at + TEXT(" 1 px below the card drawn"), SOLKeyMenu::IsHiddenByCard(FVector2D(
+            layout.Card.GetCenter().X, layout.Card.Max.Y + KEYMENUTEST_OUTSIDE_PX), layout.Card));
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuOverlayIconsUnderCardTest, "SOLTest.KeyMenu.OverlayIconsUnderCard",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K17 (61f, user answer 2026-12-09): FSOLOverlayIconLayer::Draw with FSOLOverlayIconFrame::KeyCardRect drops exactly
+// the icons (target and ship categories here) whose draw centre lies inside the open key card and the edge arrows
+// under it, and keeps all others; a dropped icon is no pointer hit either, every other baseline hit stays; a faded
+// icon (its object large on screen: only a pointer hit) under the card gives no hit; with the sentinel rect (invalid,
+// or zero area) nothing is dropped and dropped icons come back on the next frame without it. The frame carries the key
+// card's rect only: the info card, TARGET card and radial menu are not part of the rule, so a new frame (no key card
+// rect) draws everything. Body icons need a world with the body registry: K23 covers them, K22 the arrow slots
+bool FSOLKeyMenuOverlayIconsUnderCardTest::RunTest(const FString& /*parameters*/)
+{
+    TestFalse(TEXT("a new frame has no key card rect"), FSOLOverlayIconFrame().KeyCardRect.bIsValid != 0);
+    FKeyMenuTestOverlayScene scene;
+    KeyMenuTestBuildOverlayScene(scene);
+
+    // The baseline (no key card rect): every icon and the arrow, and their draw centres from the pointer hits
+    const FKeyMenuTestOverlayCounts baseline = KeyMenuTestDrawOverlay(scene, FBox2D(ForceInit));
+    TArray<FSOLIconHit> baselineHits;
+    const TConstArrayView<FSOLIconHit> hits = scene.Layer.GetHits();
+    baselineHits.Append(hits.GetData(), hits.Num());
+    const bool bSetup = TestEqual(TEXT("setup: target icons drawn"), baseline.Targets,
+        KEYMENUTEST_SCENE_ON_SCREEN_TARGETS)
+        & TestEqual(TEXT("setup: ship icons drawn"), baseline.Ships, KEYMENUTEST_SCENE_SHIP_ICONS)
+        & TestEqual(TEXT("setup: all icons drawn"), baseline.Icons, KEYMENUTEST_SCENE_ICONS)
+        & TestEqual(TEXT("setup: one edge arrow"), baseline.Arrows, KEYMENUTEST_SCENE_ARROWS)
+        & TestEqual(TEXT("setup: one hit per icon"), baselineHits.Num(), KEYMENUTEST_SCENE_ICONS);
+    if (!bSetup)
+    {
+        return false;
+    }
+
+    // The icons sit right of the left strip and far apart, so neither the strip nor the crowding skip mixes them up
+    for (int32 first = 0; first < baselineHits.Num(); ++first)
+    {
+        TestTrue(FString::Printf(TEXT("setup: icon %d right of the left strip"), first),
+            baselineHits[first].CenterPx.X > KEYMENUTEST_LEFT_STRIP_PX);
+        for (int32 second = first + 1; second < baselineHits.Num(); ++second)
+        {
+            TestTrue(FString::Printf(TEXT("setup: icons %d and %d far apart"), first, second), FVector2D::Distance(
+                baselineHits[first].CenterPx, baselineHits[second].CenterPx) > KEYMENUTEST_MIN_ICON_SPACING_PX);
+        }
+    }
+    const FSOLIconHit* const nearTarget = KeyMenuTestFindHit(baselineHits, ESOLObjectKind::DroppedTarget, 0);
+    const FSOLIconHit* const anyShip = KeyMenuTestFindHit(baselineHits, ESOLObjectKind::Ship, INDEX_NONE);
+    if (!TestTrue(TEXT("setup: target 0 and a ship drawn"), nearTarget != nullptr && anyShip != nullptr))
+    {
+        return false;
+    }
+    const FVector2D targetPx = nearTarget->CenterPx;
+    const FVector2D shipPx = anyShip->CenterPx;
+    const FVector2D pick(KEYMENUTEST_PICK_HALF_PX, KEYMENUTEST_PICK_HALF_PX);
+    const FVector2D edge(KEYMENUTEST_EDGE_RECT_PX, KEYMENUTEST_EDGE_RECT_PX);
+
+    // One target icon under the card: only it goes
+    TestEqual(TEXT("card over target 0: one icon expected hidden"), KeyMenuTestCheckOverlay(*this,
+        TEXT("card over target 0"), scene, FBox2D(targetPx - pick, targetPx + pick), baselineHits, baseline, 0), 1);
+
+    // One ship icon under the card: only it goes
+    TestEqual(TEXT("card over a ship: one icon expected hidden"), KeyMenuTestCheckOverlay(*this,
+        TEXT("card over a ship"), scene, FBox2D(shipPx - pick, shipPx + pick), baselineHits, baseline, 0), 1);
+
+    // The right half of the screen: icons of both categories go, the others and the left edge arrow stay
+    const FBox2D rightHalf(FVector2D(0.5 * KEYMENUTEST_VIEW_WIDTH_PX, 0.0),
+        FVector2D(KEYMENUTEST_VIEW_WIDTH_PX, KEYMENUTEST_VIEW_HEIGHT_PX));
+    const int32 hiddenRight = KeyMenuTestCheckOverlay(*this, TEXT("card over the right half"), scene, rightHalf,
+        baselineHits, baseline, 0);
+    TestTrue(TEXT("setup: the right half holds some icons, not all"), hiddenRight > 0
+        && hiddenRight < KEYMENUTEST_SCENE_ICONS);
+    int32 shipsRight = 0;
+    for (const FSOLIconHit& hit : baselineHits)
+    {
+        shipsRight += hit.Object.Kind == ESOLObjectKind::Ship && KeyMenuTestUnderCard(hit.CenterPx, rightHalf) ? 1 : 0;
+    }
+    TestTrue(TEXT("setup: the right half holds a target and a ship"), KeyMenuTestUnderCard(targetPx, rightHalf)
+        && shipsRight > 0);
+
+    // The left strip: the edge arrow goes (base and chevron both inside), every icon stays
+    const FBox2D leftStrip(FVector2D::ZeroVector, FVector2D(KEYMENUTEST_LEFT_STRIP_PX, KEYMENUTEST_VIEW_HEIGHT_PX));
+    TestEqual(TEXT("card over the left edge arrow: no icon expected hidden"), KeyMenuTestCheckOverlay(*this,
+        TEXT("card over the left edge arrow"), scene, leftStrip, baselineHits, baseline, KEYMENUTEST_SCENE_ARROWS), 0);
+
+    // Near the edge: a rect ending just past the target's centre hides it, one ending just short of it does not (the
+    // exact edge is K16's; here the layer may test a float copy of the centre)
+    const FVector2D justPast(KEYMENUTEST_JUST_OUTSIDE_PX, KEYMENUTEST_JUST_OUTSIDE_PX);
+    TestEqual(TEXT("rect just past target 0: hidden"), KeyMenuTestCheckOverlay(*this, TEXT("rect just past target 0"),
+        scene, FBox2D(targetPx - edge, targetPx + justPast), baselineHits, baseline, 0), 1);
+    TestEqual(TEXT("rect just short of target 0: drawn"), KeyMenuTestCheckOverlay(*this,
+        TEXT("rect just short of target 0"), scene, FBox2D(targetPx - edge,
+        targetPx - FVector2D(KEYMENUTEST_JUST_OUTSIDE_PX, 0.0)), baselineHits, baseline, 0), 0);
+
+    // The sentinel hides nothing: a zero rect on the target's centre, a zero-width strip through it, and an invalid
+    // rect with real corners
+    TestEqual(TEXT("zero rect on target 0: drawn"), KeyMenuTestCheckOverlay(*this, TEXT("zero rect on target 0"),
+        scene, FBox2D(targetPx, targetPx), baselineHits, baseline, 0), 0);
+    TestEqual(TEXT("zero-width rect through target 0: drawn"), KeyMenuTestCheckOverlay(*this,
+        TEXT("zero-width rect through target 0"), scene, FBox2D(FVector2D(targetPx.X, 0.0),
+        FVector2D(targetPx.X, KEYMENUTEST_VIEW_HEIGHT_PX)), baselineHits, baseline, 0), 0);
+    FBox2D notValid = rightHalf;
+    notValid.bIsValid = false;
+    TestEqual(TEXT("invalid rect: drawn"), KeyMenuTestCheckOverlay(*this, TEXT("invalid rect"), scene, notValid,
+        baselineHits, baseline, 0), 0);
+
+    // A card over the whole screen hides every icon and the arrow; the next frame without it draws them all again
+    const FBox2D wholeScreen(FVector2D::ZeroVector, FVector2D(KEYMENUTEST_VIEW_WIDTH_PX, KEYMENUTEST_VIEW_HEIGHT_PX));
+    TestEqual(TEXT("whole screen: every icon expected hidden"), KeyMenuTestCheckOverlay(*this, TEXT("whole screen"),
+        scene, wholeScreen, baselineHits, baseline, KEYMENUTEST_SCENE_ARROWS), KEYMENUTEST_SCENE_ICONS);
+    const FKeyMenuTestOverlayCounts after = KeyMenuTestDrawOverlay(scene, FBox2D(ForceInit));
+    TestEqual(TEXT("card closed again: every icon back"), after.Icons, baseline.Icons);
+    TestEqual(TEXT("card closed again: the arrow back"), after.Arrows, baseline.Arrows);
+
+    // Faded targets (discs far larger than ICON_FADE_END_PX): no target icon, each on-screen target still a pointer hit
+    // at its centre; under the card that faded hit goes too, every other hit stays
+    scene.Frame.TargetRadiusM = KEYMENUTEST_FADED_TARGET_RADIUS_M;
+    const FKeyMenuTestOverlayCounts faded = KeyMenuTestDrawOverlay(scene, FBox2D(ForceInit));
+    TArray<FSOLIconHit> fadedHits;
+    fadedHits.Append(scene.Layer.GetHits().GetData(), scene.Layer.GetHits().Num());
+    const FSOLIconHit* const fadedTarget = KeyMenuTestFindHit(fadedHits, ESOLObjectKind::DroppedTarget, 0);
+    TestEqual(TEXT("faded: no target icon drawn"), faded.Targets, 0);
+    TestEqual(TEXT("faded: the ship icons still drawn"), faded.Ships, KEYMENUTEST_SCENE_SHIP_ICONS);
+    if (TestTrue(TEXT("faded: target 0 is a pointer hit (the faded-icon path)"), fadedTarget != nullptr)
+        && TestEqual(TEXT("faded: one hit per on-screen target and ship"), fadedHits.Num(), KEYMENUTEST_SCENE_ICONS))
+    {
+        const FVector2D fadedPx = fadedTarget->CenterPx;
+        const FBox2D overFaded(fadedPx - pick, fadedPx + pick);
+        const FKeyMenuTestOverlayCounts fadedUnder = KeyMenuTestDrawOverlay(scene, overFaded);
+        TestFalse(TEXT("faded target under the card: no hit"), KeyMenuTestHasHit(scene.Layer.GetHits(),
+            fadedTarget->Object));
+        TestEqual(TEXT("faded target under the card: only its hit gone"), KeyMenuTestCheckHits(*this,
+            TEXT("faded target under the card"), scene.Layer.GetHits(), overFaded, fadedHits), 1);
+        TestEqual(TEXT("faded target under the card: the icons unchanged"), fadedUnder.Icons, faded.Icons);
+        KeyMenuTestDrawOverlay(scene, FBox2D(ForceInit));
+        TestTrue(TEXT("faded target, card closed: its hit back"), KeyMenuTestHasHit(scene.Layer.GetHits(),
+            fadedTarget->Object));
+    }
+    scene.Frame.TargetRadiusM = KEYMENUTEST_TARGET_RADIUS_M;
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuOverlayArrowSlotsUnderCardTest,
+    "SOLTest.KeyMenu.OverlayArrowSlotsUnderCard",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K22 (61f review, test-after): an edge arrow centred under the open key card claims no arrow slot, as a hidden icon
+// claims no icon slot: with the nearest KEYMENUTEST_ARROW_LEFT off-screen objects pinned inside a card over the left
+// strip and KEYMENUTEST_ARROW_RIGHT (MAX_EDGE_ARROWS - 2) more beyond them on the right edge, the baseline draws
+// MAX_EDGE_ARROWS arrows (the left ones and the nearest right ones) and the card draws all KEYMENUTEST_ARROW_RIGHT (not
+// MAX_EDGE_ARROWS - LEFT, the slots kept by hidden arrows, nor MAX_EDGE_ARROWS, the left ones not hidden); without the
+// card the baseline comes back
+bool FSOLKeyMenuOverlayArrowSlotsUnderCardTest::RunTest(const FString& /*parameters*/)
+{
+    // The scene: every object off screen, the left ones nearest
+    TArray<FKeyMenuTestScenePoint> targets;
+    TArray<FKeyMenuTestScenePoint> ships;
+    for (int32 index = 0; index < KEYMENUTEST_ARROW_LEFT; ++index)
+    {
+        targets.Add({ 1.0, KEYMENUTEST_ARROW_LEFT_RIGHTWARD, KEYMENUTEST_ARROW_UP_FIRST + index
+            * KEYMENUTEST_ARROW_UP_STEP, KEYMENUTEST_ARROW_LEFT_CM + index * KEYMENUTEST_ARROW_STEP_CM });
+    }
+    for (int32 index = 0; index < KEYMENUTEST_ARROW_RIGHT_TARGETS; ++index)
+    {
+        targets.Add({ 1.0, KEYMENUTEST_ARROW_RIGHT_RIGHTWARD, KEYMENUTEST_ARROW_UP_FIRST + index
+            * KEYMENUTEST_ARROW_UP_STEP, KEYMENUTEST_ARROW_TARGETS_CM + index * KEYMENUTEST_ARROW_STEP_CM });
+    }
+    for (int32 index = 0; index < KEYMENUTEST_ARROW_RIGHT_SHIPS; ++index)
+    {
+        ships.Add({ 1.0, KEYMENUTEST_ARROW_RIGHT_RIGHTWARD, KEYMENUTEST_ARROW_UP_FIRST + index
+            * KEYMENUTEST_ARROW_UP_STEP, KEYMENUTEST_ARROW_SHIPS_CM + index * KEYMENUTEST_ARROW_STEP_CM });
+    }
+    FKeyMenuTestOverlayScene scene;
+    KeyMenuTestBuildOverlaySceneFrom(scene, targets, ships);
+
+    // The baseline: no icon, the arrow budget full
+    const FKeyMenuTestOverlayCounts baseline = KeyMenuTestDrawOverlay(scene, FBox2D(ForceInit));
+    const bool bSetup = TestEqual(TEXT("setup: no icon on screen"), baseline.Icons, 0)
+        & TestEqual(TEXT("setup: the arrow budget full"), baseline.Arrows, SOL::Overlay::MAX_EDGE_ARROWS);
+    if (!bSetup)
+    {
+        return false;
+    }
+
+    // The card over the left strip hides the left arrows; the right ones behind them in distance take their slots
+    const FBox2D leftStrip(FVector2D::ZeroVector, FVector2D(KEYMENUTEST_LEFT_STRIP_PX, KEYMENUTEST_VIEW_HEIGHT_PX));
+    const FKeyMenuTestOverlayCounts under = KeyMenuTestDrawOverlay(scene, leftStrip);
+    TestEqual(TEXT("card over the left arrows: still no icon"), under.Icons, 0);
+    TestEqual(FString::Printf(TEXT("card over the left arrows: every right arrow drawn (%d, not %d with the hidden "
+        "ones keeping slots nor %d with none hidden)"), KEYMENUTEST_ARROW_RIGHT, SOL::Overlay::MAX_EDGE_ARROWS
+        - KEYMENUTEST_ARROW_LEFT, SOL::Overlay::MAX_EDGE_ARROWS), under.Arrows, KEYMENUTEST_ARROW_RIGHT);
+
+    // A card over the right edge hides more arrows than the budget leaves after them: only the left ones remain
+    const FBox2D rightStrip(FVector2D(KEYMENUTEST_VIEW_WIDTH_PX - KEYMENUTEST_LEFT_STRIP_PX, 0.0),
+        FVector2D(KEYMENUTEST_VIEW_WIDTH_PX, KEYMENUTEST_VIEW_HEIGHT_PX));
+    TestEqual(TEXT("card over the right arrows: only the left ones"), KeyMenuTestDrawOverlay(scene, rightStrip).Arrows,
+        KEYMENUTEST_ARROW_LEFT);
+
+    // Closed again: the baseline
+    TestEqual(TEXT("card closed again: the baseline arrows"), KeyMenuTestDrawOverlay(scene, FBox2D(ForceInit)).Arrows,
+        baseline.Arrows);
+    return true;
+}
+
+namespace
+{
+    // K23: a temporary game world (its universe subsystems: the anchor and the body registry), destroyed at scope exit
+    struct FKeyMenuTestBodyWorld
+    {
+        UWorld* World = nullptr;
+
+        //////////////////////////////////////////////////////////////////////////
+        // Creates the world and its context
+        FKeyMenuTestBodyWorld()
+        {
+            World = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SOLKeyMenuOverlayBodyTestWorld"));
+            FWorldContext& context = GEngine->CreateNewWorldContext(EWorldType::Game);
+            context.SetCurrentWorld(World);
+        }
+
+        //////////////////////////////////////////////////////////////////////////
+        // Destroys the world and its context
+        ~FKeyMenuTestBodyWorld()
+        {
+            GEngine->DestroyWorldContext(World);
+            World->DestroyWorld(false);
+        }
+    };
+
+    //////////////////////////////////////////////////////////////////////////
+    // Places the observer rangeM from a body, looking straight at it, and fills the frame (only the Planet category
+    // shown, darkening off, no key card rect); the body then sits at the screen centre
+    void KeyMenuTestAimAtBody(USOLAnchorSubsystem& anchor, const FSOLBodyRegistry& registry, const int32 body,
+        const double rangeM, FSOLOverlayIconFrame& frame)
+    {
+        const FVector3d bodyM = registry.GetPositionM(body);
+        const FVector3d viewpointM = bodyM + FVector3d(0.6, -0.8, 0.0) * rangeM;
+        anchor.SetObserverPositionM(viewpointM);
+        const FVector cameraCm = anchor.UniverseToRenderCm(viewpointM);
+        const FVector towardCm = anchor.ComputeBodyRenderPlacement(body).LocationCm - cameraCm;
+        frame = FSOLOverlayIconFrame();
+        frame.LocationCm = cameraCm;
+        frame.Rotation = towardCm.ToOrientationQuat();
+        frame.SizePx = FVector2D(KEYMENUTEST_VIEW_WIDTH_PX, KEYMENUTEST_VIEW_HEIGHT_PX);
+        frame.CenterPx = frame.SizePx * 0.5;
+        frame.FocalPx = KEYMENUTEST_VIEW_FOCAL_PX;
+        frame.UiScale = KEYMENUTEST_VIEW_SCALE;
+        frame.ViewpointM = viewpointM;
+        frame.bCategoryShown[static_cast<int32>(SOLOverlayIcons::EIconCategory::Planet)] = true;
+        frame.bDarkening = false;
+        frame.KeyCardRect = FBox2D(ForceInit);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuOverlayBodyIconsUnderCardTest, "SOLTest.KeyMenu.OverlayBodyIconsUnderCard",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K23 (61f review, test-after): body icons follow the K17 rule in a game world with the real body registry. Earth seen
+// from far (a small dot): its Planet icon and pointer hit at the screen centre, gone under a card over it while every
+// other baseline hit stays, back without the card. Earth seen from near (its disc far past ICON_FADE_END_PX): no Earth
+// icon but a faded pointer hit at its centre (SDD 22 Amendment 2), which the card hides too
+bool FSOLKeyMenuOverlayBodyIconsUnderCardTest::RunTest(const FString& /*parameters*/)
+{
+    FKeyMenuTestBodyWorld world;
+    USOLAnchorSubsystem* anchor = world.World->GetSubsystem<USOLAnchorSubsystem>();
+    const USOLBodyRegistrySubsystem* registrySubsystem = world.World->GetSubsystem<USOLBodyRegistrySubsystem>();
+    if (!TestTrue(TEXT("setup: the anchor and the body registry exist"), anchor != nullptr
+        && registrySubsystem != nullptr))
+    {
+        return false;
+    }
+    const FSOLBodyRegistry& registry = registrySubsystem->GetRegistry();
+    const int32 earth = registry.FindByName(FName(TEXT("Earth")));
+    if (!TestTrue(TEXT("setup: Earth is in the registry"), earth != INDEX_NONE))
+    {
+        return false;
+    }
+    const FSOLObjectRef earthRef{ ESOLObjectKind::Body, earth };
+    FSOLOverlayIconLayer layer;
+    layer.Initialize(registry);
+    FSOLHudShapeBatch batch;
+    batch.Initialize(KEYMENUTEST_SCENE_MAX_SHAPES);
+    FSOLOverlayIconFrame frame;
+    const FVector2D pick(KEYMENUTEST_PICK_HALF_PX, KEYMENUTEST_PICK_HALF_PX);
+
+    // Draws one frame with a key card rect into the layer (its hits and counts then read the frame)
+    const auto draw = [&](const FBox2D& rect)
+    {
+        frame.KeyCardRect = rect;
+        batch.Reset();
+        layer.Draw(batch, frame, registry, *anchor);
+    };
+
+    for (const double rangeM : { KEYMENUTEST_BODY_DRAWN_RANGE_M, KEYMENUTEST_BODY_FADED_RANGE_M })
+    {
+        const bool bFaded = rangeM == KEYMENUTEST_BODY_FADED_RANGE_M;
+        const FString what = bFaded ? TEXT("Earth faded") : TEXT("Earth a dot");
+        KeyMenuTestAimAtBody(*anchor, registry, earth, rangeM, frame);
+
+        // The baseline: Earth a hit at the screen centre; drawn as an icon from far, only a faded hit from near
+        draw(FBox2D(ForceInit));
+        TArray<FSOLIconHit> baselineHits;
+        baselineHits.Append(layer.GetHits().GetData(), layer.GetHits().Num());
+        const int32 baselinePlanets = layer.GetLastIconCount(SOLOverlayIcons::EIconCategory::Planet);
+        int32 planetHits = 0;
+        for (const FSOLIconHit& hit : baselineHits)
+        {
+            planetHits += hit.Object.Kind == ESOLObjectKind::Body ? 1 : 0;
+        }
+        const FSOLIconHit* const earthHit = KeyMenuTestFindHit(baselineHits, ESOLObjectKind::Body, earth);
+        if (!TestTrue(what + TEXT(": setup: Earth is a pointer hit"), earthHit != nullptr))
+        {
+            continue;
+        }
+        const FVector2D earthPx = earthHit->CenterPx;
+        TestTrue(what + TEXT(": setup: Earth at the screen centre"), FVector2D::Distance(earthPx, frame.CenterPx)
+            <= KEYMENUTEST_PICK_HALF_PX);
+        TestEqual(what + TEXT(": setup: Earth drawn as an icon (dot) or only a faded hit (near)"),
+            planetHits - baselinePlanets, bFaded ? 1 : 0);
+
+        // The card over Earth: its hit (and from far its icon) gone, every other hit stays
+        const FBox2D overEarth(earthPx - pick, earthPx + pick);
+        draw(overEarth);
+        TestFalse(what + TEXT(": under the card, no Earth hit"), KeyMenuTestHasHit(layer.GetHits(), earthRef));
+        int32 hiddenPlanetIcons = 0;
+        for (const FSOLIconHit& hit : baselineHits)
+        {
+            hiddenPlanetIcons += hit.Object.Kind == ESOLObjectKind::Body && KeyMenuTestUnderCard(hit.CenterPx,
+                overEarth) ? 1 : 0;
+        }
+        TestEqual(what + TEXT(": under the card, the Planet icons less the hidden"),
+            layer.GetLastIconCount(SOLOverlayIcons::EIconCategory::Planet),
+            baselinePlanets - (bFaded ? 0 : hiddenPlanetIcons));
+        KeyMenuTestCheckHits(*this, what + TEXT(" under the card"), layer.GetHits(), overEarth, baselineHits);
+
+        // Closed again: Earth back
+        draw(FBox2D(ForceInit));
+        TestTrue(what + TEXT(": card closed, Earth a hit again"), KeyMenuTestHasHit(layer.GetHits(), earthRef));
+        TestEqual(what + TEXT(": card closed, the Planet icons back"),
+            layer.GetLastIconCount(SOLOverlayIcons::EIconCategory::Planet), baselinePlanets);
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuCardFitsVerticallyTest, "SOLTest.KeyMenu.CardFitsVertically",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K18 (61f, whole-ticket review): at viewport heights 900, 1200, 1800 and 4320, with both date card bottoms and a
+// native key font of 16 or 17 px (the measured font with its glow outline against ROW_PX 17), the open card lies
+// under the icon, above the speed card and inside the screen; every row is at least one font line high, so a line
+// centred in its row stays inside the row and the content; the font height never changes the card
+bool FSOLKeyMenuCardFitsVerticallyTest::RunTest(const FString& /*parameters*/)
+{
+    FSOLKeyMenuWidths widths;
+    KeyMenuTestFillWidths(widths);
+    for (const float height : KEYMENUTEST_FIT_HEIGHTS)
+    {
+        for (const double bottomUiPx : { KEYMENUTEST_DATE_BOTTOM_PX, KEYMENUTEST_DATE_BOTTOM_LOCKED_PX })
+        {
+            float s = 1.0f;
+            const FBox2D icon = KeyMenuTestIconAt(height, bottomUiPx, s);
+            FSOLKeyMenuLayout reference;
+            for (const float fontPx : KEYMENUTEST_NATIVE_FONT_PX)
+            {
+                const FString at = FString::Printf(TEXT("H %.0f B %.1f s font %.0f"), height, bottomUiPx, fontPx);
+                widths.KeyFontPx = fontPx;
+                FSOLKeyMenuLayout layout;
+                SOLKeyMenu::ComputeLayout(icon, s, widths, layout);
+                if (!TestTrue(at + TEXT(": card valid"), layout.Card.bIsValid != 0))
+                {
+                    continue;
+                }
+
+                // The card under the icon, above the speed card, inside the screen
+                TestTrue(at + TEXT(": card under the icon"),
+                    layout.Card.Min.Y >= icon.Max.Y - KEYMENUTEST_TOLERANCE_PX);
+                TestTrue(at + TEXT(": card inside the screen"), layout.Card.Max.Y <= height);
+                TestTrue(at + TEXT(": card above the speed card"),
+                    layout.Card.Max.Y < KeyMenuTestSpeedCard(height, s).Min.Y);
+
+                // A line of the font, centred in each row, fits the row and the content
+                const double lineHalf = 0.5 * fontPx * s;
+                for (int32 entry = 0; entry < SOL::KeyMenu::ENTRY_COUNT; ++entry)
+                {
+                    const FBox2D& row = layout.LabelCells[entry];
+                    const double middle = row.GetCenter().Y;
+                    TestTrue(FString::Printf(TEXT("%s: entry %d row holds a font line"), *at, entry),
+                        row.GetSize().Y >= 2.0 * lineHalf - KEYMENUTEST_TOLERANCE_PX);
+                    TestTrue(FString::Printf(TEXT("%s: entry %d line inside the content"), *at, entry),
+                        middle - lineHalf >= layout.Content.Min.Y - KEYMENUTEST_TOLERANCE_PX
+                        && middle + lineHalf <= layout.Content.Max.Y + KEYMENUTEST_TOLERANCE_PX);
+                }
+                TestTrue(at + TEXT(": content inside the card"), KeyMenuTestContains(layout.Card, layout.Content));
+
+                // The font height never moves or grows the card (fixed rows)
+                if (reference.Card.bIsValid)
+                {
+                    KeyMenuTestBox(*this, at + TEXT(": card independent of the font height"), layout.Card,
+                        reference.Card);
+                }
+                else
+                {
+                    reference.Card = layout.Card;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuIconDotsScaleTest, "SOLTest.KeyMenu.IconDotsScale",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K19 (61f, whole-ticket review; icon-look redo): the keyboard glyph's nine key dots (the Dots on the key dot
+// centres) at UI scales 1, 1.5 and 3 in every state have a
+// positive radius proportional to s (ICON_KEY_DOT_RADIUS_PX s = 1.0 s), at least 1 px from the 720p-equivalent scale 1
+// up, and every two key dots are at least 2 px apart edge to edge. The user saw the old 0.8 px dots 2.5 px apart merge
+// into a comb-shaped band at 1280 x 720 (2026-12-09), so the radius and the gap are both pinned now
+bool FSOLKeyMenuIconDotsScaleTest::RunTest(const FString& /*parameters*/)
+{
+    FSOLHudSymbolPrims prims;
+    const FVector2D topLeft(40.5, 120.25);
+    for (const ESOLKeyMenuIconState state : { ESOLKeyMenuIconState::Idle, ESOLKeyMenuIconState::Hover,
+        ESOLKeyMenuIconState::Open })
+    {
+        for (const float s : KEYMENUTEST_DOT_SCALES)
+        {
+            const FString what = FString::Printf(TEXT("state %d at s %.2f"), static_cast<int32>(state), s);
+            const double side = SOL::KeyMenu::ICON_SIZE_PX * s;
+            const FBox2D icon(topLeft, topLeft + FVector2D(side, side));
+            FVector2D dotCentres[KEYMENUTEST_KEY_DOTS];
+            KeyMenuTestKeyDotCentres(icon, s, dotCentres);
+            prims.Reset();
+            SOLHudSymbols::AppendKeyMenuIcon(topLeft, s, state, prims);
+
+            // The key dots by position, each radius checked
+            TArray<const FSOLHudSymbolPrim*> keyDots;
+            for (int32 index = 0; index < prims.Count; ++index)
+            {
+                const FSOLHudSymbolPrim& prim = prims.Prims[index];
+                if (KeyMenuTestKeyDotIndex(prim, dotCentres) == INDEX_NONE)
+                {
+                    continue;
+                }
+                keyDots.Add(&prim);
+                const FString item = FString::Printf(TEXT("%s: dot %d"), *what, index);
+                TestTrue(item + TEXT(" radius positive"), prim.RadiusPx > 0.0f);
+                KeyMenuTestNear(*this, item + TEXT(" radius / s"), prim.RadiusPx / s,
+                    SOL::KeyMenu::ICON_KEY_DOT_RADIUS_PX, KEYMENUTEST_FACTOR_TOLERANCE);
+                TestTrue(item + TEXT(" radius at least 1 px from scale 1"), prim.RadiusPx
+                    >= KEYMENUTEST_MIN_DOT_RADIUS_PX - KEYMENUTEST_FACTOR_TOLERANCE);
+            }
+            TestEqual(what + TEXT(": nine key dots"), keyDots.Num(), KEYMENUTEST_KEY_DOTS);
+
+            // The smallest edge-to-edge gap between two key dots (in a row: pitch - 2 radii = 2 s)
+            double smallestGap = std::numeric_limits<double>::max();
+            for (int32 first = 0; first < keyDots.Num(); ++first)
+            {
+                for (int32 second = first + 1; second < keyDots.Num(); ++second)
+                {
+                    const double gap = FVector2D::Distance(FVector2D(keyDots[first]->A), FVector2D(keyDots[second]->A))
+                        - keyDots[first]->RadiusPx - keyDots[second]->RadiusPx;
+                    smallestGap = FMath::Min(smallestGap, gap);
+                }
+            }
+            TestTrue(FString::Printf(TEXT("%s: key dots at least 2 px apart (smallest gap %.3f px)"), *what,
+                smallestGap), smallestGap >= KEYMENUTEST_MIN_DOT_GAP_PX - KEYMENUTEST_TOLERANCE_PX);
+        }
+    }
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuConnectorOnPixelTest, "SOLTest.KeyMenu.ConnectorOnPixel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K20 (61f icon-look redo, written after the user saw a 1 px jog halfway down the open connector at 1080p): at UI
+// scales 1, 1.5 (1080p), 2, 3 (4K) and 1.7777, for the real icon rect (both date card bottoms) and a fractional
+// top-left, the open icon has exactly one connector Line from the body's bottom edge to icon.Max.Y + CONNECTOR_PX s;
+// it is perfectly vertical (A.X == B.X) and its X is on a whole device pixel (an integer canvas px) within half a
+// device px of the body's vertical centre line. A vertical line has one X, so the snap cannot be what removes a jog,
+// and the real icon's centre X is 28 s, already whole at 1, 1.5, 2 and 3 (720p, 1080p, 1440p, 4K), so there the
+// connector lies exactly on it unsnapped; the snap only puts the line on a whole device pixel at other UI scales (at
+// 1.7777, centre 49.78, it is snapped to 50) and the fractional top-left
+bool FSOLKeyMenuConnectorOnPixelTest::RunTest(const FString& /*parameters*/)
+{
+    FSOLHudSymbolPrims prims;
+    for (const float s : KEYMENUTEST_SNAP_SCALES)
+    {
+        // The icon rects: from the date card at both bottoms (x s, as the HUD lays it out), and a fractional top-left
+        const double side = SOL::KeyMenu::ICON_SIZE_PX * s;
+        const FBox2D icons[] = {
+            SOLKeyMenu::IconRect(KeyMenuTestDateCard(KEYMENUTEST_DATE_BOTTOM_PX * s, s), s),
+            SOLKeyMenu::IconRect(KeyMenuTestDateCard(KEYMENUTEST_DATE_BOTTOM_LOCKED_PX * s, s), s),
+            FBox2D(KEYMENUTEST_SNAP_TOP_LEFT, KEYMENUTEST_SNAP_TOP_LEFT + FVector2D(side, side)) };
+        for (int32 iconIndex = 0; iconIndex < static_cast<int32>(UE_ARRAY_COUNT(icons)); ++iconIndex)
+        {
+            const FBox2D& icon = icons[iconIndex];
+            const FString what = FString::Printf(TEXT("s %.4f icon %d"), s, iconIndex);
+            if (!TestTrue(what + TEXT(": icon rect valid"), icon.bIsValid != 0))
+            {
+                continue;
+            }
+            prims.Reset();
+            SOLHudSymbols::AppendKeyMenuIcon(icon.Min, s, ESOLKeyMenuIconState::Open, prims);
+
+            // The connector, found by its vertical span alone: a Line from the body's bottom edge to the card's top
+            const double bodyBottom = KeyMenuTestBodyRect(icon, s).Max.Y;
+            const double cardTop = icon.Max.Y + SOL::KeyMenu::CONNECTOR_PX * s;
+            const double centreX = icon.GetCenter().X;
+            int32 connectors = 0;
+            for (int32 index = 0; index < prims.Count; ++index)
+            {
+                const FSOLHudSymbolPrim& prim = prims.Prims[index];
+                const FBox2D extent = KeyMenuTestPrimExtent(prim);
+                if (prim.Kind != ESOLHudPrimKind::Line || !KeyMenuTestSamePx(extent.Min.Y, bodyBottom)
+                    || !KeyMenuTestSamePx(extent.Max.Y, cardTop))
+                {
+                    continue;
+                }
+                ++connectors;
+                const double x = prim.A.X;
+                TestTrue(FString::Printf(TEXT("%s: connector vertical (A.X %.4f == B.X %.4f)"), *what, prim.A.X,
+                    prim.B.X), prim.A.X == prim.B.X);
+                TestTrue(FString::Printf(TEXT("%s: connector X %.4f within 0.5 px of the body centre X %.4f"), *what, x,
+                    centreX), FMath::Abs(x - centreX) <= KEYMENUTEST_CONNECTOR_SNAP_PX + KEYMENUTEST_TOLERANCE_PX);
+                TestTrue(FString::Printf(TEXT("%s: connector X %.4f on a whole device pixel"), *what, x),
+                    FMath::Abs(x - FMath::RoundToDouble(x)) <= KEYMENUTEST_TOLERANCE_PX);
+            }
+            TestEqual(what + TEXT(": one connector from the body's bottom edge to the card's top edge"), connectors,
+                KEYMENUTEST_CONNECTORS);
+        }
+    }
+    return true;
+}
+
+namespace
+{
+    // K21 IconGlowFactor: the sweep over UI scales 0.5 to 6.0 in 0.01 steps (by integer index, so no float drift;
+    // only 1280 x 720 to 3840 x 2160 are supported UI sizes, so nothing below 0.5 is tested), the supported scales
+    // (720p, 1080p, 4K) and the tolerances
+    constexpr int32 KEYMENUTEST_GLOW_SWEEP_FIRST = 50;
+    constexpr int32 KEYMENUTEST_GLOW_SWEEP_LAST = 600;
+    constexpr float KEYMENUTEST_GLOW_SWEEP_STEP = 0.01f;
+    constexpr float KEYMENUTEST_GLOW_SMALLEST_SCALE = KEYMENUTEST_GLOW_SWEEP_FIRST * KEYMENUTEST_GLOW_SWEEP_STEP;
+    constexpr float KEYMENUTEST_GLOW_SUPPORTED_SCALES[] = { 1.0f, 1.5f, 3.0f };
+    constexpr double KEYMENUTEST_GLOW_RATIO_TOLERANCE = 1.0e-5;     // f(a) / f(b) against a / b
+    constexpr double KEYMENUTEST_GLOW_KNEE_TOLERANCE = 1.0e-6;      // At the knee MIN x FULL (float rounding)
+    constexpr float KEYMENUTEST_GLOW_KNEE_MARGIN = 1.0e-3f;         // "Well below / above" the knee, in UI scale
+    constexpr float KEYMENUTEST_GLOW_RAMP_FRACTIONS[] = { 0.05f, 0.25f, 0.5f, 0.75f, 0.95f };  // Points on the ramp
+}
+
+//////////////////////////////////////////////////////////////////////////
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSOLKeyMenuIconGlowFactorTest, "SOLTest.KeyMenu.IconGlowFactor",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+//////////////////////////////////////////////////////////////////////////
+// K21 (61f look round 2, user answer 2026-12-09: "scale the halo to the icon at small sizes"; written before the code):
+// the factor the HUD multiplies its glow scale by for the icon is clamp(s / ICON_GLOW_FULL_SCALE, ICON_GLOW_MIN_FACTOR,
+// 1). Only its SHAPE is pinned here (the constants are read symbolically, as written before the pick; K11 pins the
+// picked values, candidate B): within
+// [ICON_GLOW_MIN_FACTOR, 1]; non-decreasing over 0.5 to 6.0; exactly 1 at and above the full scale; the floor at and
+// below the knee ICON_GLOW_MIN_FACTOR x ICON_GLOW_FULL_SCALE; proportional to s between the knee and the full scale;
+// strictly increasing over 720p, 1080p and 4K; 1 for a scale that is not finite and > 0
+bool FSOLKeyMenuIconGlowFactorTest::RunTest(const FString& /*parameters*/)
+{
+    using SOLKeyMenu::IconGlowFactor;
+    const float minFactor = SOL::KeyMenu::ICON_GLOW_MIN_FACTOR;
+    const float fullScale = SOL::KeyMenu::ICON_GLOW_FULL_SCALE;
+    const float knee = minFactor * fullScale;
+    TestTrue(TEXT("setup: the knee lies below the full scale"), knee < fullScale);
+
+    // Within [min, 1] and non-decreasing over the sweep; the floor below the knee, 1 from the full scale up
+    float previous = IconGlowFactor(KEYMENUTEST_GLOW_SMALLEST_SCALE);
+    int32 outOfRange = 0;
+    int32 decreases = 0;
+    int32 offFloor = 0;
+    int32 offOne = 0;
+    float firstBad = 0.0f;
+    for (int32 index = KEYMENUTEST_GLOW_SWEEP_FIRST; index <= KEYMENUTEST_GLOW_SWEEP_LAST; ++index)
+    {
+        const float s = index * KEYMENUTEST_GLOW_SWEEP_STEP;
+        const float factor = IconGlowFactor(s);
+        const bool bInRange = factor >= minFactor && factor <= 1.0f;
+        const bool bNonDecreasing = factor >= previous;
+        const bool bFloor = s > knee - KEYMENUTEST_GLOW_KNEE_MARGIN || factor == minFactor;
+        const bool bOne = s < fullScale || factor == 1.0f;
+        firstBad = (!bInRange || !bNonDecreasing || !bFloor || !bOne)
+            && outOfRange + decreases + offFloor + offOne == 0 ? s : firstBad;
+        outOfRange += bInRange ? 0 : 1;
+        decreases += bNonDecreasing ? 0 : 1;
+        offFloor += bFloor ? 0 : 1;
+        offOne += bOne ? 0 : 1;
+        previous = factor;
+    }
+    const FString sweep = FString::Printf(TEXT("sweep 0.5 to 6.0 (first failure at s %.2f)"), firstBad);
+    TestEqual(sweep + TEXT(": within [ICON_GLOW_MIN_FACTOR, 1]"), outOfRange, 0);
+    TestEqual(sweep + TEXT(": non-decreasing"), decreases, 0);
+    TestEqual(sweep + TEXT(": the floor below the knee"), offFloor, 0);
+    TestEqual(sweep + TEXT(": exactly 1 from the full scale up"), offOne, 0);
+
+    // Exactly 1 at and above the full scale
+    for (const float s : { fullScale, fullScale + KEYMENUTEST_GLOW_SWEEP_STEP, 2.0f * fullScale, 100.0f })
+    {
+        TestTrue(FString::Printf(TEXT("s %.4f (at or above the full scale): exactly 1 (%.7f)"), s, IconGlowFactor(s)),
+            IconGlowFactor(s) == 1.0f);
+    }
+
+    // The floor at the knee, and well below it (only from the smallest supported-range scale up)
+    KeyMenuTestNear(*this, TEXT("at the knee: the floor"), IconGlowFactor(knee), minFactor,
+        KEYMENUTEST_GLOW_KNEE_TOLERANCE);
+    for (const float s : { knee - KEYMENUTEST_GLOW_KNEE_MARGIN, KEYMENUTEST_GLOW_SMALLEST_SCALE })
+    {
+        if (s >= KEYMENUTEST_GLOW_SMALLEST_SCALE && s < knee)
+        {
+            TestTrue(FString::Printf(TEXT("s %.4f (below the knee): exactly the floor (%.7f)"), s, IconGlowFactor(s)),
+                IconGlowFactor(s) == minFactor);
+        }
+    }
+
+    // Proportional between the knee and the full scale: f(a) / f(b) = a / b, and strictly increasing there
+    for (const float fa : KEYMENUTEST_GLOW_RAMP_FRACTIONS)
+    {
+        for (const float fb : KEYMENUTEST_GLOW_RAMP_FRACTIONS)
+        {
+            const float a = knee + fa * (fullScale - knee);
+            const float b = knee + fb * (fullScale - knee);
+            const double ratio = static_cast<double>(IconGlowFactor(a)) / IconGlowFactor(b);
+            KeyMenuTestNear(*this, FString::Printf(TEXT("ramp: f(%.4f) / f(%.4f) = %.4f / %.4f"), a, b, a, b), ratio,
+                static_cast<double>(a) / b, KEYMENUTEST_GLOW_RATIO_TOLERANCE);
+            if (fa < fb)
+            {
+                TestTrue(FString::Printf(TEXT("ramp: f(%.4f) < f(%.4f)"), a, b), IconGlowFactor(a) < IconGlowFactor(b));
+            }
+        }
+    }
+
+    // Strictly increasing over the supported sizes: 1280 x 720 (1), 1920 x 1080 (1.5), 3840 x 2160 (3)
+    for (int32 index = 1; index < static_cast<int32>(UE_ARRAY_COUNT(KEYMENUTEST_GLOW_SUPPORTED_SCALES)); ++index)
+    {
+        const float lower = KEYMENUTEST_GLOW_SUPPORTED_SCALES[index - 1];
+        const float upper = KEYMENUTEST_GLOW_SUPPORTED_SCALES[index];
+        TestTrue(FString::Printf(TEXT("supported scales: f(%.1f) %.6f < f(%.1f) %.6f"), lower, IconGlowFactor(lower),
+            upper, IconGlowFactor(upper)), IconGlowFactor(lower) < IconGlowFactor(upper));
+    }
+
+    // A scale that is not finite and > 0: the full glow
+    const float nanF = std::numeric_limits<float>::quiet_NaN();
+    const float infF = std::numeric_limits<float>::infinity();
+    for (const float bad : { nanF, infF, -infF, 0.0f, -0.0f, -1.0f, -1.0e-6f })
+    {
+        TestTrue(FString::Printf(TEXT("invalid scale %f: 1"), bad), IconGlowFactor(bad) == 1.0f);
     }
     return true;
 }

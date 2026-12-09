@@ -928,6 +928,16 @@ namespace SOL
         inline constexpr double HUD_PANEL_FLICKER = 0.08;
         inline constexpr double HUD_PANEL_FLICKER_RATE_HZ = 12.0;
         inline constexpr double HUD_PANEL_FLICKER_OFFSET = 41.0;
+        // Rounded panel (issue #61 part 61f, ESOLHudShapeKind::RoundedPanel): a fill with its own corner radius
+        // (carried in the vertex's MaterialTexCoords.x) and a crisp edge, the fill falling linearly from full to 0
+        // over this many px centred on the outline (no HUD_PANEL_FEATHER_PX fade); the Panel's scanlines and flicker
+        inline constexpr double HUD_ROUNDED_PANEL_EDGE_PX = 1.0;
+        // Rounded outline (61f look round 2, ESOLHudShapeKind::RoundedOutline): its size slots hold the half size, so
+        // the stroke's half width travels in the 8-bit vertex alpha as round(half width x this) / 255 (1/16 px steps,
+        // at most 255 / 16 = 15.94 px), and its own glow scale in MaterialTexCoords.y with 0 = the material's
+        // GlowScale, so a glow override of 0 is carried as HUD_ROUNDED_OUTLINE_MIN_GLOW (no visible halo) instead
+        inline constexpr float HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX = 16.0f;
+        inline constexpr float HUD_ROUNDED_OUTLINE_MIN_GLOW = 1.0e-4f;
         inline constexpr int32 HUD_MAX_TEXTS = 80;                  // Glow-text lines per frame, reserved once (64
                                                                     // plus the lane tunnel labels, SDD 49)
         inline constexpr int32 HUD_MAX_PANELS = 32;                 // Panel backings per frame, reserved once
@@ -1038,8 +1048,9 @@ namespace SOL
         inline constexpr float CANVAS_LINE_THICK_PX = 2.0f;
         inline constexpr int32 CANVAS_ARC_SEGMENTS_PER_QUARTER = 4;   // Canvas fallback arc segments per 90 degrees
 
-        // Text primitive glyphs the flight HUD caches (source text, FText, measured size): the key menu icon's "?"
-        // (SDD 61 4.3) is the only one today; a fixed table, a further glyph past it is not drawn
+        // Text primitive glyphs the flight HUD caches (source text, FText, measured size): no HUD symbol draws a Text
+        // primitive today (the key menu icon's "?" of SDD 61 4.3 became the keyboard glyph in 61f); a fixed table, a
+        // further glyph past it is not drawn
         inline constexpr int32 HUD_GLYPH_CACHE_SIZE = 4;
 
         // Target bracket and off-screen edge arrow
@@ -1281,20 +1292,38 @@ namespace SOL
         inline constexpr int32 MENU_LAYER_MAX_TEXTS = 128;                // Texts one menu layer can hold (SDD 61 4.8)
     }
 
-    // HUD key menu (issue #61, SDD 61 4.10): the keycap icon under the date card and the card it opens. Pixel sizes
-    // are at a 720 px canvas (x UI scale); the look values were tuned in the part 61c look check
+    // HUD key menu (issue #61, SDD 61 4.10): the keyboard icon under the date card and the card it opens. Pixel sizes
+    // are at a 720 px canvas (x UI scale); the look values were tuned in the part 61c look check, the glyph in 61f
     namespace KeyMenu
     {
-        inline constexpr float ICON_SIZE_PX = 18.0f;                      // Icon side
+        inline constexpr float ICON_SIZE_PX = 24.0f;                      // Icon side (61f icon-look redo, was 18)
         inline constexpr float ICON_GAP_PX = 6.0f;                        // Date card to icon, icon to card
-        inline constexpr float ICON_CORNER_PX = 4.0f;                     // Keycap corner radius (61c look check)
-        inline constexpr float ICON_FACE_INSET_PX = 3.0f;                 // Keycap face inset (61c look check)
-        inline constexpr float ICON_FACE_RAISE_PX = 1.0f;                 // Face raised above the base (61c look check)
-        inline constexpr float ICON_IDLE_INTENSITY = 0.7f;                // Idle line glow
+        // The keyboard glyph (61f): a rounded key block, full icon width, with two rows of key dots and a space bar
+        inline constexpr float ICON_BODY_HEIGHT_PX = 18.0f;               // Key block height, centred in the icon
+        inline constexpr float ICON_CORNER_PX = 4.0f;                     // Key block corner radius (its one
+                                                                          // RoundedOutline stroke and its fill)
+        inline constexpr float ICON_KEY_DOT_RADIUS_PX = 1.0f;             // One key dot
+        inline constexpr float ICON_KEY_PITCH_PX = 4.0f;                  // Key dot spacing along a row
+        inline constexpr float ICON_KEY_ROW1_PX = 5.0f;                   // The 5-dot row, below the block's top
+        inline constexpr float ICON_KEY_ROW2_PX = 9.0f;                   // The 4-dot row, below the block's top
+        inline constexpr float ICON_SPACE_BAR_Y_PX = 13.0f;               // The space bar, below the block's top
+        inline constexpr float ICON_SPACE_BAR_HALF_PX = 5.0f;             // Half the space bar's length
+        inline constexpr float ICON_IDLE_INTENSITY = 0.7f;                // Idle outline glow
         inline constexpr float ICON_HOVER_FILL = 0.05f;                   // Hover fill glow (61c look check: the line
-        inline constexpr float ICON_OPEN_FILL = 0.15f;                    // halo already tints the face, so the fills
-                                                                          // stay low and the "?" readable)
-        inline constexpr float ICON_GLYPH_INTENSITY = 1.0f;               // The "?" at full HUD Primary in every state
+        inline constexpr float ICON_OPEN_FILL = 0.15f;                    // halo already tints the block, so the fills
+                                                                          // stay low and the keys readable); the
+                                                                          // rounded-panel fill's intensity (61f)
+        // The rounded-panel fill's coverage (61f): the fill's brightness is its intensity (ICON_HOVER_FILL /
+        // ICON_OPEN_FILL) x this, so at 1 it matches the approved 61c brightness of the old Box fill (a capsule whose
+        // core drew at full coverage)
+        inline constexpr float ICON_FILL_COVERAGE = 1.0f;
+        inline constexpr float ICON_GLYPH_INTENSITY = 1.0f;               // Key dots and space bar at full HUD Primary
+                                                                          // in every state
+        inline constexpr float ICON_GLOW_FULL_SCALE = 3.0f;               // Look round 2 (the user's pick, candidate
+                                                                          // B): the UI scale at and above which the
+                                                                          // icon gets the HUD's full glow (4K)
+        inline constexpr float ICON_GLOW_MIN_FACTOR = 0.2f;               // Look round 2 (candidate B):
+                                                                          // IconGlowFactor's floor
         inline constexpr float CONNECTOR_PX = ICON_GAP_PX;                // Open icon to card link: reaches the card's
                                                                           // top edge
         inline constexpr int32 COLUMNS = 3;                               // Card columns

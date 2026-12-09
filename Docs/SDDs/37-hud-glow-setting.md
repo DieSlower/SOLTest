@@ -201,6 +201,12 @@ does not work, stop and report (D10); do not pick another route.**
 
 - **Encoding:** `MaterialTexCoords = (g, 1)` for a shape with its own glow factor; `(0, 0)` (today's default for every
   vertex) means "use the MID's `GlowScale`". Menus, the cursor and the glossary never set it, so they are unchanged.
+  **Amendment (issue #61 part 61f, 2026-12-09):** the two new HUD shape kinds reuse the slot with their own meaning.
+  `RoundedPanel` (kind 5) carries `MaterialTexCoords = (corner, 0)`, the corner radius in px. `RoundedOutline` (kind 6)
+  carries `(corner, g)` where `g` is the shape's own glow scale and **0 means "use the material's `GlowScale`"**; an
+  explicit override of 0 is carried as `HUD_ROUNDED_OUTLINE_MIN_GLOW` 1e-4 so it is not mistaken for "none". Kind 6's
+  vertex alpha carries the half stroke width in 1/16 px steps (`HUD_ROUNDED_OUTLINE_WIDTH_STEPS_PER_PX` 16, at most
+  about 15.94 px). Kinds 0-4 keep the `(g, flag)` meaning above; the Custom node branches per kind. See SDD 61 4.3a.
 - **Batch:** `FSOLHudShapeBatch::SetGlowOverride(float g)` / `ClearGlowOverride()`; every `Add*` writes the current
   state into its four vertices; `Reset` clears it. `g` is sanitized (`SanitizeGlowScale`). No allocation.
 - **Text:** `FSOLHudTextItem::GlowAlpha = -1` (use the layer's); `FSOLHudTextList::SetGlowAlphaOverride(float)` /
