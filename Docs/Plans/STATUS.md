@@ -53,6 +53,7 @@ Sizes are rough: S = a day of agent work or less, M = a few sessions, L = a larg
 | #55 | Thruster gas bursts (2026-11-30, implemented, uncommitted at the time of writing, README gallery shots by the coordinator): reverse, lateral and vertical thrust and the start and stop of a turn show short grey-white cold-gas puffs on the player and on hull-drawn NPCs from one shared set of 14 RCS jets (bow pair, fore / aft side jets, 4 tangential roll jets) with per-jet mixing `u = clamp(max(0, f.T) + max(0, r.W), 0, 1)`; look: translucent lit gas with an emissive ambient floor of 0.4 (raised from 0.1 after the look check), no glow at the ports, peak opacity 0.201, life 0.15-0.4 s, about 9 Hz pulse, EMA smoothing tau 0.1 s (the player's puff translation too), hidden above 1x warp, still pulsing in the pause and menus; pixel-based fades scaled by the quality factor (the nozzle glow pop at the hull switch fixed the same way); NPC puffs only inside a pixel-derived Collect burst gate (1 px x the quality factor, a hard cut accepted by the user); developer cvar `sol.ThrusterBursts`. New smoke flags `-SOLSmokeThrusterLook` and `-SOLSmokePlayerThrusterManoeuvre`, the profile gained a battle phase. **Measured (1080p Epic, plumes on minus off, user-approved to accept):** battle combat on 0.148 ms (gate 0.10), spawn combat off 0.134 ms and battle combat off 0.258 ms (gate 0.12) miss, mostly the #51 / #54 per-hull plume set (HEAD alone 0.133 / 0.126 / 0.216 ms; #55 adds about 0.015 / 0 / 0.04-0.07 ms), recorded in TECH_DEBT; spawn combat on is noisy, re-check later. Settings schema unchanged (13). SDD 55, plan 55, contract 55 | 55 |
 | #42 | Hologram in-flight menus (2026-11-03 to 2026-11-04): radial menu, Ctrl+O Overlay Menu with profile tabs, F3 speed panel, target/info cards (HUD itself unchanged; full screens are #46); glow-line outline frames on the HUD renderer, faint backdrop tint, open/close draw-in, hover glow and flicker, idle sweep and jitter, open/hover/select cues, a separate hologram-menu effects slider (settings schema 11). Parts 42a-42i (maths and profiling baseline, `HoloMenuEffects` setting, frame kit and menu subsystem, radial, Overlay Menu, speed panel, cards and map list menu, cue assets, final profile within budget, docs and in-game text audit, README shots, review) | 42 |
 | #61 | HUD key menu (2026-12-09, done, parts 61a-61f built; SDD and plan from the user's grill-me D1-D27): the flight key-hint line is replaced by a 24 UI px keyboard icon under the date card (a free-cursor Fire press on it, no new key) that opens a 3 x 8 card of 24 live key bindings with the orbit-lines ON / OFF row (closed every session, nothing saved, save 13 and key layout 10 unchanged); the icon and card take the Fire press with a free cursor (it does not fire), the info card sits 8 UI px under the TARGET card and the target zoom panel gap is back at 16 UI px. Parts: **61a** pure logic `UI/SOLKeyMenu`, the 24-entry table and `SOLTest.KeyMenu`; **61b** click and hover plumbing (bus command, interaction rects with a one-frame freshness stamp, `HandleFire` branch, menu layer text cap 128); **61c** the live HUD (hint line removed, icon and card drawn, info card up to 75, Help glossary row and regenerated guide); **61d** the zoom panel gap back at 16 UI px with every #56 pin; **61e** the `-SOLSmokeKeyMenu` smoke with real Fire presses at 720 / 1080 / 1440 / 2160; **61f** the 24 UI px keyboard glyph (1 outline stroke, 9 key dots, space bar, rounded fill, snapped connector) on two new HUD shape kinds (rounded panel, rounded outline), the hide rule (overlay icons and edge arrows centred under the open key card are hidden), the icon halo scaled to the UI scale, the review fixes, and the close-out (the smoke now 190 asserted checks per run, 47 per size, screenshots at 1280x720 / 1920x1080 / 3840x2160). Open follow-ups are in `TECH_DEBT.md` | 61 |
+| #24 | Limit Theory feature adoption (decisions made 2026-12-09): all 120 catalogue rows in `Research/LT_features_for_SOL.md` section E decided (Adopt, Defer, Reject, Built, N/A, Folded; see E.8), 72 tickets #62 to #133 created for the adopted rows and the new owner requests, listed in the backlog section below | Research/LT_features_for_SOL.md |
 
 ## In progress
 
@@ -80,29 +81,149 @@ Finished rows move to Done, started rows to In progress.
 | 4 | #23 | Orbit line quality (noise where a line enters a planet) | S-M | none |
 | 5 | #27 | Ship jitters slightly at rest | M | #18 |
 | 6 | #26 | Anti-aliasing evaluation (TSR vs alternatives), report then change | M | none |
-| 7 | #24 | Decide each of the 120 Limit Theory catalogue features, split adopted ones into tickets | M (user decisions) | none |
 | 8 | #10 | Part 9: procedural terrain and atmospheres | L | #2, #4 |
 | 9 | #9 | Part 8: art and audio pass | L | #2-#8 |
 | - | #1 | Umbrella: architecture and roadmap, closes when the above is done | - | all |
 
-Order is a proposal; the user can reorder at any time. #24 produces new tickets, so the total will grow.
+Order is a proposal; the user can reorder at any time. The #24 decision pass produced the backlog tickets #62 to #133 (section below), not yet ordered.
+
+### Backlog from the issue #24 decision pass (unordered, grouped by theme)
+
+Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Research/LT_features_for_SOL.md` section E (E.8 has the counts and owner notes). All are "To do (adopted in #24)", unordered, and each needs grill-me before its SDD. Catalogue rows folded into existing tickets: #60 gets rows 13, 14, 86, 95 and 99; #70 gets row 61. The ToDo files `minor-body-targeting`, `sun-glow-and-flare`, `star-diffraction-spikes`, `accurate-pole-directions`, `planetary-perturbations`, `adaptive-body-tessellation`, `asteroid-ring-collision` and `damage-and-death` have graduated to tickets (#123, #124, #127, #128, #129, #130, #62, #63) and are deleted when each ticket's SDD is written.
+
+**Combat and defence**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #62 | Asteroid and ring-particle collision (row 23) | To do (adopted in #24) | related #6; spatial grid in TECH_DEBT; graduates `ToDo/asteroid-ring-collision.md` |
+| #63 | Player hull damage, destruction and regeneration (row 29) | To do (adopted in #24) | related #7, #11, #62; graduates `ToDo/damage-and-death.md` |
+| #64 | Player shields as a late-game research unlock (row 28) | To do (adopted in #24) | lowest priority; needs the items and research tickets; may never ship |
+| #65 | Lead indicator and impact marker for the player (row 30) | To do (adopted in #24) | related #7, #29, #40 |
+| #66 | Multi-target list for the player (row 31) | To do (adopted in #24) | related #40 and the lead marker and turret tickets |
+| #67 | Player turrets aimed at the cursor or locked target with lead (row 25) | To do (adopted in #24) | depends on bolt-versus-target hit logic; reuse the NPC gunship turrets where it fits |
+| #68 | Beam, missile, rail and payload weapons (row 27) | To do (adopted in #24) | each with its own hit model, effect and HUD cue |
+| #70 | Dispositions and friend/foe colours (row 32; row 61 folded in) | To do (adopted in #24) | icons, trackers, radar and cards |
+| #125 | Target ship subsystems and hardpoints when visible or known (new owner request) | To do (adopted in #24) | depends on #40, sockets, item model, hull damage, scanner |
+| #132 | Glowing smoke-bomb decoy that masks a ship temporarily (from row 35, replaces fireworks) | To do (adopted in #24) | grill decides item, cloud look (pixel-sized, capped) and what masking means |
+
+**Flight and autopilot**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #69 | Autopilot Attack, Wait and Dock/Undock actions (row 16) | To do (adopted in #24) | Move To, Follow, Chase Down, Jump To and routes already exist (#18, #20, #22, #32, #50, #53); Dock needs #88/#89 |
+| #71 | Power distribution and overcharge (row 11) | To do (adopted in #24) | depends on the item model and the reactor (#72) |
+| #72 | Reactor core and power generator objects (row 48) | To do (adopted in #24) | depends on the item model and hardpoints (#82, #83) |
+
+**Items, cargo and ships**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #79 | Credits and player account (row 36) | To do (adopted in #24) | needs the first gameplay save (#121); every credit tracked |
+| #80 | Inventory and cargo by mass (row 37) | To do (adopted in #24) | depends on the item model (#82) |
+| #81 | Ship mass that changes with cargo (row 12) | To do (adopted in #24) | depends on cargo (#80) and #82; related #18 |
+| #82 | Item model: commodities, ore, equipment and ship component types (row 46) | To do (adopted in #24) | foundation for most of this backlog |
+| #83 | Sockets and hardpoints for plugging items in (row 47) | To do (adopted in #24) | depends on #82 |
+| #84 | Data items: damaged and destroyed data (row 53) | To do (adopted in #24) | belongs with missions (#95) |
+| #108 | Procedural and modular ships with a hand-authored option (row 73) | To do (adopted in #24) | related #82, #83, #109 |
+| #133 | Player ship designer and shipyard research of hulls (new owner request) | To do (adopted in #24) | depends on #82, #83, #72, stations, blueprints and research (#77), #108, #121 |
+
+**Economy and production**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #73 | Market order books with EMA price history (row 38) | To do (adopted in #24) | money supply must stay accounted for |
+| #74 | Economy aggregation: factories, markets, traders, yields and jobs (row 40) | To do (adopted in #24) | XL, plan as several parts |
+| #75 | Factories and production recipes (row 41) | To do (adopted in #24) | depends on #80, #82, #88 |
+| #76 | Transport, buy and sell jobs (row 43) | To do (adopted in #24) | depends on cargo, credits, stations, markets, #74 |
+| #77 | Blueprints, Tech Lab research, mint and assembly chips (row 49) | To do (adopted in #24) | depends on #82 and stations; related #133 |
+| #78 | Production Lab and produce task (row 50) | To do (adopted in #24) | depends on factories (#75), blueprints (#77), stations |
+| #96 | Projects with P/L (row 62) | To do (adopted in #24) | low confidence; depends on #74 |
+| #105 | Station storage locker (row 39) | To do (adopted in #24) | depends on stations, docking, cargo, #82 |
+
+**Stations and world**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #88 | Stations: procedural stations with markets and docking (row 51) | To do (adopted in #24) | needs a dynamic object store; art via #9 or procedural (#109) |
+| #89 | Docking: dock range, prompt and reparent to station (row 20) | To do (adopted in #24) | depends on #88 |
+| #90 | Colonies: types, governors and spawned ships (row 52) | To do (adopted in #24) | ship population is a fixed budget by design |
+| #109 | Procedural stations with a hand-authored option (row 74) | To do (adopted in #24) | depends on #88, #82, #83 |
+| #106 | Zones: SDF-shaped asteroid, ice and gas fields (row 71) | To do (adopted in #24) | related mining and #107 |
+| #107 | Procedural asteroids with LOD and ice variants (row 72) | To do (adopted in #24) | related #6, #9 |
+
+**Mining and scanning**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #85 | Mining: asteroid yield, mining beam, transfer unit and mining jobs (row 42) | To do (adopted in #24) | depends on minor-body targeting (#123) |
+| #86 | Drone bay and prospecting drones (row 44) | To do (adopted in #24) | depends on mining (#85), scanner (#87), sockets and item model |
+| #87 | Scanner: spectrum, signatures and mini-scanner (row 45) | To do (adopted in #24) | related #85, #86, #114 |
+| #123 | Minor-body targeting: target asteroids and small bodies (row 114) | To do (adopted in #24) | graduates `ToDo/minor-body-targeting.md`; prerequisite for #85 |
+
+**AI and factions**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #91 | Action and task stack per entity (row 54) | To do (adopted in #24) | related #11, #20 |
+| #92 | AI Think: pick the best job from sampled opportunities (row 55) | To do (adopted in #24) | depends on markets, mining sites, transport routes |
+| #93 | Abstract far-field simulation and task LOD (row 56) | To do (adopted in #24) | builds on the #11 tiers |
+| #94 | Factions as Players: AI or human owner with assets (row 60) | To do (adopted in #24) | depends on #82 and credits (#79) |
+| #95 | Missions and mission board (row 63) | To do (adopted in #24) | uses the greyed Communications rows; data items (#84) can serve as proof |
+| #97 | Patrol and pirate tasks for NPC ships (row 57) | To do (adopted in #24) | depends on #91, #92 and factions |
+| #98 | Spawn task: colonies spawn ships within the population budget (row 58) | To do (adopted in #24) | depends on #90 |
+| #99 | Personality traits for AI owners (row 59) | To do (adopted in #24) | depends on #92 |
+| #100 | Escort formations (row 68) | To do (adopted in #24) | needs an owned fleet, #91 and the command layer (#116) |
+| #101 | Proximity tracker and queries service (row 67) | To do (adopted in #24) | related rows 23, 54 |
+| #102 | Message log and NLP-phrased news (row 64) | To do (adopted in #24) | related row 65 |
+| #103 | History component (row 65) | To do (adopted in #24) | depends on the economy aggregation (#74) |
+| #104 | Crew (row 66) | To do (adopted in #24) | grill decides what crew means for a designed ship |
+
+**Persistence and wrecks**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #121 | Gameplay save: persist the player, owned objects and the world state (row 112) | To do (adopted in #24) | first gameplay save, schema versioned and migrated; needed by most items above |
+| #122 | Persistent ship wrecks and salvage (new owner request) | To do (adopted in #24) | bounded wreck population, pixel-based LOD, far wrecks aggregated; needs #121 |
+
+**UI**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #115 | Object info window with tabs (row 91) | To do (adopted in #24) | related rows 101, 103; layout with #60 |
+| #116 | Command (RTS) panel: select, groups and orders (row 92) | To do (adopted in #24) | extends the jump map pick gesture (#20) |
+| #117 | Market UI with transaction slider (row 100) | To do (adopted in #24) | depends on markets, credits, stations, docking; layout with #60 |
+| #118 | Assets list and cargo screen (row 101) | To do (adopted in #24) | depends on #82, #80, factions, #121; layout with #60 |
+| #119 | Dev panel with an entity inspector for the Mass AI (row 107) | To do (adopted in #24) | related #11 |
+| #120 | Splash and loading screen (row 109) | To do (adopted in #24) | related rows 109, 112 |
+| #131 | Tunables as Data Assets with in-game tuning for admins (row 118) | To do (adopted in #24) | related rows 106, 107 |
+
+**Names, icons, rendering and audio**
+
+| Issue | What | Status | Depends on / note |
+|---|---|---|---|
+| #110 | Name grammar for stations, owners and items (row 77) | To do (adopted in #24) | related rows 51, 60 |
+| #111 | Procedural vector icons for new object kinds (row 78) | To do (adopted in #24) | related rows 46, 51, 89 |
+| #112 | Dynamic lights from entities (row 82) | To do (adopted in #24) | related #51 |
+| #113 | Audio synthesis and music engine (row 83) | To do (adopted in #24) | related row 84 |
+| #114 | Engine and ambience loops tied to speed, UI and scanner sounds (row 84) | To do (adopted in #24) | related rows 45, 83 |
+| #124 | Sun glow and lens flare (row 116) | To do (adopted in #24) | graduates `ToDo/sun-glow-and-flare.md` |
+| #126 | Orbit-line glow halo and highlight pulse (row 113) | To do (adopted in #24) | related #17, #23 |
+| #127 | Star diffraction spikes (row 115) | To do (adopted in #24) | graduates `ToDo/star-diffraction-spikes.md`; related #5, #13 |
+| #128 | Accurate pole directions for the bodies (row 117) | To do (adopted in #24) | graduates `ToDo/accurate-pole-directions.md`; related #12 |
+| #129 | Planetary perturbations on the orbits (row 117) | To do (adopted in #24) | graduates `ToDo/planetary-perturbations.md`; related #3, #25 |
+| #130 | Adaptive body tessellation (row 117) | To do (adopted in #24) | graduates `ToDo/adaptive-body-tessellation.md`; by on-screen pixel size, never distance |
 
 ## Not yet ticketed (`Docs/ToDo/`)
 
-Picked up as tickets when scheduled; each needs grill-me first.
+Picked up as tickets when scheduled; each needs grill-me first. Eight files graduated to tickets in the #24 pass and are not listed here (see the backlog section below).
 
-- `sun-glow-and-flare.md`: bigger Sun glow and lens flare
-- `adaptive-body-tessellation.md`: finer sphere tessellation when close
-- `minor-body-targeting.md`
 - `ship-tech-upgrades.md`: G tolerance, thrust and other upgrades
-- `damage-and-death.md`: damage system (G-LOC death, planet-impact G)
 - `predicted-path.md`: ballistic path under gravity (P key now toggles the route overlay)
 - `cockpit-3d-screens.md`: HUD on in-world cockpit screens
 - `map-overlays-shape-renderer.md`: the map's route, waypoint, pick and grid overlays on the HUD glow-shape renderer (issue #33, D39)
 - `vr-performance-gate.md`: perf smoke at the Varjo XR-4 resolution, one eye 3840x3744 and two eyes 7680x3744, 90 Hz / 11.1 ms (p99 <= 10 / 9.5 ms), see `Docs/Research/VR_PERFORMANCE_TARGETS.md`
 - `centred-gui-layout.md`: every GUI anchored to a centred 16:9 rect so super-wide screens keep empty sides (scale = height / 720 already done in 56g-2a, anchoring not done)
-- `supercruise-travel.md`, `planetary-perturbations.md`, `surface-landing.md`, `star-diffraction-spikes.md`,
-  `accurate-pole-directions.md`, `asteroid-ring-collision.md`
+- `supercruise-travel.md`, `surface-landing.md`
 
 ## Known follow-ups and checks (not tickets)
 
@@ -115,5 +236,5 @@ Picked up as tickets when scheduled; each needs grill-me first.
 
 ## How much is left
 
-About 12 tickets (#54, #56, #39, #40, #35, #44, #45, #47, #23, #27, #26, #24 decisions) before the two large roadmap items (#10, #9),
-plus whatever #24 adopts. The ToDo list above is the backlog beyond that.
+About 12 tickets (#54, #56, #39, #40, #35, #44, #45, #47, #23, #27, #26) before the two large roadmap items (#10, #9),
+plus the #24 backlog (#62 to #133, unordered). The ToDo list above is the backlog beyond that.

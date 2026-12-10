@@ -253,168 +253,188 @@ Columns:
 - **SOL** = Built / Partial / ToDo (`Docs/ToDo`) / Planned (roadmap) / Absent / N/A (out of scope by design).
 - **Effort** for SOL per SvL 1.3.
 - **Fit** = H (high), M, L with a reason.
-- **Decision** is left for the owner.
+- **Decision** = the owner's outcome of 2026-12-09 (issue #24): Adopt #N (ticket), Adopt (into #N), Defer, Defer (into #N), Reject, Built, N/A or Folded into #N.
+
+The SOL column is the October 2026 state; the Decision column carries the 2026-12-09 outcome.
 
 ### E.1 Flight, camera, travel
 
 | # | Feature | Where | Prior | SOL | Effort | Fit | Decision |
 |---|---|---|---|---|---|---|---|
-| 1 | Thrust-controller flight (normalised demands to forces/torques) | N `Components/ThrustController.lua` | F-001..003 | Built (different model) | — | H | |
-| 2 | Arcade drag "assist" (linear 0.75, angular 4) | N `Ship.lua`; O `Component/Motion.cpp` | SvL 3 | N/A (replace by thrust-limited assist, A.5) | — | L | |
-| 3 | Thrust-limited Newtonian core shared by player and NPCs | proposal (A.5) | F-047 | Partial (Newtonian mode; assist unlimited; NPC separate) | M-L | H | |
-| 4 | Three flight modes (manual / assisted / auto) | proposal (A.5) | — | Partial (2 modes) | M | H | |
-| 5 | Hold/toggle steer key + free cursor | N `ShipBindings.lua`; O `Game/Widget/HUD.cpp` | F-005 | Absent (always-on stick) | S-M | H | |
-| 6 | Cursor-offset virtual joystick with dead zone and power curve | O `HUD.cpp` (0.2, 2) | F-005 | Built (0.05, 1.5) | — | H | |
-| 7 | Camera-led steering (ship slews to the camera look target) | O `HUD.cpp`, `Handling.lts` | F-005, F-006 | Absent | S-M | M | |
-| 8 | Boost with capacitor drain (10/s, cap 100, recharge 10/s) | N `ThrustController.lua`, `Components/Capacitor.lua` | F-019 | Partial (boost, no energy) | S | M (needs power system) | |
-| 9 | Cruise mode (Ctrl+W, thrust latched, sound) | O `HUD.cpp` | F-004 | Absent; overlaps `ToDo/supercruise-travel.md` | S-M | M | |
-| 10 | Supercruise / drive regime for interplanetary distances | SOL ToDo | SvL 4.1 | ToDo | M-L | H (needed once assist is thrust-limited) | |
-| 11 | Power distribution / overcharge | video | F-018, F-235 | Absent | M | M | |
-| 12 | Dynamic mass from cargo | video | F-020 | Absent | S after cargo | M | |
-| 13 | Chase camera with angular-velocity lean, wheel zoom, smoothed transitions | N `Util/CameraChase.lua`, `Util/Camera.lua` | F-005 | Partial (chase, lag, FOV widening) | S | H | |
-| 14 | Cockpit / chase viewpoint toggle, speed camera shake | O `HUD.cpp` | F-256 | Absent | S | M | |
-| 15 | Orbit camera (command/dock/debug) | N `Util/CameraOrbit.lua` | — | Built (map camera) | — | H | |
-| 16 | Autopilot actions MoveTo / Escort / Attack / DockAt / Undock / Wait / Repeat | N `Game/Actions/*.lua` | F-134, F-135 | Absent for player; NPC point-mass AI built (Part 10) | M-L | H | |
-| 17 | Autopilot overrides manual input while a task runs | O `HUD.cpp` | — | Absent | S | H | |
-| 18 | Warp lanes / warp rails with nodes and passengers | O `Object/WarpRail.lts`, `WarpNode.lts`, `Game/Object/Rail.cpp` | F-026..028, SvL 8.4 | Absent (jump map instead; NPC rails in Part 10) | M-L | M | |
-| 19 | Wormholes / jump holes between systems | O `Game/Object/Wormhole.cpp` | F-029..031, SvL 8.3 | N/A (reinterpret as charted jumps) | M | L | |
-| 20 | Docking (reparent to station, dock range 50/200, prompt) | N `Actions/DockAt.lua`, `Components/Dockable.lua`, `Controls/DockControl.lua` | F-009, F-010, F-244 | Absent (needs stations) | M | H | |
-| 21 | Time acceleration (hold H, dev) | N `Config.debug.timeAccelFactor` | F-036 | Built (warp ladder, ahead) | — | H | |
-| 22 | Surface landing / colony landing | video | F-032, F-034 | ToDo (`surface-landing.md`), Part 9 | L | M | |
-| 23 | Asteroid bouncing / collision | video | F-007, F-008 | ToDo (`asteroid-ring-collision.md`) | M | H | |
-| 24 | Gamepad flight and UI navigation | N `ShipBindings.lua`, `UI/NavGroup.lua`, `WIP/Gamepads.lua` | F-248 | Absent | M-L | M | |
+| 1 | Thrust-controller flight (normalised demands to forces/torques) | N `Components/ThrustController.lua` | F-001..003 | Built (different model) | — | H | Built |
+| 2 | Arcade drag "assist" (linear 0.75, angular 4) | N `Ship.lua`; O `Component/Motion.cpp` | SvL 3 | N/A (replace by thrust-limited assist, A.5) | — | L | Built |
+| 3 | Thrust-limited Newtonian core shared by player and NPCs | proposal (A.5) | F-047 | Partial (Newtonian mode; assist unlimited; NPC separate) | M-L | H | Built |
+| 4 | Three flight modes (manual / assisted / auto) | proposal (A.5) | — | Partial (2 modes) | M | H | Built |
+| 5 | Hold/toggle steer key + free cursor | N `ShipBindings.lua`; O `Game/Widget/HUD.cpp` | F-005 | Absent (always-on stick) | S-M | H | Built |
+| 6 | Cursor-offset virtual joystick with dead zone and power curve | O `HUD.cpp` (0.2, 2) | F-005 | Built (0.05, 1.5) | — | H | Built |
+| 7 | Camera-led steering (ship slews to the camera look target) | O `HUD.cpp`, `Handling.lts` | F-005, F-006 | Absent | S-M | M | Reject |
+| 8 | Boost with capacitor drain (10/s, cap 100, recharge 10/s) | N `ThrustController.lua`, `Components/Capacitor.lua` | F-019 | Partial (boost, no energy) | S | M (needs power system) | Reject |
+| 9 | Cruise mode (Ctrl+W, thrust latched, sound) | O `HUD.cpp` | F-004 | Absent; overlaps `ToDo/supercruise-travel.md` | S-M | M | Reject |
+| 10 | Supercruise / drive regime for interplanetary distances | SOL ToDo | SvL 4.1 | ToDo | M-L | H (needed once assist is thrust-limited) | Reject |
+| 11 | Power distribution / overcharge | video | F-018, F-235 | Absent | M | M | Adopt #71 |
+| 12 | Dynamic mass from cargo | video | F-020 | Absent | S after cargo | M | Adopt #81 |
+| 13 | Chase camera with angular-velocity lean, wheel zoom, smoothed transitions | N `Util/CameraChase.lua`, `Util/Camera.lua` | F-005 | Partial (chase, lag, FOV widening) | S | H | Defer (into #60) |
+| 14 | Cockpit / chase viewpoint toggle, speed camera shake | O `HUD.cpp` | F-256 | Absent | S | M | Defer (into #60) |
+| 15 | Orbit camera (command/dock/debug) | N `Util/CameraOrbit.lua` | — | Built (map camera) | — | H | Built |
+| 16 | Autopilot actions MoveTo / Escort / Attack / DockAt / Undock / Wait / Repeat | N `Game/Actions/*.lua` | F-134, F-135 | Absent for player; NPC point-mass AI built (Part 10) | M-L | H | Adopt #69 |
+| 17 | Autopilot overrides manual input while a task runs | O `HUD.cpp` | — | Absent | S | H | Built (by design the opposite: manual input cancels AUTO, #19) |
+| 18 | Warp lanes / warp rails with nodes and passengers | O `Object/WarpRail.lts`, `WarpNode.lts`, `Game/Object/Rail.cpp` | F-026..028, SvL 8.4 | Absent (jump map instead; NPC rails in Part 10) | M-L | M | Built |
+| 19 | Wormholes / jump holes between systems | O `Game/Object/Wormhole.cpp` | F-029..031, SvL 8.3 | N/A (reinterpret as charted jumps) | M | L | N/A |
+| 20 | Docking (reparent to station, dock range 50/200, prompt) | N `Actions/DockAt.lua`, `Components/Dockable.lua`, `Controls/DockControl.lua` | F-009, F-010, F-244 | Absent (needs stations) | M | H | Adopt #89 |
+| 21 | Time acceleration (hold H, dev) | N `Config.debug.timeAccelFactor` | F-036 | Built (warp ladder, ahead) | — | H | Built |
+| 22 | Surface landing / colony landing | video | F-032, F-034 | ToDo (`surface-landing.md`), Part 9 | L | M | Defer |
+| 23 | Asteroid bouncing / collision | video | F-007, F-008 | ToDo (`asteroid-ring-collision.md`) | M | H | Adopt #62 |
+| 24 | Gamepad flight and UI navigation | N `ShipBindings.lua`, `UI/NavGroup.lua`, `WIP/Gamepads.lua` | F-248 | Absent | M-L | M | Defer |
 
 ### E.2 Combat
 
 | # | Feature | Where | Prior | SOL | Effort | Fit | Decision |
 |---|---|---|---|---|---|---|---|
-| 25 | Turrets aiming at cursor ray or locked target with lead | N `Entities/Turret.lua`, `HUD:controlTurrets` | F-055 | Absent (fixed guns) | M | H | |
-| 26 | Pulse projectiles, pooled, swept ray hit | N `Components/Projectiles.lua`, `Entities/Pulse.lua` | F-049 | Built (20k SoA, ahead) | — | H | |
-| 27 | Beam, missile, rail, payload weapons | O `Game/Beam.cpp`, `Object/Missile.cpp`, `Payload.cpp`, `shader/fragment/beam.jsl`, `rail.jsl` | F-050..053 | Absent | M-L | H | |
-| 28 | Shields as socketed objects; shield hit/explosion shaders | O `Object/Shield.cpp`, `shield.jsl`, `shield_explosion.jsl` | F-056..060, F-314 | Partial (target shields) | M | H | |
-| 29 | Health / integrity, explodable (8 explosions), regen | N `Components/Health.lua`, `Explodable.lua`; O `Component/Integrity`, `Explodable` | F-021, F-061 | Partial (targets, NPCs) | M | H | |
-| 30 | Lead indicator / impact marker (`Math.Impact`) | N `HUD:drawLock`; O `Reticle/Default.lts` | F-064 | Absent for player (NPCs lead-aim) | S | H | |
-| 31 | Multi-target list, nearest target engaged | O `Component/Targets.cpp`, `HUD.cpp` | F-040 | Partial (single target) | S | M | |
-| 32 | Dispositions / friend-foe colours | N `Components/Dispositions.lua`; O `Component/Opinion.h` | F-066, F-067, F-173 | Partial (NPC factions in Part 10) | S | H | |
-| 33 | AI attack pattern (random standoff offsets, random fire) | N `Actions/Attack.lua` | F-069, F-072 | Built differently (Part 10 Full AI) | — | M | |
-| 34 | AI combat test beds (`war`, `dogfight` apps) | O `App/war.lts`, `App/dogfight.lts` | F-075 | Partial (Demo page, stress ramp) | S-M | H | |
-| 35 | Fireworks (dev) | O `Object/Firework.lts` | — | Absent | S | L | |
+| 25 | Turrets aiming at cursor ray or locked target with lead | N `Entities/Turret.lua`, `HUD:controlTurrets` | F-055 | Absent (fixed guns) | M | H | Adopt #67 |
+| 26 | Pulse projectiles, pooled, swept ray hit | N `Components/Projectiles.lua`, `Entities/Pulse.lua` | F-049 | Built (20k SoA, ahead) | — | H | Built |
+| 27 | Beam, missile, rail, payload weapons | O `Game/Beam.cpp`, `Object/Missile.cpp`, `Payload.cpp`, `shader/fragment/beam.jsl`, `rail.jsl` | F-050..053 | Absent | M-L | H | Adopt #68 |
+| 28 | Shields as socketed objects; shield hit/explosion shaders | O `Object/Shield.cpp`, `shield.jsl`, `shield_explosion.jsl` | F-056..060, F-314 | Partial (target shields) | M | H | Adopt #64 (late-game research unlock, lowest priority) |
+| 29 | Health / integrity, explodable (8 explosions), regen | N `Components/Health.lua`, `Explodable.lua`; O `Component/Integrity`, `Explodable` | F-021, F-061 | Partial (targets, NPCs) | M | H | Adopt #63 |
+| 30 | Lead indicator / impact marker (`Math.Impact`) | N `HUD:drawLock`; O `Reticle/Default.lts` | F-064 | Absent for player (NPCs lead-aim) | S | H | Adopt #65 |
+| 31 | Multi-target list, nearest target engaged | O `Component/Targets.cpp`, `HUD.cpp` | F-040 | Partial (single target) | S | M | Adopt #66 |
+| 32 | Dispositions / friend-foe colours | N `Components/Dispositions.lua`; O `Component/Opinion.h` | F-066, F-067, F-173 | Partial (NPC factions in Part 10) | S | H | Adopt #70 |
+| 33 | AI attack pattern (random standoff offsets, random fire) | N `Actions/Attack.lua` | F-069, F-072 | Built differently (Part 10 Full AI) | — | M | Built |
+| 34 | AI combat test beds (`war`, `dogfight` apps) | O `App/war.lts`, `App/dogfight.lts` | F-075 | Partial (Demo page, stress ramp) | S-M | H | Built |
+| 35 | Fireworks (dev) | O `Object/Firework.lts` | — | Absent | S | L | Reject (replaced by a new request: smoke-bomb decoy, #132) |
 
 ### E.3 Economy, industry, items
 
 | # | Feature | Where | Prior | SOL | Effort | Fit | Decision |
 |---|---|---|---|---|---|---|---|
-| 36 | Credits / account | N `Components/Credits.lua`; O `Component/Account.cpp` | F-077, F-080, F-081 | Absent | S after save | H | |
-| 37 | Inventory / cargo by mass | N `Components/Inventory.lua`; O `Component/Cargo.cpp` | F-094 | Absent | S-M | H | |
-| 38 | Market order books, EMA price history | N `Components/Market.lua`, `Trader.lua`; O `Component/Market.cpp`, `Game/Order.cpp` | F-085..093, SvL 8.6 | Absent | L | M (LT code buggy) | |
-| 39 | Station storage locker | O `Component/Storage.cpp` | F-043 | Absent | S | M | |
-| 40 | Economy aggregation (factories, markets, traders, yields, jobs) | N `Components/Economy.lua`, `Flows.lua`, `Game/Flow.lua` | SvL 7, 8.6 | Absent | L-XL | M | |
-| 41 | Factories / production recipes | N `Components/Factory.lua`, `Game/Production.lua` | F-119..123 | Absent | M | M | |
-| 42 | Mining (yield, MineAt, Mine job, transfer unit, beam shader) | N `Components/Yield.lua`, `Actions/MineAt.lua`, `Jobs/Mine.lua`; O `Object/TransferUnit.cpp`, `transferbeam.jsl`, `Task/Mine.cpp`, `Drill.cpp` | F-103..109 | Absent | M | H (real asteroids) | |
-| 43 | Transport / buy / sell jobs | N `Jobs/Transport.lua`; O `Task/Transport.cpp`, `Buy.cpp`, `Sell.cpp` | F-149 | Absent | M-L | M | |
-| 44 | Drone bay / prospecting drones | O `Object/DroneBay.cpp`, `Object/Drone/` | F-110..112 | Absent | M | M | |
-| 45 | Scanner (spectrum output, audio loop, mini-scanner) | O `Object/Scanner.cpp`, `Widget/Scanner.lts`, `HUD/Miniscanner.lts` | F-113..118 | Absent | L | H (real signatures) | |
-| 46 | Item model (commodity, ore, ship/station/weapon/turret/thruster/shield/scanner/power-gen types, worker) | O `Game/Item/*.cpp`; N `Game/Item.lua`, `ItemCount.lua`, `Material.lua` | F-083, F-180 | Absent | M | H (foundation) | |
-| 47 | Sockets / hardpoints / plugging items | N `Components/Sockets.lua`, `Game/Socket*.lua`; O `Component/Sockets.cpp`, `Pluggable.cpp` | F-023..025 | Absent | L | H | |
-| 48 | Power generator objects | O `Object/PowerGenerator.cpp` | F-018 | Absent | M | M | |
-| 49 | Blueprints, Tech Lab research, mint, assembly chips | O `Item/Blueprint.cpp`, `AssemblyChip.cpp`, `Object/TechLab.cpp`, `Task/Research.cpp`, `Mint.cpp` | F-183..192, SvL 8.7 | Absent | L | M | |
-| 50 | Production Lab / produce task | O `Object/ProductionLab.cpp`, `Task/Produce.cpp` | F-124..126 | Absent | M | M | |
-| 51 | Stations (procedural, markets, docking) | N `Entities/Station.lua`, `Gen/Station.lua`; O `Object/Station.cpp`, `Item/StationType` | F-127..129 | Absent | L + art | H | |
-| 52 | Colonies (types, governors, spawn ships) | O `Object/Colony.cpp`, `Item/ColonyType.cpp`, `Object/Colony.lts`, `App/colony.lts` | F-130, F-131 | Absent | M | M (fiction on real bodies) | |
-| 53 | Data items (damaged/destroyed) | O `Item/DataDamaged.cpp`, `DataDestroyed.cpp` | F-097, F-098 | Absent | S | L | |
+| 36 | Credits / account | N `Components/Credits.lua`; O `Component/Account.cpp` | F-077, F-080, F-081 | Absent | S after save | H | Adopt #79 |
+| 37 | Inventory / cargo by mass | N `Components/Inventory.lua`; O `Component/Cargo.cpp` | F-094 | Absent | S-M | H | Adopt #80 |
+| 38 | Market order books, EMA price history | N `Components/Market.lua`, `Trader.lua`; O `Component/Market.cpp`, `Game/Order.cpp` | F-085..093, SvL 8.6 | Absent | L | M (LT code buggy) | Adopt #73 |
+| 39 | Station storage locker | O `Component/Storage.cpp` | F-043 | Absent | S | M | Adopt #105 |
+| 40 | Economy aggregation (factories, markets, traders, yields, jobs) | N `Components/Economy.lua`, `Flows.lua`, `Game/Flow.lua` | SvL 7, 8.6 | Absent | L-XL | M | Adopt #74 |
+| 41 | Factories / production recipes | N `Components/Factory.lua`, `Game/Production.lua` | F-119..123 | Absent | M | M | Adopt #75 |
+| 42 | Mining (yield, MineAt, Mine job, transfer unit, beam shader) | N `Components/Yield.lua`, `Actions/MineAt.lua`, `Jobs/Mine.lua`; O `Object/TransferUnit.cpp`, `transferbeam.jsl`, `Task/Mine.cpp`, `Drill.cpp` | F-103..109 | Absent | M | H (real asteroids) | Adopt #85 |
+| 43 | Transport / buy / sell jobs | N `Jobs/Transport.lua`; O `Task/Transport.cpp`, `Buy.cpp`, `Sell.cpp` | F-149 | Absent | M-L | M | Adopt #76 |
+| 44 | Drone bay / prospecting drones | O `Object/DroneBay.cpp`, `Object/Drone/` | F-110..112 | Absent | M | M | Adopt #86 |
+| 45 | Scanner (spectrum output, audio loop, mini-scanner) | O `Object/Scanner.cpp`, `Widget/Scanner.lts`, `HUD/Miniscanner.lts` | F-113..118 | Absent | L | H (real signatures) | Adopt #87 |
+| 46 | Item model (commodity, ore, ship/station/weapon/turret/thruster/shield/scanner/power-gen types, worker) | O `Game/Item/*.cpp`; N `Game/Item.lua`, `ItemCount.lua`, `Material.lua` | F-083, F-180 | Absent | M | H (foundation) | Adopt #82 |
+| 47 | Sockets / hardpoints / plugging items | N `Components/Sockets.lua`, `Game/Socket*.lua`; O `Component/Sockets.cpp`, `Pluggable.cpp` | F-023..025 | Absent | L | H | Adopt #83 |
+| 48 | Power generator objects | O `Object/PowerGenerator.cpp` | F-018 | Absent | M | M | Adopt #72 |
+| 49 | Blueprints, Tech Lab research, mint, assembly chips | O `Item/Blueprint.cpp`, `AssemblyChip.cpp`, `Object/TechLab.cpp`, `Task/Research.cpp`, `Mint.cpp` | F-183..192, SvL 8.7 | Absent | L | M | Adopt #77 |
+| 50 | Production Lab / produce task | O `Object/ProductionLab.cpp`, `Task/Produce.cpp` | F-124..126 | Absent | M | M | Adopt #78 |
+| 51 | Stations (procedural, markets, docking) | N `Entities/Station.lua`, `Gen/Station.lua`; O `Object/Station.cpp`, `Item/StationType` | F-127..129 | Absent | L + art | H | Adopt #88 |
+| 52 | Colonies (types, governors, spawn ships) | O `Object/Colony.cpp`, `Item/ColonyType.cpp`, `Object/Colony.lts`, `App/colony.lts` | F-130, F-131 | Absent | M | M (fiction on real bodies) | Adopt #90 |
+| 53 | Data items (damaged/destroyed) | O `Item/DataDamaged.cpp`, `DataDestroyed.cpp` | F-097, F-098 | Absent | S | L | Adopt #84 |
 
 ### E.4 AI, factions, missions
 
 | # | Feature | Where | Prior | SOL | Effort | Fit | Decision |
 |---|---|---|---|---|---|---|---|
-| 54 | Action/task stack per entity | N `Components/Actions.lua`, `Game/Action.lua`; O `Component/Tasks.cpp` | SvL 7.2 | Absent (NPC state is processors/fragments) | M | H | |
-| 55 | Think: AI player picks best of 100 random jobs | N `Actions/Think.lua`, `Game/Job.lua` | F-140..149, SvL 7 | Absent | L | M (redesign per SvL 7.5) | |
-| 56 | Task_Play top-level AI, Task_Manage, Task_LOD (abstract sim) | O `Task/Play.cpp`, `Manage.cpp`, `LOD.cpp` | F-136, F-137, F-150..153 | Partial (Part 10 tiers, no economy) | XL | H for tiers | |
-| 57 | Patrol and pirate tasks | O `Task/Patrol.cpp`, `Pirate.cpp` | F-152, F-172 | Absent | M | H | |
-| 58 | Spawn task (colonies spawning ships) | O `Task/Spawn.cpp` | F-156..158 | Absent | S-M | M | |
-| 59 | Personality traits (7) | O `AI/Traits.h` | F-156 | Absent | S | M | |
-| 60 | Factions as Players (AI/human), owner, assets | N `Entities/Player.lua`, `Components/Owner.lua`, `Assets.lua`; O `Game/Player.cpp`, `Component/Asset*.cpp` | F-164, F-170 | Partial (2 NPC factions) | M | H | |
-| 61 | Opinion / disposition per object | O `Component/Opinion.h`; N `Dispositions.lua` | F-173, F-179 | Absent | S | H | |
-| 62 | Projects with P/L | O `Component/Projects.cpp`, `Game/Project.cpp` | F-165..169 | Absent | L | M | |
-| 63 | Missions, mission board | O `Component/Missions.h`, `MissionBoard.h`, `Game/Mission.cpp` | F-175..178 | Absent | M | H | |
-| 64 | Messages / log / NLP-phrased news | N `Components/Messages.lua`; O `Component/Log.cpp`, `Game/NLP.cpp`, `AI/NLPPhrase.cpp`, `HUD/Log.lts` | F-138 | Absent | S-M | M | |
-| 65 | History component | O `Component/History.cpp` | F-138, F-222, SvL 8.11 | Absent | S-M after aggregate sim | L | |
-| 66 | Crew | O `Component/Crew.h` | — | Absent | M | L | |
-| 67 | Proximity tracker / queries / detectable | O `Component/ProximityTracker.cpp`, `Queryable.cpp`, `Detectable.h` | F-070 | Partial (combat grid) | M | H | |
-| 68 | Escort formations (100 escorts in new LT start) | N `App/LTheory.lua`, `Actions/Escort.lua` | F-134 | Absent | M | H | |
+| 54 | Action/task stack per entity | N `Components/Actions.lua`, `Game/Action.lua`; O `Component/Tasks.cpp` | SvL 7.2 | Absent (NPC state is processors/fragments) | M | H | Adopt #91 |
+| 55 | Think: AI player picks best of 100 random jobs | N `Actions/Think.lua`, `Game/Job.lua` | F-140..149, SvL 7 | Absent | L | M (redesign per SvL 7.5) | Adopt #92 |
+| 56 | Task_Play top-level AI, Task_Manage, Task_LOD (abstract sim) | O `Task/Play.cpp`, `Manage.cpp`, `LOD.cpp` | F-136, F-137, F-150..153 | Partial (Part 10 tiers, no economy) | XL | H for tiers | Adopt #93 |
+| 57 | Patrol and pirate tasks | O `Task/Patrol.cpp`, `Pirate.cpp` | F-152, F-172 | Absent | M | H | Adopt #97 |
+| 58 | Spawn task (colonies spawning ships) | O `Task/Spawn.cpp` | F-156..158 | Absent | S-M | M | Adopt #98 |
+| 59 | Personality traits (7) | O `AI/Traits.h` | F-156 | Absent | S | M | Adopt #99 |
+| 60 | Factions as Players (AI/human), owner, assets | N `Entities/Player.lua`, `Components/Owner.lua`, `Assets.lua`; O `Game/Player.cpp`, `Component/Asset*.cpp` | F-164, F-170 | Partial (2 NPC factions) | M | H | Adopt #94 |
+| 61 | Opinion / disposition per object | O `Component/Opinion.h`; N `Dispositions.lua` | F-173, F-179 | Absent | S | H | Folded into #70 |
+| 62 | Projects with P/L | O `Component/Projects.cpp`, `Game/Project.cpp` | F-165..169 | Absent | L | M | Adopt #96 |
+| 63 | Missions, mission board | O `Component/Missions.h`, `MissionBoard.h`, `Game/Mission.cpp` | F-175..178 | Absent | M | H | Adopt #95 |
+| 64 | Messages / log / NLP-phrased news | N `Components/Messages.lua`; O `Component/Log.cpp`, `Game/NLP.cpp`, `AI/NLPPhrase.cpp`, `HUD/Log.lts` | F-138 | Absent | S-M | M | Adopt #102 |
+| 65 | History component | O `Component/History.cpp` | F-138, F-222, SvL 8.11 | Absent | S-M after aggregate sim | L | Adopt #103 |
+| 66 | Crew | O `Component/Crew.h` | — | Absent | M | L | Adopt #104 |
+| 67 | Proximity tracker / queries / detectable | O `Component/ProximityTracker.cpp`, `Queryable.cpp`, `Detectable.h` | F-070 | Partial (combat grid) | M | H | Adopt #101 |
+| 68 | Escort formations (100 escorts in new LT start) | N `App/LTheory.lua`, `Actions/Escort.lua` | F-134 | Absent | M | H | Adopt #100 |
 
 ### E.5 World, generation, rendering, audio
 
 | # | Feature | Where | Prior | SOL | Effort | Fit | Decision |
 |---|---|---|---|---|---|---|---|
-| 69 | Universe hierarchy / regions / infinite systems | O `Game/Universe.cpp`, `Object/Region.cpp`, `System.cpp` | F-208..210, SvL 8.1 | N/A | S (kernels) | L | |
-| 70 | System generator (planet, belts, zones, stations, AI) | N `Gen/SystemGenerator.lua`, `Entities/System.lua`; O `Object/System.lts` | F-210 | N/A (real system) | — | L | |
-| 71 | Zones (SDF shapes, asteroid/ice/gas fields) | N `Entities/Zone.lua`; O `Object/Zone.cpp`, `Component/Zoned.cpp` | F-200..202, F-272 | Partial (belt, ring streaming) | M | M | |
-| 72 | Procedural asteroids (noise mesh, LOD), ice | N `Gen/Asteroid.lua`, `Components/VisibleLodMesh.lua`; O `Renderable/Asteroid.cpp`, `Ice.cpp` | F-199, F-203, F-302 | Partial (sphere ISM; LOD debt) | M | H | |
-| 73 | Procedural ships (ShapeLib, fighter/capital, mount points) | N `Gen/Ship*.lua`, `Gen/ShapeLib/*`, `GenUtil.FindMountPoint` | F-212, F-221, SvL 8.8 | Absent (placeholder) | L | M (Part 8 art may replace) | |
-| 74 | Procedural stations | N `Gen/Station.lua`; O `Item/StationType/Generate.lts` | F-213 | Absent | M-L | M | |
-| 75 | Nebula / starfield / dust flecks and clouds | N `Gen/Nebula/*`, `Gen/Starfield.lua`, `Entities/Dust.lua`; O `Object/DustFlecks.cpp`, `dustclouds.jsl` | F-197, F-294..297 | Starfield Built (AT-HYG, ahead); nebula N/A; dust Absent | S-M (speed flecks) | M | |
-| 76 | Planets, atmosphere, planet rings | N `Entities/Planet.lua`; O `planet.jsl`, `atmosphere.jsl`, `planetring.jsl` | F-204, F-207, F-300 | Built / Planned (Part 9) | — | H | |
-| 77 | Name grammar | O `LTE/Grammar.cpp`, `gamedata/grammar`; N `Name.lua` | F-211 | Absent | S | H (stations, NPCs) | |
-| 78 | Procedural vector icons | O `Icons.lts`, `Game/Icons.cpp` | F-219, F-317 | Absent | S | H (D.1) | |
-| 79 | Deferred renderer, SMAA, SSAO, lens flares, imposters | O `Game/RenderPass/*`, `lensflare.jsl`, `imposter*.jsl` | F-288..311 | Built via UE / Sun flare ToDo (`sun-glow-and-flare.md`) | S-M | H | |
-| 80 | Post stack (aberration, bloom, colour grade, vignette, motion and radial blur, lofi) | O `shader/fragment/post/*` | F-291..306 | Built via UE | — | H | |
-| 81 | Thruster trails / glare, explosions, warp-rail and wormhole shaders | O `thruster_trail.jsl`, `vertex/thruster_glare.jsl`, `explosion.jsl`, `warprail.jsl`, `wormhole.jsl`; N `Entities/Thruster.lua`, `Explosion.lua` | F-309, F-312, F-316 | Partial (engine glow, explosions) | S-M | H (TSR smear debt applies) | |
-| 82 | Dynamic lights from entities | N `Components/Light.lua` | F-298 | Partial | S-M | M | |
-| 83 | Synth audio engine (signals, envelopes, filters), music engine | O `Audio/*`, `Module/MusicEngine*` | F-321, F-322 | Absent (sound classes only) | M + content | M | |
-| 84 | Engine/ambience loops tied to speed; UI sounds (target, menu, scanner) | O `Object/Ship.lts`, `Widget/RadialList.lts`, `Scanner.lts` | F-323..325 | Partial (combat sounds) | S | H | |
+| 69 | Universe hierarchy / regions / infinite systems | O `Game/Universe.cpp`, `Object/Region.cpp`, `System.cpp` | F-208..210, SvL 8.1 | N/A | S (kernels) | L | N/A |
+| 70 | System generator (planet, belts, zones, stations, AI) | N `Gen/SystemGenerator.lua`, `Entities/System.lua`; O `Object/System.lts` | F-210 | N/A (real system) | — | L | N/A |
+| 71 | Zones (SDF shapes, asteroid/ice/gas fields) | N `Entities/Zone.lua`; O `Object/Zone.cpp`, `Component/Zoned.cpp` | F-200..202, F-272 | Partial (belt, ring streaming) | M | M | Adopt #106 |
+| 72 | Procedural asteroids (noise mesh, LOD), ice | N `Gen/Asteroid.lua`, `Components/VisibleLodMesh.lua`; O `Renderable/Asteroid.cpp`, `Ice.cpp` | F-199, F-203, F-302 | Partial (sphere ISM; LOD debt) | M | H | Adopt #107 |
+| 73 | Procedural ships (ShapeLib, fighter/capital, mount points) | N `Gen/Ship*.lua`, `Gen/ShapeLib/*`, `GenUtil.FindMountPoint` | F-212, F-221, SvL 8.8 | Absent (placeholder) | L | M (Part 8 art may replace) | Adopt #108 (PCG or modular, plus an option for hand-authored story ships) |
+| 74 | Procedural stations | N `Gen/Station.lua`; O `Item/StationType/Generate.lts` | F-213 | Absent | M-L | M | Adopt #109 (same option for stations) |
+| 75 | Nebula / starfield / dust flecks and clouds | N `Gen/Nebula/*`, `Gen/Starfield.lua`, `Entities/Dust.lua`; O `Object/DustFlecks.cpp`, `dustclouds.jsl` | F-197, F-294..297 | Starfield Built (AT-HYG, ahead); nebula N/A; dust Absent | S-M (speed flecks) | M | Built |
+| 76 | Planets, atmosphere, planet rings | N `Entities/Planet.lua`; O `planet.jsl`, `atmosphere.jsl`, `planetring.jsl` | F-204, F-207, F-300 | Built / Planned (Part 9) | — | H | Built (rocky planets: #10) |
+| 77 | Name grammar | O `LTE/Grammar.cpp`, `gamedata/grammar`; N `Name.lua` | F-211 | Absent | S | H (stations, NPCs) | Adopt #110 |
+| 78 | Procedural vector icons | O `Icons.lts`, `Game/Icons.cpp` | F-219, F-317 | Absent | S | H (D.1) | Adopt #111 |
+| 79 | Deferred renderer, SMAA, SSAO, lens flares, imposters | O `Game/RenderPass/*`, `lensflare.jsl`, `imposter*.jsl` | F-288..311 | Built via UE / Sun flare ToDo (`sun-glow-and-flare.md`) | S-M | H | Built |
+| 80 | Post stack (aberration, bloom, colour grade, vignette, motion and radial blur, lofi) | O `shader/fragment/post/*` | F-291..306 | Built via UE | — | H | Built |
+| 81 | Thruster trails / glare, explosions, warp-rail and wormhole shaders | O `thruster_trail.jsl`, `vertex/thruster_glare.jsl`, `explosion.jsl`, `warprail.jsl`, `wormhole.jsl`; N `Entities/Thruster.lua`, `Explosion.lua` | F-309, F-312, F-316 | Partial (engine glow, explosions) | S-M | H (TSR smear debt applies) | Built |
+| 82 | Dynamic lights from entities | N `Components/Light.lua` | F-298 | Partial | S-M | M | Adopt #112 |
+| 83 | Synth audio engine (signals, envelopes, filters), music engine | O `Audio/*`, `Module/MusicEngine*` | F-321, F-322 | Absent (sound classes only) | M + content | M | Adopt #113 |
+| 84 | Engine/ambience loops tied to speed; UI sounds (target, menu, scanner) | O `Object/Ship.lts`, `Widget/RadialList.lts`, `Scanner.lts` | F-323..325 | Partial (combat sounds) | S | H | Adopt #114 |
 
 ### E.6 UI, HUD, tools
 
 | # | Feature | Where | Prior | SOL | Effort | Fit | Decision |
 |---|---|---|---|---|---|---|---|
-| 85 | Glow-SDF primitive set, batched (C.1) | N `UI/DrawEx.lua`, `res/shader/fragment/ui/*`; O `src/liblt/UI/Glyph/*`, `shader/fragment/ui/*` | F-245, F-318 | Absent (aliased Canvas) | M | H | |
-| 86 | UI layer composite: grade, grain, scanlines, row jitter (C.2) | O `UI/Compositor/Basic.cpp`, `ui/basic.jsl`; N `ui/composite.glsl` | F-257, F-263, F-280 | Absent | S-M | M (keep subtle) | |
-| 87 | Panels with bevel/shadow/sheen, focus glow | `ui/panel*`, O `Widget/Component/FocusGlow.lts`, `FocusFade.lts` | F-245 | Absent (plain UMG) | S | H | |
-| 88 | Radial context menu (press-drag-release) | O `Widget/RadialList.lts`, `Component/ContextMenu.lts`, `ui/radialpanel.jsl` | F-260 | Absent | M | H | |
-| 89 | G-key world icons, edge-pinned, distance-faded | O `HUD/WorldObjects.lts`, `HUD/WorldObject.lts` | F-277, F-278 | Partial (map-only icons) | M | H | |
-| 90 | Per-object action menu built from components | O `HUD/WorldObject.lts` `WorldObjectMenu` | F-226, F-276 | Absent | M | H | |
-| 91 | Object info window with tabs | O `Widget/ObjectInfo.lts`, `Widget/Object/*` | F-231, F-233, F-276, F-279 | Absent | M | H | |
-| 92 | Command (RTS) panel: select, groups, Move To / Attack, focus | N `Controls/CommandControl.lua` | F-226..230 | Absent (jump map has the pick gesture) | L | H | |
-| 93 | Formation / stance options (unwired in LT) | N `CommandControl:buildDetailsPanel` | F-228 | Absent | M | M | |
-| 94 | Control panels and selector bar (Ship / Command / Debug / Dock) | N `Controls/MasterControl.lua` | F-225 | Partial (map mode, menus) | S-M | M | |
-| 95 | Reticle with speed / integrity / rotation arcs | O `Widget/Reticle/Default.lts` | F-261, F-242 | Partial (reticle, speed readout) | S | H | |
-| 96 | Trackers (wedges, lock, direction arrow), dock prompt | N `Controls/HUD.lua` | F-040, F-244 | Partial | S | H | |
-| 97 | Minimap with sonar rings | O `HUD/Minimap.lts` | F-282 | Partial (3D radar, ahead) | S | H | |
-| 98 | 3D radar plane lines with up/down colours (C.6) | proposal | — | Partial (radar with stalks) | S-M | H | |
-| 99 | HUD layout: sockets, container, log, targets, menu bar; F4 hide; B lock | O `Widget/HUD.lts`, `HUD/*.lts` | F-241, F-286 | Partial | M | M | |
-| 100 | Market UI (3 panels, transaction slider) | O `Widget/Market/*.lts`, `App/market.lts` | F-264, F-269, F-281 | Absent | M | M | |
-| 101 | Assets list / cargo screen | O `Widget/Object/Assets.lts`, `Cargo.lts` | F-232, F-239 | Absent | M | M | |
-| 102 | System map (orig flat; new debug) | O `Widget/Map.lts`; N `Game/SystemMap.lua` | F-250, F-251 | Built (jump map, ahead) | — | H | |
-| 103 | Hologram mesh shader and 3D-in-widget | N `DrawEx.Hologram`, `ui/hologram.glsl`; O `hologram.jsl` | F-290, F-308, SvL 8.9 | Absent | S (material), M (viewer) | M | |
-| 104 | Two-scale UI grid | `ui/grid.*` | — | Absent | S | M | |
-| 105 | Retained UI toolkit (NavGroup, Window, Slider, Collapsible, Graph) | N `script/UI/*` | F-252..259 | Built via UMG | — | H | |
-| 106 | Settings registry and auto-generated debug UI | N `env/util/Settings.lua`, `GUI/DebugWindow.lua` | F-224 | Built (settings page) | — | H | |
-| 107 | Dev panel, metrics bar, profiler, entity debug dump, widget inspector | N `GUI/DebugWindow.lua`, `DebugInspector.lua`; O `Widget/DevPanel/*`, `Dev/FrameInfo.lts` | F-339, F-161, F-162 | Partial (NPC stats overlay, `stat`) | S-M | H | |
-| 108 | Model / image / text editors, font preview, observatory | O `Widget/ModelEditor/*`, `ImageEditor.lts`, `Observatory.lts` | F-341..356 | N/A (UE editor) | — | L | |
-| 109 | Splash / loading screen, game menu | O `SplashScreen.lts`, `App/loading.lts`, `GameMenu.lts` | F-273 | Partial (main/pause menus) | S | M | |
-| 110 | Script hot reload (LTSL / Lua) | O `LTE/Script.cpp`; N `Main.lua` | F-341..343, SvL 8.5 | N/A | — | L | |
-| 111 | Physics debug overlays, instant-jobs debug | N `Config.debug.*` | — | Partial (smoke flags) | S | M | |
-| 112 | Persistence | none in either LT | SvL 3 | Partial (settings only) | M | H | |
+| 85 | Glow-SDF primitive set, batched (C.1) | N `UI/DrawEx.lua`, `res/shader/fragment/ui/*`; O `src/liblt/UI/Glyph/*`, `shader/fragment/ui/*` | F-245, F-318 | Absent (aliased Canvas) | M | H | Built |
+| 86 | UI layer composite: grade, grain, scanlines, row jitter (C.2) | O `UI/Compositor/Basic.cpp`, `ui/basic.jsl`; N `ui/composite.glsl` | F-257, F-263, F-280 | Absent | S-M | M (keep subtle) | Adopt (into #60) |
+| 87 | Panels with bevel/shadow/sheen, focus glow | `ui/panel*`, O `Widget/Component/FocusGlow.lts`, `FocusFade.lts` | F-245 | Absent (plain UMG) | S | H | Built |
+| 88 | Radial context menu (press-drag-release) | O `Widget/RadialList.lts`, `Component/ContextMenu.lts`, `ui/radialpanel.jsl` | F-260 | Absent | M | H | Built |
+| 89 | G-key world icons, edge-pinned, distance-faded | O `HUD/WorldObjects.lts`, `HUD/WorldObject.lts` | F-277, F-278 | Partial (map-only icons) | M | H | Built |
+| 90 | Per-object action menu built from components | O `HUD/WorldObject.lts` `WorldObjectMenu` | F-226, F-276 | Absent | M | H | Built |
+| 91 | Object info window with tabs | O `Widget/ObjectInfo.lts`, `Widget/Object/*` | F-231, F-233, F-276, F-279 | Absent | M | H | Adopt #115 |
+| 92 | Command (RTS) panel: select, groups, Move To / Attack, focus | N `Controls/CommandControl.lua` | F-226..230 | Absent (jump map has the pick gesture) | L | H | Adopt #116 |
+| 93 | Formation / stance options (unwired in LT) | N `CommandControl:buildDetailsPanel` | F-228 | Absent | M | M | Defer |
+| 94 | Control panels and selector bar (Ship / Command / Debug / Dock) | N `Controls/MasterControl.lua` | F-225 | Partial (map mode, menus) | S-M | M | Reject |
+| 95 | Reticle with speed / integrity / rotation arcs | O `Widget/Reticle/Default.lts` | F-261, F-242 | Partial (reticle, speed readout) | S | H | Adopt (into #60) |
+| 96 | Trackers (wedges, lock, direction arrow), dock prompt | N `Controls/HUD.lua` | F-040, F-244 | Partial | S | H | Built |
+| 97 | Minimap with sonar rings | O `HUD/Minimap.lts` | F-282 | Partial (3D radar, ahead) | S | H | Built |
+| 98 | 3D radar plane lines with up/down colours (C.6) | proposal | — | Partial (radar with stalks) | S-M | H | Built |
+| 99 | HUD layout: sockets, container, log, targets, menu bar; F4 hide; B lock | O `Widget/HUD.lts`, `HUD/*.lts` | F-241, F-286 | Partial | M | M | Adopt (into #60) |
+| 100 | Market UI (3 panels, transaction slider) | O `Widget/Market/*.lts`, `App/market.lts` | F-264, F-269, F-281 | Absent | M | M | Adopt #117 |
+| 101 | Assets list / cargo screen | O `Widget/Object/Assets.lts`, `Cargo.lts` | F-232, F-239 | Absent | M | M | Adopt #118 |
+| 102 | System map (orig flat; new debug) | O `Widget/Map.lts`; N `Game/SystemMap.lua` | F-250, F-251 | Built (jump map, ahead) | — | H | Built |
+| 103 | Hologram mesh shader and 3D-in-widget | N `DrawEx.Hologram`, `ui/hologram.glsl`; O `hologram.jsl` | F-290, F-308, SvL 8.9 | Absent | S (material), M (viewer) | M | Built |
+| 104 | Two-scale UI grid | `ui/grid.*` | — | Absent | S | M | Built |
+| 105 | Retained UI toolkit (NavGroup, Window, Slider, Collapsible, Graph) | N `script/UI/*` | F-252..259 | Built via UMG | — | H | Built |
+| 106 | Settings registry and auto-generated debug UI | N `env/util/Settings.lua`, `GUI/DebugWindow.lua` | F-224 | Built (settings page) | — | H | Built |
+| 107 | Dev panel, metrics bar, profiler, entity debug dump, widget inspector | N `GUI/DebugWindow.lua`, `DebugInspector.lua`; O `Widget/DevPanel/*`, `Dev/FrameInfo.lts` | F-339, F-161, F-162 | Partial (NPC stats overlay, `stat`) | S-M | H | Adopt #119 |
+| 108 | Model / image / text editors, font preview, observatory | O `Widget/ModelEditor/*`, `ImageEditor.lts`, `Observatory.lts` | F-341..356 | N/A (UE editor) | — | L | N/A |
+| 109 | Splash / loading screen, game menu | O `SplashScreen.lts`, `App/loading.lts`, `GameMenu.lts` | F-273 | Partial (main/pause menus) | S | M | Adopt #120 |
+| 110 | Script hot reload (LTSL / Lua) | O `LTE/Script.cpp`; N `Main.lua` | F-341..343, SvL 8.5 | N/A | — | L | N/A |
+| 111 | Physics debug overlays, instant-jobs debug | N `Config.debug.*` | — | Partial (smoke flags) | S | M | Reject |
+| 112 | Persistence | none in either LT | SvL 3 | Partial (settings only) | M | H | Adopt #121 |
 
 ### E.7 SOL-side items already evaluated elsewhere (kept for completeness)
 
 | # | Item | Prior | SOL | Effort | Note | Decision |
 |---|---|---|---|---|---|---|
-| 113 | Orbit-line quality: add an LT glow halo term, pulse on the highlighted line, fade per C.1 | GAME_MECHANICS `O` row, SDD 17 | Built (#17, AA dashed); polish Absent | S | LT has no orbit lines in either tree; only its glow profile is borrowable | |
-| 114 | Minor-body targeting | `ToDo/minor-body-targeting.md` | ToDo | M | prerequisite for icons on asteroids | |
-| 115 | Star diffraction spikes | `ToDo/star-diffraction-spikes.md` | ToDo | S | | |
-| 116 | Sun glow and flare | `ToDo/sun-glow-and-flare.md` | ToDo | S-M | LT `lensflare.jsl` reference | |
-| 117 | Accurate pole directions, planetary perturbations, adaptive tessellation | `ToDo/*.md` | ToDo | S-M each | not LT-related | |
-| 118 | Editor/tooling gaps (data editor, live tuning) | SvL 5 | — | — | see SvL 5 | |
-| 119 | UE performance checklist for every new system above | `UE_PERFORMANCE_GUIDELINES.md` | process | — | e.g. icons and radar: no per-frame allocation, one batched draw | |
-| 120 | Star field via AT-HYG instead of CelestialVault | `STAR_FIELD_CELESTIALVAULT_AND_ATHYG.md` | Built | — | LT starfield is procedural; SOL ahead | |
+| 113 | Orbit-line quality: add an LT glow halo term, pulse on the highlighted line, fade per C.1 | GAME_MECHANICS `O` row, SDD 17 | Built (#17, AA dashed); polish Absent | S | LT has no orbit lines in either tree; only its glow profile is borrowable | Adopt #126 |
+| 114 | Minor-body targeting | `ToDo/minor-body-targeting.md` | ToDo | M | prerequisite for icons on asteroids | Adopt #123 |
+| 115 | Star diffraction spikes | `ToDo/star-diffraction-spikes.md` | ToDo | S | | Adopt #127 |
+| 116 | Sun glow and flare | `ToDo/sun-glow-and-flare.md` | ToDo | S-M | LT `lensflare.jsl` reference | Adopt #124 |
+| 117 | Accurate pole directions, planetary perturbations, adaptive tessellation | `ToDo/*.md` | ToDo | S-M each | not LT-related | Adopt #128 (pole directions), #129 (perturbations), #130 (adaptive tessellation) |
+| 118 | Editor/tooling gaps (data editor, live tuning) | SvL 5 | — | — | see SvL 5 | Adopt #131 |
+| 119 | UE performance checklist for every new system above | `UE_PERFORMANCE_GUIDELINES.md` | process | — | e.g. icons and radar: no per-frame allocation, one batched draw | Built (process) |
+| 120 | Star field via AT-HYG instead of CelestialVault | `STAR_FIELD_CELESTIALVAULT_AND_ATHYG.md` | Built | — | LT starfield is procedural; SOL ahead | Built |
 
 SR features F-001..F-370 not named above are covered row by row in SvL chapter 4 with SvL's ratings; this table does not repeat them.
+
+### E.8 Decisions of 2026-12-09 (issue #24)
+
+All 120 rows are decided. Counts: Adopt 69 rows, Defer 5, Reject 7, Built 33, N/A 5, Folded 1. Seventy-two tickets, #62 to #133, were created for the adopted rows and the new requests.
+
+Owner notes:
+
+- Ships will later be modular or PCG: the player designs hull and internal components that determine mass, speed, maneuverability and power, and a reactor core feeds the equipment (rows 11, 46, 47, 48, 73).
+- PCG and modular generation always comes with an option for hand-authored ships and stations for story art (rows 73, 74).
+- Shields (row 28) may never ship, or come late as a research unlock.
+- Persistent ship wrecks and salvage (#122, new).
+- Target ship subsystems and hardpoints when visible or known (#125, new).
+- A smoke-bomb decoy replaces fireworks (#132, new).
+- A player ship designer with yard research that rolls good or poor hulls, based on LT's research system (#133, new).
+- Tunables as Data Assets with admin in-game tuning (#131).
+- Rows 86, 95, 99 and the deferred rows 13 and 14 are added to #60; row 61 is folded into #70.
 
 ---
 
 ## F. Proposed ticket breakdown (dependency order)
+
+The T1 to T7 breakdown below is superseded by the adopted tickets in `Docs/Plans/STATUS.md` where they overlap.
 
 | # | Ticket | Contents | Depends on | Effort |
 |---|---|---|---|---|

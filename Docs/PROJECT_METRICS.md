@@ -10,24 +10,24 @@ Last updated: 2026-12-09. Tracking since 2026-09-27 (16 sessions).
 
 | Metric | Value |
 |---|---|
-| Work time (wall-clock, agent running; parallel agents do not add up) | 223.7 h |
-| Human answer time (waiting on the user's replies) | 15.8 h |
-| Agent time (sum of every subagent's run time; parallel agents add up) | 911.6 h |
-| Tokens, all | 11,983.8M |
-| of which new input / cache writes / cache reads / output | 0.1M / 309.4M / 11,626.6M / 47.7M |
-| Notional API price (list rates, see Method) | $4,659 |
-| Subagents dispatched | 857 |
+| Work time (wall-clock, agent running; parallel agents do not add up) | 224.0 h |
+| Human answer time (waiting on the user's replies) | 16.0 h |
+| Agent time (sum of every subagent's run time; parallel agents add up) | 911.8 h |
+| Tokens, all | 12,000.7M |
+| of which new input / cache writes / cache reads / output | 0.1M / 310.8M / 11,641.9M / 47.8M |
+| Notional API price (list rates, see Method) | $4,668 |
+| Subagents dispatched | 860 |
 
 ## By model
 
 | Model | New input | Cache writes | Cache reads | Output | Notional price |
 |---|---:|---:|---:|---:|---:|
 | claude-opus-5-5 | 0.1M | 235.1M | 9,811.1M | 41.3M | $3,964 |
-| claude-sonnet-5-5 | 0.0M | 58.8M | 1,011.2M | 4.3M | $453 |
+| claude-sonnet-5-5 | 0.0M | 60.2M | 1,026.5M | 4.5M | $463 |
 | claude-sonnet-5 | 0.0M | 15.3M | 803.4M | 2.1M | $241 |
 | claude-fable-5-2 | 0.0M | 0.1M | 0.3M | 0.0M | $1.31 |
 | claude-haiku-5-5 | 0.0M | 0.2M | 0.6M | 0.0M | $0.03 |
-| **Total** | 0.1M | 309.4M | 11,626.6M | 47.7M | **$4,659** |
+| **Total** | 0.1M | 310.8M | 11,641.9M | 47.8M | **$4,668** |
 
 ## Subagents by type, model and effort
 
@@ -38,16 +38,16 @@ Effort is the level the agent's messages actually ran at (`default` = none recor
 | general-purpose | claude-opus-5-5 | high | 361 | 6,421.4M | 393.5 h | $2,491 |
 | general-purpose | claude-opus-5-5 | medium | 217 | 1,983.9M | 437.2 h | $777 |
 | general-purpose | claude-opus-5-5 | xhigh | 106 | 1,563.0M | 52.9 h | $652 |
-| general-purpose | claude-sonnet-5-5 | medium | 129 | 242.6M | 15.3 h | $100 |
+| general-purpose | claude-sonnet-5-5 | medium | 130 | 243.3M | 15.4 h | $101 |
 | claude | claude-opus-5-5 | medium | 5 | 119.3M | 9.4 h | $43.48 |
 | general-purpose | claude-sonnet-5 | high | 9 | 40.0M | 1.8 h | $13.20 |
 | Explore | claude-sonnet-5-5 | xhigh | 2 | 43.8M | 0.4 h | $12.08 |
-| general-purpose | claude-sonnet-5-5 | high | 4 | 34.3M | 0.6 h | $9.41 |
+| general-purpose | claude-sonnet-5-5 | high | 6 | 40.0M | 0.7 h | $11.96 |
 | general-purpose | claude-sonnet-5-5 | low | 20 | 10.4M | 0.4 h | $5.99 |
 | Explore | claude-sonnet-5-5 | medium | 1 | 0.2M | 0.0 h | $0.14 |
 | general-purpose | claude-haiku-5-5 | low | 2 | 0.7M | 0.0 h | $0.02 |
 | general-purpose | claude-haiku-5-5 | medium | 1 | 0.0M | 0.0 h | $0.01 |
-| **Total** | | | **857** | **10,459.7M** | **911.6 h** | **$4,104** |
+| **Total** | | | **860** | **10,466.1M** | **911.8 h** | **$4,107** |
 
 ## Main contexts by model and effort
 
@@ -57,9 +57,9 @@ The interactive sessions (not counted as agents).
 |---|---|---:|---:|
 | claude-sonnet-5-5 | medium | 661.8M | $293 |
 | claude-sonnet-5 | high | 780.8M | $227 |
-| claude-sonnet-5-5 | xhigh | 81.2M | $32.38 |
+| claude-sonnet-5-5 | xhigh | 91.7M | $38.69 |
 | claude-fable-5-2 | medium | 0.3M | $1.31 |
-| **Total** | | **1,524.1M** | **$554** |
+| **Total** | | **1,534.6M** | **$561** |
 
 ## Method and caveats
 
