@@ -2,12 +2,11 @@
 
 # SDD 53: Lane network
 
-**Issue:** #53 (listed as To do in [`Plans/STATUS.md`](../Plans/STATUS.md), row 3b5d; no GitHub issue checked or
-created for this draft). Plan: [`Plans/53-lane-network-plan.md`](../Plans/53-lane-network-plan.md). Test-first
+**Issue:** [#53](https://github.com/DieSlower/SOLTest/issues/53) (closed). Plan: [`Plans/53-lane-network-plan.md`](../Plans/53-lane-network-plan.md). Test-first
 contract: [`Plans/53-lane-network-contract.md`](../Plans/53-lane-network-contract.md). Builds on SDD 11 (NPC rails and
 tiers), SDD 38 (lane lines), SDD 49 (guidance tunnel), SDD 50 (lane traffic, AUTO lane rules) and SDD 52 (tunnel far
 field, D15: the vertex budget and active-tunnel cap were left interim for this ticket).
-**Status: BUILT (53a-53f done 2026-11-26, pending the whole-ticket review and commit), amended 2026-11-24 with the user's answers to Q1-Q30** (section 16) **and 2026-11-25 with the
+**Status: BUILT (53a-53f done 2026-11-26, committed in `e6e34ee`, issue closed), amended 2026-11-24 with the user's answers to Q1-Q30** (section 16) **and 2026-11-25 with the
 user's answers to O1-O10** (section 17) **and 2026-11-25 with the user's answers to the 53c2 decisions P1-P6**
 (section 18). **The population tier values (O6), the partner hysteresis values (O3) and the
 Sun-safety override UI (O4) were confirmed by the user on 2026-11-25**. The Moon relays island links **through Earth

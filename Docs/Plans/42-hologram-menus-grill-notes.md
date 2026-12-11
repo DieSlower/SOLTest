@@ -1,7 +1,7 @@
 <!-- SOLTest / Copyright © 2026 Acid Rain Studios LLC -->
 # #42 hologram menus and #46 solid menus: grill-me notes (paused)
 
-Status: grill paused. #42 was split on 2026-11-03: #42 keeps the hologram in-flight menus, the new #46 takes the full-screen menus. The agent texture/material tools (MaterialCraft, TextureCraft, PhotoCraft, VectorCraft) are now available and were used to make the #46 style samples.
+Status: superseded. The grill finished on 2026-11-03/04: see SDD 42 (D1-D21) and SDD 46 (D1-D17). Kept as a record (was: grill paused). #42 was split on 2026-11-03: #42 keeps the hologram in-flight menus, the new #46 takes the full-screen menus. The agent texture/material tools (MaterialCraft, TextureCraft, PhotoCraft, VectorCraft) are now available and were used to make the #46 style samples.
 
 ## Decided
 
@@ -25,7 +25,7 @@ Status: grill paused. #42 was split on 2026-11-03: #42 keeps the hologram in-fli
   - Research: "Round 2: shapes and effects" in `Docs/Research/SOLID_MENU_STYLE_REFERENCES.md`.
   - The round 2 boards use dim text #A4AFB8 (5.15:1 on the panel) instead of round 1's #8E9AA4 (4.0:1). Adopting it is part of the shape pick below.
 
-## Still open (do not decide without the user)
+## Was still open at the pause (all answered since, see SDD 42 and SDD 46)
 
 ### #46 solid menus
 

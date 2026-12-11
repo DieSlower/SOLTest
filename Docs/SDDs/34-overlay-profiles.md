@@ -5,7 +5,7 @@
 Issue #34. Depends on SDD 22 (overlay table, Overlay Menu, `FOverlayPrefs` built for 5 profiles, key chords) and
 SDD 43 (space dust, currently a per-profile `SpaceDust` row). Plan:
 [`Docs/Plans/34-overlay-profiles-plan.md`](../Plans/34-overlay-profiles-plan.md).
-Status: **all questions answered by the user (2026-11-03, section 2, D9-D19). Ready to build.**
+Status: **done (2026-11-03, `d04310e`, #34 closed). All questions answered by the user (section 2, D9-D19).**
 
 ## 1. Goal
 

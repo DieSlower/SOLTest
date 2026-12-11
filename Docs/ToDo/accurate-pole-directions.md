@@ -2,6 +2,8 @@
 
 # Accurate per-body pole directions and precession
 
+**Graduated 2026-12-09 to ticket #128** (issue #24 decision, catalogue row 117). This file is deleted when #128's SDD is written.
+
 Deferred during the Part 3.5 (#12) planet-axial-rotation grill: that ticket gives each
 body a real axial tilt *magnitude* (e.g. Earth 23.44°, Uranus 97.77°) but tilts every
 body's pole within the same fixed reference plane, rather than each body's real

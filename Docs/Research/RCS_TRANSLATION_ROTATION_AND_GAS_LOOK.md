@@ -2,6 +2,8 @@
 
 # RCS: one thruster set for translation and rotation, and how a gas puff should look
 
+Snapshot: written for ticket #55 and last changed 2026-11-30; statements about SOLTest's state are a point-in-time view, the built design is in SDD 55.
+
 Research for ticket #55 (thruster gas bursts). Web search was thin on primary sources (see section 4), so claims are marked
 **[sourced]** or **[general knowledge]**. Conventions: X nose, Y right, Z top; "gas dir" is the exhaust direction, the force
 on the ship is the opposite.

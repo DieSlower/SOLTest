@@ -2,7 +2,7 @@
 
 # Plan 41: Project metrics tracking
 
-Design: [SDD 41](../SDDs/41-project-metrics-tracking.md).
+Design: [SDD 41](../SDDs/41-project-metrics-tracking.md). Status: done (2026-11-01, commits `3f7ebea` and `7b88843`), ticket #41 closed 2026-12-11.
 
 | Step | What | State |
 |---|---|---|

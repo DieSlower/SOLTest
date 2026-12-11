@@ -2,6 +2,8 @@
 
 # Adaptive tessellation for the Sun and planets
 
+**Graduated 2026-12-09 to ticket #130** (issue #24 decision, catalogue row 117). This file is deleted when #130's SDD is written.
+
 Requested by the user: as the player gets close, the Sun and planets should become more finely
 tessellated so they always look like a perfectly round surface. Today, flying low, sharp polygon
 edges are sometimes visible, mostly on the silhouette (limb).

@@ -15,7 +15,7 @@ follow-up features** that haven't been built yet.
 ## Naming
 
 `<short-content-slug>.md` — no issue number, since these are pre-ticket. Example:
-`supercruise-travel.md`.
+`surface-landing.md`.
 
 ## Lifecycle
 
@@ -31,25 +31,33 @@ archive.
 
 ## Items
 
-- [`supercruise-travel.md`](supercruise-travel.md) — optional long-travel, very-high-speed
-  flight regime (Elite-style supercruise) layered on top of the jump map.
 - [`planetary-perturbations.md`](planetary-perturbations.md) — optional gravitational
-  perturbations or N-body integration for bodies, beyond pure Keplerian orbits.
+  perturbations or N-body integration for bodies, beyond pure Keplerian orbits (graduated to #129).
 - [`surface-landing.md`](surface-landing.md) — manual and auto (from-orbit) ship
   landing, building on Part 3's surface-lock.
 - [`accurate-pole-directions.md`](accurate-pole-directions.md) — real per-body axial
-  pole directions and precession, deferred from Part 3.5's simplified fixed-plane tilt.
+  pole directions and precession, deferred from Part 3.5's simplified fixed-plane tilt (graduated to #128).
 - [`star-diffraction-spikes.md`](star-diffraction-spikes.md) — the camera-lens
-  cross/starburst flare on bright stars, deferred from Part 4's star field.
+  cross/starburst flare on bright stars, deferred from Part 4's star field (graduated to #127).
 - [`asteroid-ring-collision.md`](asteroid-ring-collision.md) — real collision against
-  asteroid-belt and ring-particle bodies, deferred from Part 5.
+  asteroid-belt and ring-particle bodies, deferred from Part 5 (graduated to #62).
 - [`ship-tech-upgrades.md`](ship-tech-upgrades.md) — upgradeable pilot G tolerance and
   ship thrust (equipment), deferred from issue #18.
 - [`damage-and-death.md`](damage-and-death.md) — hull damage, pilot injury and death
-  (prolonged G drain, impacts), deferred from issue #18.
+  (prolonged G drain, impacts), deferred from issue #18 (graduated to #63).
 - [`vr-performance-gate.md`](vr-performance-gate.md) — perf smoke at the VR-equivalent
   resolution to keep VR-capable frame rates without a headset.
 - [`map-overlays-shape-renderer.md`](map-overlays-shape-renderer.md) — the map's route, waypoint, pick and grid
   overlays on the HUD glow-shape renderer, so the Help glossary can draw them (issue #33, D39).
 - [`centred-gui-layout.md`](centred-gui-layout.md) — anchor every GUI to a centred 16:9 layout area so super-wide
   screens keep empty sides (the proportional-to-height scale itself was done in #56 part 56g-2a).
+- [`adaptive-body-tessellation.md`](adaptive-body-tessellation.md) — finer Sun and planet meshes as the player gets
+  close, so the silhouette stays round (graduated to #130).
+- [`cockpit-3d-screens.md`](cockpit-3d-screens.md) — the flight HUD on 3D hologram screens inside the cockpit when the
+  camera is zoomed in on the ship (widened into #60).
+- [`minor-body-targeting.md`](minor-body-targeting.md) — target asteroid-belt and ring-rock bodies, with their orbit
+  line (graduated to #123).
+- [`predicted-path.md`](predicted-path.md) — a line predicting the ship's path under the bodies' gravity (needs a new
+  key, P now toggles the route overlay).
+- [`sun-glow-and-flare.md`](sun-glow-and-flare.md) — a larger Sun glow and lens flare so the Sun reads as the dominant
+  light (graduated to #124).

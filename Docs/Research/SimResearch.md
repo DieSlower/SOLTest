@@ -1,6 +1,8 @@
 <!-- SOLTest / Copyright © 2026 Acid Rain Studios LLC -->
 # Limit Theory: Feature Inventory, Video Catalogue and Code-Base Provenance Audit
 
+Snapshot: compiled by 2026-10-14 (last changed that day); the "which code base contains it" columns and the build checklist are a point-in-time state, not SOLTest's current status.
+
 Research on **Limit Theory (LT)**, the cancelled procedural space simulation by Josh Parnell (Procedural Reality). It merges four evidence streams into one reference:
 
 1. The 20 monthly development-update videos (Jan 2013 to Nov 2014) and the official prototype tutorial.

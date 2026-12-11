@@ -2,6 +2,8 @@
 
 # Sun glow and flare
 
+**Graduated 2026-12-09 to ticket #124** (issue #24 decision, catalogue row 116). This file is deleted when #124's SDD is written.
+
 Requested by the user while reviewing issue #13 (star field quality): the Sun reads as too small on
 screen, and its glow / lens flare should be enlarged so it feels like the dominant light source.
 

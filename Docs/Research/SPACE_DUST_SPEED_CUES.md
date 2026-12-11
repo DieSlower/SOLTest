@@ -2,6 +2,8 @@
 
 # Space dust: speed-cue particles
 
+Snapshot: written for ticket #43 and last changed 2026-11-03; web findings and any SOLTest status are a point-in-time view, the built design is in SDD 43.
+
 Research for the "Space dust: speed-cue particles" ticket. Goal: tiny particles stream past the ship so the player feels motion. The apparent speed only says "we are moving" (compressed, saturating, not the true speed), and a ship that is stopped relative to its reference frame shows no particles.
 
 ## How other games do it (what could be verified)

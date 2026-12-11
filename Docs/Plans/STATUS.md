@@ -3,7 +3,7 @@
 # Project status: tickets and remaining work
 
 Living document. **Update it whenever a ticket is added, started, finished or re-scoped** (rule in `CLAUDE.md`).
-Last updated: 2026-12-09.
+Last updated: 2026-12-11.
 
 Sizes are rough: S = a day of agent work or less, M = a few sessions, L = a large multi-session feature.
 
@@ -49,8 +49,9 @@ Sizes are rough: S = a day of agent work or less, M = a few sessions, L = a larg
 | #50 | Lane traffic flow (2026-11-18): closed-form keep-right rails (outbound right, inbound left, U-turn outside each end ring) with a hi/lo GPU and CPU mirror, a speed profile of flip-and-burn along the lane at 1.65 G (50-100 % effort capped at 300 km/s, 20 km/s at the wall, 25 % halo traffic outside it), a HUD traffic merge readout in the tunnel label (traffic speed here, TOO FAST / TOO SLOW / MATCHED), AUTO lane rules (merge and hold the traffic speed, mid-lane stop), the "War power move" (a per-command entry of the round command menu, straight path at maximum thrust ignoring lane rules, nothing saved), the hull flip as a real rigid pitch over each ship's own top (side per NPC index, attitude held through the brake and U-turn, flip window sized for end-of-ship G, not yet fed a ship length), and tunnel guide thinning (every 6th ring kept, dots and chevrons at each kept ring and halfway). Parts 50a-50f; suite 2027 / 0; `-SOLSmokeNpcTraffic` 19 / 19, `-SOLSmokeLaneMerge` 15 / 15, `-SOLSmokeAutoLanes` 13 / 13 at 1280x720; profiling gates held (1080p points draw worst +0.071 ms GPU, NPC update -0.04 to -0.06 ms CPU before the roll change, +0.03 to +0.055 ms after, under the +0.10 gate); no schema change (save 13, key layout 10) | 50 |
 | #52 | Lane tunnel far field (2026-11-19): the tunnel is the lane's only look in the flight view, at every distance (the dashed lane lines are map only, far lane ships stay hidden), on a flat ring lattice 12 tunnel radii apart fixed to the lane (the accordion is gone), drawn by a fixed window of 80 ring slots and 51 detail slots per side placed in the vertex shader; rings fade by their on-screen radius in 1080p-reference pixels (solid at 6 px, 10% at 1 px, gone at 0.5 px) and by the gap to the next ring (6 -> 4 px), dots and chevrons need a ring gap of 10 -> 16 px (the user's in-game tuning), end rings on the same curve with a 1 px drawn floor (`M_SOLNpcTunnel` rebuilt once for `NpcTunnelLayout4`); the label strength keeps the old 100 -> 50 lane radii band for the labels and the merge readout; interim vertex budget 100,000 for 8 lanes (12,500 per lane, #53 revisits); gallery reshot plus two far-field shots. Parts 52a-52c; suite 2039 / 0; `-SOLSmokeNpcTunnel` 48 / 48, `-SOLSmokeNpcLanes` 35 / 35, `-SOLSmokeLaneMerge` 15 / 15, `-SOLSmokeNpcTraffic` 19 / 19 at 1280x720 and 1920x1080, `-SOLSmokeAutoLanes` 13 / 13; 1080p (1M NPCs, 8 tunnels): tunnel draw 0.033-0.041 ms GPU (gate 0.15), CPU tunnel + labels on vs off 0.015-0.023 ms (the CPU gate was missed by up to 0.003 ms at 0.02 ms in the T2 views, so the user relaxed it to 0.025 ms on 2026-11-19, D18: passes), the 1M ramp PASS; no schema change (save 13, key layout 10) | 52 |
 | #51 | Thruster plume (2026-11-22, accepted by the user): one-piece ballistic flame on the player ship and on every hull-drawn NPC ship, drawn by a Niagara system plus a GPU strip pool (hybrid), with end caps, a player hull light, glow spheres replaced, thrust sampling from #50's per-ship state and a pixel-size visibility rule; parts 51a-51d and 51e1-51e3, SOLTest.Thruster tests, seam sweep 92 configurations; GPU #51 set +0.039 ms (gate 0.20 ms), CPU: lane view 0.033 ms passes, spawn view 0.054 ms vs the 0.05 ms gate (open, TECH_DEBT). **Gas bursts (part 51g) were NOT built** (only the pure math, constants and shader pieces exist): follow-up is #55 | 51 |
-| #53 | Lane network (2026-11-26, pending the whole-ticket review and commit): a 24-node table (planets, the Moon, 5 dwarf planets, 10 belt asteroids), a daily lane set (partners by current distance with hysteresis, island links through Earth, Sun-closed lanes that finish their trips) with 38 lane columns, ships in blocks of 100 that move with the lanes (per-epoch block moves, time-jump re-share, GPU window and CPU mirror), tunnel classes Off / Reduced / Full with a 24-instance pool and a 3 s open fade, every pixel threshold in 1080p reference pixels scaled by one quality factor, AUTO routing for the player (once-per-order plan over the lane graph, per-hop `Left`, re-plan at each node and epoch, VIA line, ETA, map route polyline), Sun safety on every AUTO order (20-radii danger zone, tangent detour, stop at the zone edge) with the session-only "Toggle Sun Safety" row (`MAX_ACTIONS` 11, `SAVE_VERSION` 13 and key layout 10 unchanged). Parts 53a-53f; suite 2175 / 2175 (one pass with a warning, 53f full run with -Build); smokes: `-SOLSmokeNpcTunnel` 48 / 48 at 1920x1080 (53f), `-SOLSmokeLaneRoute` 12 cases (53e at 1280x720, 1920x1080, 2560x1440, 53f re-ran menus and plan-1x 8 / 8), `-SOLSmokeNpcLanes` 35 / 35, `-SOLSmokeLaneMerge` 15 / 15, `-SOLSmokeNpcTraffic` 19 / 19 at 1280x720, 1920x1080 and 2560x1440 (53d). Gates held: rebuild 1.7-2.1 ms, epoch step 0.0056-0.0077 ms per frame, tunnel CPU on minus off 0.019-0.022 ms (gate 0.025). **Gates missed and reported** (TECH_DEBT): the in-game block move 0.58-0.88 ms per block (gate 0.5, the per-entity Mass re-bucket), a lane opening 34-274 ms and a time-jump re-share about 2 s in one frame, and the flame CPU gate at the spawn view (0.054 ms against 0.05 ms, re-measured in 53f). Open (TECH_DEBT): asteroid-end lane routing, the R20 NPC check, the last plan hop at warp, the fast Sunward entry dip (accepted), the list menu screenshots, the stale `33-help-*.png`, the 53f profile gaps | 53 |
-| #55 | Thruster gas bursts (2026-11-30, implemented, uncommitted at the time of writing, README gallery shots by the coordinator): reverse, lateral and vertical thrust and the start and stop of a turn show short grey-white cold-gas puffs on the player and on hull-drawn NPCs from one shared set of 14 RCS jets (bow pair, fore / aft side jets, 4 tangential roll jets) with per-jet mixing `u = clamp(max(0, f.T) + max(0, r.W), 0, 1)`; look: translucent lit gas with an emissive ambient floor of 0.4 (raised from 0.1 after the look check), no glow at the ports, peak opacity 0.201, life 0.15-0.4 s, about 9 Hz pulse, EMA smoothing tau 0.1 s (the player's puff translation too), hidden above 1x warp, still pulsing in the pause and menus; pixel-based fades scaled by the quality factor (the nozzle glow pop at the hull switch fixed the same way); NPC puffs only inside a pixel-derived Collect burst gate (1 px x the quality factor, a hard cut accepted by the user); developer cvar `sol.ThrusterBursts`. New smoke flags `-SOLSmokeThrusterLook` and `-SOLSmokePlayerThrusterManoeuvre`, the profile gained a battle phase. **Measured (1080p Epic, plumes on minus off, user-approved to accept):** battle combat on 0.148 ms (gate 0.10), spawn combat off 0.134 ms and battle combat off 0.258 ms (gate 0.12) miss, mostly the #51 / #54 per-hull plume set (HEAD alone 0.133 / 0.126 / 0.216 ms; #55 adds about 0.015 / 0 / 0.04-0.07 ms), recorded in TECH_DEBT; spawn combat on is noisy, re-check later. Settings schema unchanged (13). SDD 55, plan 55, contract 55 | 55 |
+| #53 | Lane network (2026-11-26, committed e6e34ee, closed): a 24-node table (planets, the Moon, 5 dwarf planets, 10 belt asteroids), a daily lane set (partners by current distance with hysteresis, island links through Earth, Sun-closed lanes that finish their trips) with 38 lane columns, ships in blocks of 100 that move with the lanes (per-epoch block moves, time-jump re-share, GPU window and CPU mirror), tunnel classes Off / Reduced / Full with a 24-instance pool and a 3 s open fade, every pixel threshold in 1080p reference pixels scaled by one quality factor, AUTO routing for the player (once-per-order plan over the lane graph, per-hop `Left`, re-plan at each node and epoch, VIA line, ETA, map route polyline), Sun safety on every AUTO order (20-radii danger zone, tangent detour, stop at the zone edge) with the session-only "Toggle Sun Safety" row (`MAX_ACTIONS` 11, `SAVE_VERSION` 13 and key layout 10 unchanged). Parts 53a-53f; suite 2175 / 2175 (one pass with a warning, 53f full run with -Build); smokes: `-SOLSmokeNpcTunnel` 48 / 48 at 1920x1080 (53f), `-SOLSmokeLaneRoute` 12 cases (53e at 1280x720, 1920x1080, 2560x1440, 53f re-ran menus and plan-1x 8 / 8), `-SOLSmokeNpcLanes` 35 / 35, `-SOLSmokeLaneMerge` 15 / 15, `-SOLSmokeNpcTraffic` 19 / 19 at 1280x720, 1920x1080 and 2560x1440 (53d). Gates held: rebuild 1.7-2.1 ms, epoch step 0.0056-0.0077 ms per frame, tunnel CPU on minus off 0.019-0.022 ms (gate 0.025). **Gates missed and reported** (TECH_DEBT): the in-game block move 0.58-0.88 ms per block (gate 0.5, the per-entity Mass re-bucket), a lane opening 34-274 ms and a time-jump re-share about 2 s in one frame, and the flame CPU gate at the spawn view (0.054 ms against 0.05 ms, re-measured in 53f). Open (TECH_DEBT): asteroid-end lane routing, the R20 NPC check, the last plan hop at warp, the fast Sunward entry dip (accepted), the list menu screenshots, the stale `33-help-*.png`, the 53f profile gaps | 53 |
+| #54 | Hide NPC ships under 1 px (2026-11-27, committed 7417002, closed; the 1 px visibility rule on the bounding-sphere diameter in 1080p reference px, fixed on every preset: hidden under 1 px, a dot fading in linearly from 1 to 2 px, today's look from 2 px; the 2 px point and 3 px hull floors removed; render tiers by true pixel size, hulls become dots under about 4 px; flames keep their own pixel rule; radar, map markers and selection unchanged). **Implemented**: SDD, plan and test contract (`SDDs/54-hide-subpixel-ships.md`), Q1-Q13 answered; render tiers by pixels (mesh above 16 px, hull above 4 px), dots capped at 4 px, far layer dark in flight, flames follow their own rule on dot ships, Demo rows "Mesh from (px)" / "Hull from (px)", new smoke `-SOLSmokeNpcPixel`; A/B against the #53 tree: all SDD 54 gates pass (points draw 0 ms, spawn-view GPU frame -0.8 ms, hulls drawn -78 %, flame gate 0.0493 / 0.0457 ms vs 0.0516 / 0.0539, 1M ramp equal or faster); no schema change (save 13, key layout 10). README gallery shots 54-* | 54 |
+| #55 | Thruster gas bursts (2026-11-30, committed 9ca1de1, closed 2026-12-01, README gallery shots 55-*): reverse, lateral and vertical thrust and the start and stop of a turn show short grey-white cold-gas puffs on the player and on hull-drawn NPCs from one shared set of 14 RCS jets (bow pair, fore / aft side jets, 4 tangential roll jets) with per-jet mixing `u = clamp(max(0, f.T) + max(0, r.W), 0, 1)`; look: translucent lit gas with an emissive ambient floor of 0.4 (raised from 0.1 after the look check), no glow at the ports, peak opacity 0.201, life 0.15-0.4 s, about 9 Hz pulse, EMA smoothing tau 0.1 s (the player's puff translation too), hidden above 1x warp, still pulsing in the pause and menus; pixel-based fades scaled by the quality factor (the nozzle glow pop at the hull switch fixed the same way); NPC puffs only inside a pixel-derived Collect burst gate (1 px x the quality factor, a hard cut accepted by the user); developer cvar `sol.ThrusterBursts`. New smoke flags `-SOLSmokeThrusterLook` and `-SOLSmokePlayerThrusterManoeuvre`, the profile gained a battle phase. **Measured (1080p Epic, plumes on minus off, user-approved to accept):** battle combat on 0.148 ms (gate 0.10), spawn combat off 0.134 ms and battle combat off 0.258 ms (gate 0.12) miss, mostly the #51 / #54 per-hull plume set (HEAD alone 0.133 / 0.126 / 0.216 ms; #55 adds about 0.015 / 0 / 0.04-0.07 ms), recorded in TECH_DEBT; spawn combat on is noisy, re-check later. Settings schema unchanged (13). SDD 55, plan 55, contract 55 | 55 |
 | #42 | Hologram in-flight menus (2026-11-03 to 2026-11-04): radial menu, Ctrl+O Overlay Menu with profile tabs, F3 speed panel, target/info cards (HUD itself unchanged; full screens are #46); glow-line outline frames on the HUD renderer, faint backdrop tint, open/close draw-in, hover glow and flicker, idle sweep and jitter, open/hover/select cues, a separate hologram-menu effects slider (settings schema 11). Parts 42a-42i (maths and profiling baseline, `HoloMenuEffects` setting, frame kit and menu subsystem, radial, Overlay Menu, speed panel, cards and map list menu, cue assets, final profile within budget, docs and in-game text audit, README shots, review) | 42 |
 | #61 | HUD key menu (2026-12-09, done, parts 61a-61f built; SDD and plan from the user's grill-me D1-D27): the flight key-hint line is replaced by a 24 UI px keyboard icon under the date card (a free-cursor Fire press on it, no new key) that opens a 3 x 8 card of 24 live key bindings with the orbit-lines ON / OFF row (closed every session, nothing saved, save 13 and key layout 10 unchanged); the icon and card take the Fire press with a free cursor (it does not fire), the info card sits 8 UI px under the TARGET card and the target zoom panel gap is back at 16 UI px. Parts: **61a** pure logic `UI/SOLKeyMenu`, the 24-entry table and `SOLTest.KeyMenu`; **61b** click and hover plumbing (bus command, interaction rects with a one-frame freshness stamp, `HandleFire` branch, menu layer text cap 128); **61c** the live HUD (hint line removed, icon and card drawn, info card up to 75, Help glossary row and regenerated guide); **61d** the zoom panel gap back at 16 UI px with every #56 pin; **61e** the `-SOLSmokeKeyMenu` smoke with real Fire presses at 720 / 1080 / 1440 / 2160; **61f** the 24 UI px keyboard glyph (1 outline stroke, 9 key dots, space bar, rounded fill, snapped connector) on two new HUD shape kinds (rounded panel, rounded outline), the hide rule (overlay icons and edge arrows centred under the open key card are hidden), the icon halo scaled to the UI scale, the review fixes, and the close-out (the smoke now 190 asserted checks per run, 47 per size, screenshots at 1280x720 / 1920x1080 / 3840x2160). Open follow-ups are in `TECH_DEBT.md` | 61 |
 | #24 | Limit Theory feature adoption (decisions made 2026-12-09): all 120 catalogue rows in `Research/LT_features_for_SOL.md` section E decided (Adopt, Defer, Reject, Built, N/A, Folded; see E.8), 72 tickets #62 to #133 created for the adopted rows and the new owner requests, listed in the backlog section below | Research/LT_features_for_SOL.md |
@@ -59,7 +60,6 @@ Sizes are rough: S = a day of agent work or less, M = a few sessions, L = a larg
 
 | Order | Issue | What | Size | Depends on |
 |---|---|---|---|---|
-| 3b5c | #54 | Hide NPC ships under 1 px (the 1 px visibility rule on the bounding-sphere diameter in 1080p reference px, fixed on every preset: hidden under 1 px, a dot fading in linearly from 1 to 2 px, today's look from 2 px; the 2 px point and 3 px hull floors removed; render tiers by true pixel size, hulls become dots under about 4 px; flames keep their own pixel rule; radar, map markers and selection unchanged). **Implemented 2026-11-27, awaiting the README gallery shots and the commit**: SDD, plan and test contract (`SDDs/54-hide-subpixel-ships.md`), Q1-Q13 answered; render tiers by pixels (mesh above 16 px, hull above 4 px), dots capped at 4 px, far layer dark in flight, flames follow their own rule on dot ships, Demo rows "Mesh from (px)" / "Hull from (px)", new smoke `-SOLSmokeNpcPixel`; A/B against the #53 tree: all SDD 54 gates pass (points draw 0 ms, spawn-view GPU frame -0.8 ms, hulls drawn -78 %, flame gate 0.0493 / 0.0457 ms vs 0.0516 / 0.0539, 1M ramp equal or faster); no schema change (save 13, key layout 10) | M | #51 |
 | 3b5c2 | #56 | Target zoom overlay (2026-12-02, **in progress, parts 56a-56g-2b built and committed; the zoom panel look (corner glow, hologram look for the picture) is a follow-up part**: contract and zoom math, precision experiment GO, target resolver and drawn-extent clip, two-pass capture, panel material with G vision, smoke; 56f NPC tier, 56g HUD panel and 56g-2a (the HUD scale setting removed, the HUD scale automatic at viewport height / 720, SDD 8 Amendment 4) built and committed; 56g-2b built and committed (the gap returned to 16 under #61, part 61d): the panel moved directly above the radar, right edges aligned, 16 UI px gap (14 until 61d), every edge on a whole pixel, at least 2 UI px clear of the five-line info card; remaining 56h-56n: readouts, quality scaling and refresh, the target ship's thrusters in the panel, smoke checks and the live jitter test, performance gates, the whole-ticket review, docs and close): a square telescope panel directly above the radar, the radar's size, always on while a target is selected (no key, no setting, save 13 and key layout 10 unchanged), a scene capture from the player zoomed so the target's bounding sphere fills it, down to a minimum field of view of 0.00001 deg (user amendment, replaces 6,000,000x), honest occlusion and glare, readouts name / type, distance, zoom (MAX), FOV and time to target while closing; flicker-free design: an eye pass never narrower than 1 deg plus a near pass on the line of sight, with a go / no-go precision experiment (56c); NPC target forced to the mesh tier with a reserved pool slot. SDD, plan and test contract (`SDDs/56-target-zoom-overlay.md`); all open questions resolved 2026-12-02, user-approved (NPC path built now with a smoke-only selection hook, since NPC ships are not selectable until #40) | M | #54 (#40 for player ship targets) |
 
 ## To do (ordered)
@@ -68,7 +68,7 @@ Finished rows move to Done, started rows to In progress.
 
 | Order | Issue | What | Size | Depends on |
 |---|---|---|---|---|
-| 3b6 | #39 | NPC ships vanish at distance (realistic visibility, no pixel or brightness floor) | M | none |
+| 3b6 | #39 | NPC ships vanish at distance, brightness side only (the size floor was done by #54, SDD 54 Q11): distance brightness falloff, 4% brightness floor, lighting; see the TECH_DEBT far-point falloff item | M | none |
 | 3b6b | #57 | Overlay Options menu: open centred on screen, background about 200% darker, draggable (needs grill-me; GitHub issue DieSlower/SOLTest#57) | S-M | none |
 | 3b6e | #60 | UI rework: better hologram placement, cockpit geometry with permanent screens, zoom-dependent UI, cleaner text; research and mockups first, reference images in Docs/Research/UILayouts; absorbs the cockpit 3D screens idea (needs grill-me; GitHub issue DieSlower/SOLTest#60) | L | none |
 | 3b6c | #58 | More dwarf planets and trans-Neptunian bodies: Sedna, Gonggong, Quaoar, Orcus, Ed138 (reported by the owner as a 2026 Rubin discovery, needs research and verification before building; needs grill-me; GitHub issue DieSlower/SOLTest#58) | M | none |
@@ -97,20 +97,20 @@ Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Researc
 |---|---|---|---|
 | #62 | Asteroid and ring-particle collision (row 23) | To do (adopted in #24) | related #6; spatial grid in TECH_DEBT; graduates `ToDo/asteroid-ring-collision.md` |
 | #63 | Player hull damage, destruction and regeneration (row 29) | To do (adopted in #24) | related #7, #11, #62; graduates `ToDo/damage-and-death.md` |
-| #64 | Player shields as a late-game research unlock (row 28) | To do (adopted in #24) | lowest priority; needs the items and research tickets; may never ship |
+| #64 | Player shields as a late-game research unlock (row 28) | To do (adopted in #24) | lowest priority; depends on #63 and ship art (#9); research unlock needs #77; may never ship |
 | #65 | Lead indicator and impact marker for the player (row 30) | To do (adopted in #24) | related #7, #29, #40 |
 | #66 | Multi-target list for the player (row 31) | To do (adopted in #24) | related #40 and the lead marker and turret tickets |
 | #67 | Player turrets aimed at the cursor or locked target with lead (row 25) | To do (adopted in #24) | depends on bolt-versus-target hit logic; reuse the NPC gunship turrets where it fits |
-| #68 | Beam, missile, rail and payload weapons (row 27) | To do (adopted in #24) | each with its own hit model, effect and HUD cue |
-| #70 | Dispositions and friend/foe colours (row 32; row 61 folded in) | To do (adopted in #24) | icons, trackers, radar and cards |
+| #68 | Beam, missile, rail and payload weapons (row 27) | To do (adopted in #24) | depends on #40, #63, #82; each with its own hit model, effect and HUD cue |
+| #70 | Dispositions and friend/foe colours (row 32; row 61 folded in) | To do (adopted in #24) | depends on #40, #63 and a minimal faction model (#94); icons, trackers, radar and cards |
 | #125 | Target ship subsystems and hardpoints when visible or known (new owner request) | To do (adopted in #24) | depends on #40, sockets, item model, hull damage, scanner |
-| #132 | Glowing smoke-bomb decoy that masks a ship temporarily (from row 35, replaces fireworks) | To do (adopted in #24) | grill decides item, cloud look (pixel-sized, capped) and what masking means |
+| #132 | Glowing smoke-bomb decoy that masks a ship temporarily (from row 35, replaces fireworks) | To do (adopted in #24) | depends on #82, #83, #40; grill decides item, cloud look (pixel-sized, capped) and what masking means |
 
 **Flight and autopilot**
 
 | Issue | What | Status | Depends on / note |
 |---|---|---|---|
-| #69 | Autopilot Attack, Wait and Dock/Undock actions (row 16) | To do (adopted in #24) | Move To, Follow, Chase Down, Jump To and routes already exist (#18, #20, #22, #32, #50, #53); Dock needs #88/#89 |
+| #69 | Autopilot Attack, Wait and Dock/Undock actions (row 16) | To do (adopted in #24) | Attack needs #40; Move To, Follow, Chase Down, Jump To and routes already exist (#18, #20, #22, #32, #50, #53); Dock needs #88/#89 |
 | #71 | Power distribution and overcharge (row 11) | To do (adopted in #24) | depends on the item model and the reactor (#72) |
 | #72 | Reactor core and power generator objects (row 48) | To do (adopted in #24) | depends on the item model and hardpoints (#82, #83) |
 
@@ -123,7 +123,7 @@ Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Researc
 | #81 | Ship mass that changes with cargo (row 12) | To do (adopted in #24) | depends on cargo (#80) and #82; related #18 |
 | #82 | Item model: commodities, ore, equipment and ship component types (row 46) | To do (adopted in #24) | foundation for most of this backlog |
 | #83 | Sockets and hardpoints for plugging items in (row 47) | To do (adopted in #24) | depends on #82 |
-| #84 | Data items: damaged and destroyed data (row 53) | To do (adopted in #24) | belongs with missions (#95) |
+| #84 | Data items: damaged and destroyed data (row 53) | To do (adopted in #24) | depends on #82, #80; belongs with missions (#95) |
 | #108 | Procedural and modular ships with a hand-authored option (row 73) | To do (adopted in #24) | related #82, #83, #109 |
 | #133 | Player ship designer and shipyard research of hulls (new owner request) | To do (adopted in #24) | depends on #82, #83, #72, stations, blueprints and research (#77), #108, #121 |
 
@@ -131,8 +131,8 @@ Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Researc
 
 | Issue | What | Status | Depends on / note |
 |---|---|---|---|
-| #73 | Market order books with EMA price history (row 38) | To do (adopted in #24) | money supply must stay accounted for |
-| #74 | Economy aggregation: factories, markets, traders, yields and jobs (row 40) | To do (adopted in #24) | XL, plan as several parts |
+| #73 | Market order books with EMA price history (row 38) | To do (adopted in #24) | depends on credits (#79), cargo (#80), stations (#88); money supply must stay accounted for |
+| #74 | Economy aggregation: factories, markets, traders, yields and jobs (row 40) | To do (adopted in #24) | depends on #82, #80, #79, #88, #73, #75; XL, plan as several parts |
 | #75 | Factories and production recipes (row 41) | To do (adopted in #24) | depends on #80, #82, #88 |
 | #76 | Transport, buy and sell jobs (row 43) | To do (adopted in #24) | depends on cargo, credits, stations, markets, #74 |
 | #77 | Blueprints, Tech Lab research, mint and assembly chips (row 49) | To do (adopted in #24) | depends on #82 and stations; related #133 |
@@ -146,7 +146,7 @@ Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Researc
 |---|---|---|---|
 | #88 | Stations: procedural stations with markets and docking (row 51) | To do (adopted in #24) | needs a dynamic object store; art via #9 or procedural (#109) |
 | #89 | Docking: dock range, prompt and reparent to station (row 20) | To do (adopted in #24) | depends on #88 |
-| #90 | Colonies: types, governors and spawned ships (row 52) | To do (adopted in #24) | ship population is a fixed budget by design |
+| #90 | Colonies: types, governors and spawned ships (row 52) | To do (adopted in #24) | depends on stations (#88) and factions (#94); ship population is a fixed budget by design |
 | #109 | Procedural stations with a hand-authored option (row 74) | To do (adopted in #24) | depends on #88, #82, #83 |
 | #106 | Zones: SDF-shaped asteroid, ice and gas fields (row 71) | To do (adopted in #24) | related mining and #107 |
 | #107 | Procedural asteroids with LOD and ice variants (row 72) | To do (adopted in #24) | related #6, #9 |
@@ -158,17 +158,17 @@ Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Researc
 | #85 | Mining: asteroid yield, mining beam, transfer unit and mining jobs (row 42) | To do (adopted in #24) | depends on minor-body targeting (#123) |
 | #86 | Drone bay and prospecting drones (row 44) | To do (adopted in #24) | depends on mining (#85), scanner (#87), sockets and item model |
 | #87 | Scanner: spectrum, signatures and mini-scanner (row 45) | To do (adopted in #24) | related #85, #86, #114 |
-| #123 | Minor-body targeting: target asteroids and small bodies (row 114) | To do (adopted in #24) | graduates `ToDo/minor-body-targeting.md`; prerequisite for #85 |
+| #123 | Minor-body targeting: target asteroids and small bodies (row 114) | To do (adopted in #24) | graduates `ToDo/minor-body-targeting.md`; prerequisite for #85, #87 and #62; shares the minor-body registry and spatial partition |
 
 **AI and factions**
 
 | Issue | What | Status | Depends on / note |
 |---|---|---|---|
 | #91 | Action and task stack per entity (row 54) | To do (adopted in #24) | related #11, #20 |
-| #92 | AI Think: pick the best job from sampled opportunities (row 55) | To do (adopted in #24) | depends on markets, mining sites, transport routes |
-| #93 | Abstract far-field simulation and task LOD (row 56) | To do (adopted in #24) | builds on the #11 tiers |
+| #92 | AI Think: pick the best job from sampled opportunities (row 55) | To do (adopted in #24) | depends on markets, mining sites, transport routes and the action stack (#91) |
+| #93 | Abstract far-field simulation and task LOD (row 56) | To do (adopted in #24) | builds on the #11 tiers; depends on #74 and #91 |
 | #94 | Factions as Players: AI or human owner with assets (row 60) | To do (adopted in #24) | depends on #82 and credits (#79) |
-| #95 | Missions and mission board (row 63) | To do (adopted in #24) | uses the greyed Communications rows; data items (#84) can serve as proof |
+| #95 | Missions and mission board (row 63) | To do (adopted in #24) | depends on #88, #79, #94, #40, #97; uses the greyed Communications rows; data items (#84) can serve as proof |
 | #97 | Patrol and pirate tasks for NPC ships (row 57) | To do (adopted in #24) | depends on #91, #92 and factions |
 | #98 | Spawn task: colonies spawn ships within the population budget (row 58) | To do (adopted in #24) | depends on #90 |
 | #99 | Personality traits for AI owners (row 59) | To do (adopted in #24) | depends on #92 |
@@ -183,14 +183,14 @@ Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Researc
 | Issue | What | Status | Depends on / note |
 |---|---|---|---|
 | #121 | Gameplay save: persist the player, owned objects and the world state (row 112) | To do (adopted in #24) | first gameplay save, schema versioned and migrated; needed by most items above |
-| #122 | Persistent ship wrecks and salvage (new owner request) | To do (adopted in #24) | bounded wreck population, pixel-based LOD, far wrecks aggregated; needs #121 |
+| #122 | Persistent ship wrecks and salvage (new owner request) | To do (adopted in #24) | bounded wreck population, pixel-based LOD, far wrecks aggregated; needs #121; also needs #63, #82, #80, #88, #91 |
 
 **UI**
 
 | Issue | What | Status | Depends on / note |
 |---|---|---|---|
 | #115 | Object info window with tabs (row 91) | To do (adopted in #24) | related rows 101, 103; layout with #60 |
-| #116 | Command (RTS) panel: select, groups and orders (row 92) | To do (adopted in #24) | extends the jump map pick gesture (#20) |
+| #116 | Command (RTS) panel: select, groups and orders (row 92) | To do (adopted in #24) | extends the jump map pick gesture (#20); needs #40, owned fleets (#94, #100) and #91 |
 | #117 | Market UI with transaction slider (row 100) | To do (adopted in #24) | depends on markets, credits, stations, docking; layout with #60 |
 | #118 | Assets list and cargo screen (row 101) | To do (adopted in #24) | depends on #82, #80, factions, #121; layout with #60 |
 | #119 | Dev panel with an entity inspector for the Mass AI (row 107) | To do (adopted in #24) | related #11 |
@@ -215,26 +215,26 @@ Tickets #62 to #133, created 2026-12-09 from the catalogue decisions in `Researc
 
 ## Not yet ticketed (`Docs/ToDo/`)
 
-Picked up as tickets when scheduled; each needs grill-me first. Eight files graduated to tickets in the #24 pass and are not listed here (see the backlog section below).
+Picked up as tickets when scheduled; each needs grill-me first. Eight files graduated to tickets in the #24 pass and are not listed here (see the backlog section above).
 
 - `ship-tech-upgrades.md`: G tolerance, thrust and other upgrades
 - `predicted-path.md`: ballistic path under gravity (P key now toggles the route overlay)
-- `cockpit-3d-screens.md`: HUD on in-world cockpit screens
+- `cockpit-3d-screens.md`: HUD on in-world cockpit screens (absorbed by #60, deleted when #60's SDD is written)
 - `map-overlays-shape-renderer.md`: the map's route, waypoint, pick and grid overlays on the HUD glow-shape renderer (issue #33, D39)
 - `vr-performance-gate.md`: perf smoke at the Varjo XR-4 resolution, one eye 3840x3744 and two eyes 7680x3744, 90 Hz / 11.1 ms (p99 <= 10 / 9.5 ms), see `Docs/Research/VR_PERFORMANCE_TARGETS.md`
-- `centred-gui-layout.md`: every GUI anchored to a centred 16:9 rect so super-wide screens keep empty sides (scale = height / 720 already done in 56g-2a, anchoring not done)
-- `supercruise-travel.md`, `surface-landing.md`
+- `centred-gui-layout.md`: every GUI anchored to a centred 16:9 rect so super-wide screens keep empty sides (scale = height / 720 already done in 56g-2a, anchoring not done; folded into #60, catalogue row 99)
+- `surface-landing.md`
 
 ## Known follow-ups and checks (not tickets)
 
 - Hands-on PIE checks the user needs to do: Left Shift vs Shift+M chord in Auto, shimmer gone in the map, free-cursor
   behaviour, map-close key repeat.
 - Failing or unverified smokes: `-SOLMenuSmoke=all` 47/50 (stale cursor expectations after #31 and "Thrust flies the ship" at Mars, see TECH_DEBT), `-SOLSmokeJump` 13/14
-  (arrives at Deimos not Mars).
-- Tech debt list: `Docs/TECH_DEBT.md` (M2 Mid-to-Far pop, packaged 1M run, render-thread stalls,
-  orbit-line memory, and others).
+  (arrives at Deimos not Mars). The menu smoke gives 44/50 when the game window lacks focus. `-SOLSmokeSolidMenu`: `w-help-scroll` is stale (two text-only rows follow the last view row) and three real-cursor checks need the window active (see TECH_DEBT).
+- Tech debt list: `Docs/TECH_DEBT.md` (NPC worst-case frame time at 1M, frame spikes and render-thread stalls,
+  orbit-line GPU memory, string-path assets not cooked, per-hull plume CPU cost, lane block-move cost, and others).
 
 ## How much is left
 
-About 12 tickets (#54, #56, #39, #40, #35, #44, #45, #47, #23, #27, #26) before the two large roadmap items (#10, #9),
+About 14 tickets (#56 in progress, then #39, #57, #60, #58, #59, #40, #35, #44, #45, #47, #23, #27, #26) before the two large roadmap items (#10, #9),
 plus the #24 backlog (#62 to #133, unordered). The ToDo list above is the backlog beyond that.

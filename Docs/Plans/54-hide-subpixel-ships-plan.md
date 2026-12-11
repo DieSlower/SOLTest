@@ -2,11 +2,11 @@
 
 # Plan 54: Hide NPC ships whose true size is under 1 pixel
 
-**Issue:** [#54](https://github.com/DieSlower/SOLTest/issues/54) (In progress in [`STATUS.md`](STATUS.md), row 3b5c).
+**Issue:** [#54](https://github.com/DieSlower/SOLTest/issues/54) (Done in [`STATUS.md`](STATUS.md)).
 SDD: [`SDDs/54-hide-subpixel-ships.md`](../SDDs/54-hide-subpixel-ships.md). Test-first contract:
 [`54-hide-subpixel-ships-contract.md`](54-hide-subpixel-ships-contract.md). Companion: #56 (target zoom overlay, its
 own ticket and grill-me).
-Status: **IMPLEMENTED 2026-11-27 (54a-54g docs done); awaiting the README gallery shots, the whole-ticket review follow-ups and the commit.** (Gate history: APPROVED 2026-11-27 after the user answered SDD 54 Q1-Q13.)
+Status: **IMPLEMENTED and committed 2026-11-27 (`7417002`; 54a-54g docs done, #54 closed).** (Gate history: APPROVED 2026-11-27 after the user answered SDD 54 Q1-Q13.)
 Pinned values: `NPC_MESH_MIN_PX` 16, `NPC_HULL_DOT_PX` 4, hysteresis 10% (`RenderHysteresis` 0.1),
 `NPC_HULL_BOUNDING_DIAMETER_M` 34.467, `NPC_POINT_RASTER_MIN_DEVICE_PX` 1, `NPC_SHIP_HIDE_PX` 1,
 `NPC_SHIP_DOT_FULL_PX` 2. The parts that depend on each answer: 54c on Q1, Q2, Q6, Q12; 54d on Q3, Q4, Q5, Q8, Q9;

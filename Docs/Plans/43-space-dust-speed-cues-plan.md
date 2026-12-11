@@ -6,7 +6,9 @@ SDD: [`Docs/SDDs/43-space-dust-speed-cues.md`](../SDDs/43-space-dust-speed-cues.
 tick each step as it lands. Each part is built by its own subagent, with its context kept under ~35%, and is small
 enough to verify without the user.
 
-**Gate: design resolved** (SDD section 10, Q1-Q10 answered). **Sequencing: do not start implementation until issue
+Status: **done 2026-11-03 (`870e4a7`, #43 closed).**
+
+**Gate: design resolved** (SDD section 10, Q1-Q10 answered). **Sequencing (historical, #32 was committed first): do not start implementation until issue
 #32 is committed** (its SAVE_VERSION 8 must be in the repo first; 43c bumps the then-committed value by one).
 
 ## Parts

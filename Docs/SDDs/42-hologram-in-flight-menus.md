@@ -11,7 +11,7 @@ Issue #37 (SDD 37 D10): the readouts inside the four hologram cards (text and li
 slider through a per-shape glow override; the card frames (corner marks, tint, sweep) and every menu keep the menu
 material's `GlowScale` 1 and follow Hologram menu effects only (SDD 21 Amendment 5).
 
-Status: **every question is answered (2026-11-03); implementation in progress.** The grill-me decisions below are
+Status: **done (2026-11-04, parts 42a-42i, #42 closed). Every question was answered (2026-11-03).** The grill-me decisions below are
 resolved. The user approved A1 and A2 (section 9.1) and answered Q1 and Q2 on 2026-11-03 (D7-D10), then Q2b, Q3-Q8,
 Q10 and Q11 the same day (D11-D19), then Q9 (frame shape, D20) and Q12 (cues at strength 0, D21). One item is to be
 confirmed by the user at the hand check: the map list menu takes the same option (c) frame as the Overlay Menu (D20;

@@ -10,8 +10,8 @@ and SDD 50 (D23 guide thinning, the merge readout in the tunnel label, the secti
 No setting, key binding or `UPROPERTY` of a save class changes. If the work shows that one is needed, stop and report.
 Status: **parts 52a (pure math, flat lattice and fades) and 52b (shader, component, lane line, mirror) implemented
 2026-11-18 (committed in `1611c19`), with the 52b review fixes applied (section 12); 52c (the user's in-game tuning
-K1-K3, the vertex budget raise, profile, gallery, docs) done 2026-11-19, uncommitted (section 13); the whole-ticket
-adversarial review is the last step.
+K1-K3, the vertex budget raise, profile, gallery, docs) done 2026-11-19, committed in `b6e0540` (section 13); the whole-ticket
+adversarial review is done; #52 closed.
 Grill-me done (D1-D5), questions Q1-Q14 answered by the user (D6-D19, 2026-11-18). The end-ring floor point is closed:
 the user chose to rebuild `M_SOLNpcTunnel.uasset` with a proper new parameter (D16 amended). The vertex budget is
 interim and revisited in #53 (D15).** The shader is back on the C++ math, so the "HLSL mirrors the C++" rule

@@ -11,11 +11,11 @@ SDD 52 D8 (1080p-reference pixel sizes).
 **Persistence change: none.** `SOL::Settings::SAVE_VERSION` stays 13 and `KEY_BINDING_LAYOUT_VERSION` stays 10. The
 graphics-quality hookup reads the existing `QualityPreset` (Q12); no setting, key binding or `UPROPERTY` of a save class
 changes.
-Status: **SDD drafted 2026-11-20 from the grill-me decisions D1-D10; the user answered Q1-Q26 the same day and Q27-Q33
+Status: **DONE (accepted by the user 2026-11-22, #51 closed, built in parts 51a-51f, last `f020bc6`). SDD drafted 2026-11-20 from the grill-me decisions D1-D10; the user answered Q1-Q26 the same day and Q27-Q33
 on 2026-11-21 (section 11, Resolved decisions). 2026-11-22: the user rejected the cone-plus-ribbon look of 51a-51e;
 section 11.2 (R10, one-piece flame) supersedes the separate cone and ribbon wherever they disagree, and section 11.3
-lists the open questions R10 raises (not decided).** Values marked *start value* are the user's or this document's
-starting points, tuned in game (51f). No code, no assets.
+lists the questions R10 raised (all answered 2026-11-22).** Values marked *start value* are the user's or this document's
+starting points, tuned in game (51f). (The draft had no code and no assets.)
 
 ## 1. Problem
 

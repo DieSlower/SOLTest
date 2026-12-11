@@ -14,9 +14,9 @@ the orders UI, which moves to #20 / #22). It builds on:
 
 Plan of record: [`../Plans/19-flight-modes-and-controls-plan.md`](../Plans/19-flight-modes-and-controls-plan.md).
 
-**Status: draft for review.** Section 2 holds the user's decisions from the `grill-me` session (2026-10-22). Section
-3 is the design within them. Section 5 lists the details that are still open, each with a recommended answer; the
-19a contract and its tests are written against the recommended answers.
+**Status: built (2026-10-26, `db4d135`, issue #19 closed); it began as a draft for review.** Section 2 holds the user's decisions from the `grill-me` session (2026-10-22). Section
+3 is the design within them. Section 5 lists the details that were open, each with a recommended answer; the
+19a contract and its tests were written against the recommended answers (the build used them).
 
 ---
 

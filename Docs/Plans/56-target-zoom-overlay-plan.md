@@ -5,9 +5,8 @@
 **Issue:** [#56](https://github.com/DieSlower/SOLTest/issues/56) (In progress in [`STATUS.md`](STATUS.md)). SDD:
 [`SDDs/56-target-zoom-overlay.md`](../SDDs/56-target-zoom-overlay.md). Test-first contract:
 [`56-target-zoom-overlay-contract.md`](56-target-zoom-overlay-contract.md).
-Status: **drafted 2026-12-02** from the user's D1-D8 (D3a / D4a amended the same day: minimum FOV 0.00001 degrees, FOV
-readout). **All open questions are resolved (SDD 56 section 12, 2026-12-02, user-approved)**: Q1 = NPC path built now with a smoke-only selection hook, Q2 = panel left of the radar bottom-aligned (moved directly above the radar in part 56g-2b, gap 14 then, 16 again since 2026-12-07 under #61), Q16 = the cost gates, Q5 = part 56j in scope, the rest as recommended. **Part 56c is a go / no-go gate: on a fail, STOP and report
-to the user; nothing after it is built.**
+Status: **in progress, parts 56a-56g-2b built and committed (remaining 56h-56n below); drafted 2026-12-02** from the user's D1-D8 (D3a / D4a amended the same day: minimum FOV 0.00001 degrees, FOV
+readout). **All open questions are resolved (SDD 56 section 12, 2026-12-02, user-approved)**: Q1 = NPC path built now with a smoke-only selection hook, Q2 = panel left of the radar bottom-aligned (moved directly above the radar in part 56g-2b, gap 14 then, 16 again since 2026-12-07 under #61), Q16 = the cost gates, Q5 = part 56j in scope, the rest as recommended. **Part 56c was a go / no-go gate and passed (GO, `106c149`).**
 **Persistence: none planned.** `SAVE_VERSION` 13 and `KEY_BINDING_LAYOUT_VERSION` 10 stay (D2: no key, no setting). A
 part that finds it needs a saved value stops and reports; a schema change needs the user's approval.
 

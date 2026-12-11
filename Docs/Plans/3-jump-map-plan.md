@@ -21,7 +21,7 @@
 - [x] **2d — Destination picking UI.** The disc visualization, drag-to-lock XY, Shift-drag-to-lock height, destination marker, X to clear, wired to `SOLMapPicking`. Screen-space pick (Appendix H) resolves 2c-2 finding 3. Scripted input smoke test, screenshots, adversarial review, commit.
 - [x] **2e — Jump execution.** (Built: `Map/SOLWarpCurve` (tested), `Map/SOLJumpSubsystem` (sequence owner, arrival via `SetState` on the new `USOLShipSubsystem::OnShipsStepped`), pawn FOV pulse + camera post-process, HUD radial streaks with the flight HUD hidden, `-SOLSmokeJump` 11/11 PASS with mid-warp and arrival screenshots, 277/277 tests, non-unity build clean; no sound yet (tech debt). Adversarial review done; its six post-review fixes applied (SDD 3, "Part 2e, post-review fixes"): `-SOLSmokeJump` 14/14 PASS with the new lock/target-cleared and arrival-frame effect checks, 277/277 tests, non-unity build clean. Commit pending in the main session.) Enter triggers the warp animation (FX/sound), arrival matched to the destination's reference body's velocity (reuse the anchor/rebase logic from Part 1), origin re-anchored, map closes. Scripted smoke test, adversarial review, commit.
 
-**Part 2 (issue #3) is functionally complete** (2a-2e built and verified), pending the final adversarial review and commit of 2e in the main session.
+**Part 2 (issue #3) is functionally complete** (2a-2e built and verified), pending the final adversarial review and commit of 2e in the main session (2026-10 note, historical: 2a-2e are all done and #3 is closed).
 
 ## Cross-cutting
 

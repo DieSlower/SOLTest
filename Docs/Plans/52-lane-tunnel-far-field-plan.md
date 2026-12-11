@@ -5,7 +5,7 @@
 **Issue:** [#52](https://github.com/DieSlower/SOLTest/issues/52). SDD:
 [`SDDs/52-lane-tunnel-far-field.md`](../SDDs/52-lane-tunnel-far-field.md).
 Status: **52a and 52b implemented (2026-11-18, committed in `1611c19`), 52b review fixes applied, 52c (tuning,
-profile, docs, gallery) done 2026-11-19 (uncommitted); the whole-ticket review is left.** Q1-Q14 answered by the user (SDD 52 D6-D19); the 52a test contract
+profile, docs, gallery) done 2026-11-19 (committed in `b6e0540`); the whole-ticket review is done; #52 closed.** Q1-Q14 answered by the user (SDD 52 D6-D19); the 52a test contract
 is [`52a-tunnel-far-field-contract.md`](52a-tunnel-far-field-contract.md), its tests `SOLTest.Npc.TunnelFarField.*`. The vertex budget (80,000 for 8 lanes) is interim, revisited in #53 (D15).
 **Persistence: none.** `SAVE_VERSION` 13 and `KEY_BINDING_LAYOUT_VERSION` 10 stay; any finding that needs a change is
 stopped and reported.

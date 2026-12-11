@@ -10,7 +10,7 @@ event bus).
 **Persistence change: none planned.** `SOL::Settings::SAVE_VERSION` stays 13 and `KEY_BINDING_LAYOUT_VERSION` stays 10
 (D11). No setting, no key binding, no `UPROPERTY` of a save class changes. If the work shows that one is needed, stop
 and report (section 12).
-Status: **draft (2026-11-13), grill-me done (D1-D12), questions Q1-Q8 answered by the user (2026-11-13, D13-D20),
+Status: **done (2026-11-18, #50 closed). Draft 2026-11-13, grill-me done (D1-D12), questions Q1-Q8 answered by the user (2026-11-13, D13-D20),
 amended for the hull flip before braking (D21, section 14), Q9 answered by the user (2026-11-17, D22); 50a-50d
 built and committed; 50e profiling recorded (section 15); Q11 answered by the user (2026-11-17: the flip swings toward
 each ship's own top, the U-turn attitude kept) and the tunnel guide thinning decided (D23), both built (section 16);

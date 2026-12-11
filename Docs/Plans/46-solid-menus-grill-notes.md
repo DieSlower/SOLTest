@@ -23,6 +23,6 @@ Status: **grill done (2026-11-04); SDD and plan drafted:** [`Docs/SDDs/46-solid-
 - **Layouts:** main menu = left button stack on a hull panel (title on top, version / credits in a small bottom-left recess); Settings = large hull panel with a vertical tab column on the left, content right; Controls / Info / About reuse the Settings shell with read-only content; pause = slide-in side panel on the left over a dimmed, frozen flight view (layout samples `layout-1` to `layout-4`, deleted once recorded).
 - **No schema change:** no new saved settings; input unchanged.
 
-## Still open
+## Was open at this point (answered 2026-11-04, see SDD 46 section 15)
 
 See SDD 46 section 15 (Q1-Q17): which effects setting scales the animations, strength 0 / 2, "frozen" pause vs the running simulation, pause and main-menu page placement, Controls / Info / About and Demo in the shell, Settings tab details, the selected look, the version line, sounds, text / cyan / warning colours, where the hover trace extends, the starting values and the performance budget.

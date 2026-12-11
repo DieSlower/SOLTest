@@ -2,6 +2,8 @@
 
 # Star diffraction spikes
 
+**Graduated 2026-12-09 to ticket #127** (issue #24 decision, catalogue row 115). This file is deleted when #127's SDD is written.
+
 Deferred during the Part 4 (#5) star-field grill: bright stars render as simple
 round/soft sprites for now. CelestialVault's own star material already supports a
 diffraction-spike (cross/starburst) look, which reads as more "photographic" for the

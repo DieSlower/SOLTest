@@ -2,6 +2,8 @@
 
 # Damage and pilot death
 
+**Graduated 2026-12-09 to ticket #63** (issue #24 decision, catalogue row 29). This file is deleted when #63's SDD is written.
+
 Deferred from issue #18 (SDD 18 Amendment 7, user decision H2). The player ship has no damage model and the pilot
 cannot die yet.
 

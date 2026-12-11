@@ -36,12 +36,12 @@ Built (see [Docs/Plans/STATUS.md](Docs/Plans/STATUS.md) for tickets and the road
 - A hologram HUD on a batched glow-shape renderer with a 3D radar, menus, settings, rebindable keys, and in-game Controls / Info / About screens.
 - Hologram in-flight menus (radial, Ctrl+O Overlay Menu, F3 speed panel, map list menu, info / target / speed / date cards) with draw-in and close animations, hover glow, sound cues and their own effects-strength slider.
 - A lane network for the NPC traffic (issues #38, #49-#53): a guidance tunnel along every lane, keep-right traffic with a merge readout and AUTO lane rules, and since #53 a daily lane set over 24 nodes (planets, the Moon, dwarf planets and ten asteroids) that closes lanes near the Sun, with fastest-route AUTO plans over several lanes (VIA line, map route) and Sun safety on every AUTO order.
+- A Chase Down autopilot mode (issue #32) and the player documentation with its Help page (issue #33).
 
 Placeholder or not built yet:
 
 - **Art and audio** are placeholder (engine meshes, generated materials, a few combat sounds, no music): ticket #9.
 - **Procedural terrain and atmospheres** are not built: ticket #10 (surface-lock only holds the ship near a body).
-- **Overlay icons, the Overlay Menu and radial menu** are built (SDD 22) and now hologram-styled (SDD 42); the **Chase Down autopilot mode** and player documentation are queued.
 
 ## How to play
 
@@ -64,7 +64,7 @@ Defaults below; every ship key can be rebound in Settings. The complete list wit
 | | Left click, Shift (height), Enter | Pick a destination, set height, start the jump or route |
 | | Right drag, middle drag, wheel | Orbit, pan, zoom |
 | | Ctrl+right click, Delete, X | Undo a waypoint, clear route, clear pick |
-| Overlays | O / Alt+O / RShift+O / P | Overlays on / off, orbit lines, cycle overlay profiles, route overlay; `-` `=` Home change radar zoom |
+| Overlays | O / Ctrl+O / Alt+O / RShift+O / P | Overlays on / off, Overlay Menu, orbit lines, cycle overlay profiles, route overlay; `-` `=` Home change radar zoom |
 | Targets | T / R / F / X | Select nearest the reticle / next farther / next nearer / clear |
 | | G | Drop a target 200 m ahead |
 | | M | Lock the reference frame to the target |
@@ -86,7 +86,7 @@ Then, with the Unreal Editor closed (a running editor locks the module DLL):
 "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" "<repo>\SOLTest.uproject"
 ```
 
-Or open `SOLTest.sln` / `SOLTest.slnx` in Rider or Visual Studio and run the editor target. Play with PIE or `-game`. There is no packaged build or published release yet. The game starts in the main menu unless another `-SOL*` switch is given (`-SOLNoMenu` skips it); the debug and verification flags are tabled in [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md).
+Or generate the Visual Studio project files (right-click `SOLTest.uproject`, "Generate Visual Studio project files"; the `.sln` / `.slnx` are git-ignored and not in a fresh clone), then open the solution in Rider or Visual Studio and run the SOLTestEditor target. Play with PIE or `-game`. There is no packaged build or published release yet. The game starts in the main menu unless another `-SOL*` switch is given (`-SOLNoMenu` skips it); the debug and verification flags are tabled in [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md).
 
 ## Dependencies
 
@@ -116,8 +116,16 @@ Committed assets in `Content/` mean a fresh clone already runs. The scripts unde
 | `Tools/OrbitLines/create_orbit_line_assets.py` | Orbit line material and parameter collection |
 | `Tools/Map/create_hologram_assets.py` | Map hologram materials |
 | `Tools/Npc/create_npc_assets.py` | NPC point and hull renderer assets |
+| `Tools/Fx/create_thruster_assets.py` | Thruster plume noise texture, materials and Niagara assets |
+| `Tools/SpaceDust/create_space_dust_assets.py` | Space dust material and Niagara system |
 | `Tools/UI/create_hud_shape_material.py` | HUD glow-shape material |
+| `Tools/UI/create_solid_menu_materials.py` | Solid menu hull material and style instances |
+| `Tools/UI/create_target_zoom_panel_material.py` | Target zoom panel composite material |
+| `Tools/UI/import_solid_menu_assets.py` | Solid menu textures and the Rajdhani font |
+| `Tools/UI/import_holo_menu_sounds.py` | The three hologram menu sound cues |
+| `Tools/UI/import_glossary_crops.py` | Map glossary screenshot crops as textures |
 | `Tools/WritePlayerGuide.bat` | `Docs/PLAYER_GUIDE.md` and its Help screenshots (a 1920x1080 game run, editor closed) |
+| `Tools/UpdateMetrics.bat` | `Docs/PROJECT_METRICS.md` and the README Development effort block (from the Claude Code session logs) |
 
 Asset paths are centralised in `Source/SOLTest/SOLConstants.h`.
 
@@ -129,9 +137,9 @@ Tests use the UE Automation Framework (`Source/SOLTest/Tests/`, names `SOLTest.<
 Tools\RunTests.bat [-Filter SOLTest.<Topic>] [-Build] [-List] [-ShowLog] [-Rhi]
 ```
 
-It runs `UnrealEditor-Cmd` headless, prints a summary, and exits 0 (pass), 1 (failures) or 2 (could not run); results are in `Saved/AutomationReports/index.json`. It refuses to run while the editor has the project open. **Known problem:** the headless path currently stalls on the author's machine, so tests are being run from the open editor instead (details in [CLAUDE.md](CLAUDE.md), "Known tech debt").
+It runs `UnrealEditor-Cmd` headless, prints a summary, and exits 0 (all passed), 1 (failures), 2 (could not run) or 3 (the run stalled or timed out and the process it started was killed; limit set by `-TimeoutMinutes`, default 25); results are in `Saved/AutomationReports/index.json`. It refuses to run while the editor has the project open. **Known problem:** the headless path currently stalls on the author's machine, so tests are being run from the open editor instead (the runner has a stall detector and the exit code 3 for it, see `Tools/RunTests.ps1`).
 
-Scripted smoke runs launch the game with `-SOLSmoke*` flags (flight, input, HUD, overlay and profiles, map, map pick, route, jump, menu, level, space dust) and take screenshots; the flags are in [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md).
+Scripted smoke runs launch the game with `-SOLSmoke*` flags (about 50 flags, from flight, input, HUD, overlays, map and routes through NPC lanes and tunnels, thrusters, the hologram and solid menus, the key menu and the target zoom) and take screenshots; the flags are in [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md).
 
 ## Gallery
 
@@ -334,16 +342,16 @@ Measured from the Claude Code session logs by `Tools/Metrics/update_metrics.py`;
 
 | Metric | So far |
 |---|---|
-| Work time (wall-clock) | 224.0 h |
+| Work time (wall-clock) | 224.3 h |
 | Time spent answering questions | 16.1 h |
-| Tokens | 12,025.8M |
-| Notional API price | $4,679 |
-| Subagents dispatched | 863 |
+| Tokens | 12,181.7M |
+| Notional API price | $4,724 |
+| Subagents dispatched | 882 |
 <!-- METRICS:END -->
 
 ## Documentation map
 
-- [CLAUDE.md](CLAUDE.md): workflow rules, build commands and known hands-on checks.
+- [CLAUDE.md](CLAUDE.md): workflow rules, build commands, test and review process.
 - [Docs/PLAYER_GUIDE.md](Docs/PLAYER_GUIDE.md): player guide: every control and HUD element, with the Help page's screenshots (generated).
 - [Docs/TECH_DEBT.md](Docs/TECH_DEBT.md): known tech debt in existing code (imperfections and deferred cleanups).
 - [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md): modules, update order, coordinate frames, command-line flags.

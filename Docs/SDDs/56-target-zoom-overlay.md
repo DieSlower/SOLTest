@@ -8,9 +8,8 @@ findable). Plan: [`Plans/56-target-zoom-overlay-plan.md`](../Plans/56-target-zoo
 tiers, the 1 px rule, Q6 mesh pool as a hard limit), SDD 21 / 42 (HUD glow renderer, hologram cards), SDD 30 / 36
 (radar), SDD 22 (object references, interaction menus), SDD 2 Amendment 1 (render placement and log depth), SDD 13
 (manual exposure), SDD 51 / 55 (thruster gates).
-**Status: drafted 2026-12-02 from the user's grill-me decisions D1-D8 (section 3.1), with D3 and D4 amended by the user
-the same day (minimum field of view replaces the 6,000,000x cap, FOV readout added). all open questions are resolved (section 12, 2026-12-02, user-approved; Q19 is settled by D2). Part 56c (the precision experiment) is a go / no-go gate: if it fails, work stops
-and the result goes to the user before anything else is built.**
+**Status: in progress, parts 56a-56g-2b built and committed (remaining 56h-56n, see the plan). Drafted 2026-12-02 from the user's grill-me decisions D1-D8 (section 3.1), with D3 and D4 amended by the user
+the same day (minimum field of view replaces the 6,000,000x cap, FOV readout added). all open questions are resolved (section 12, 2026-12-02, user-approved; Q19 is settled by D2). Part 56c (the precision experiment) was a go / no-go gate and passed (GO).**
 **Persistence: none.** No toggle key and no settings field (D2): `SOL::Settings::SAVE_VERSION` stays **13** and
 `KEY_BINDING_LAYOUT_VERSION` stays **10**. The quality preset is read from the existing `QualityPreset`; every new
 field is transient (section 10).

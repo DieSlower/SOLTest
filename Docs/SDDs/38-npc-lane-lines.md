@@ -10,7 +10,7 @@ shader library) and SDD 37 (the HUD glow scale `g`). Leaves an extension point f
 Persistence change: settings save schema 12 -> 13 (approved, D1).
 Status: **part 38a built (2026-11-11):** the pure lane math (`Npc/SOLNpcLaneMath`), the Lanes row of the Overlay Menu
 and settings schema 13. **Part 38b built (2026-11-11):** the renderer (section 4.12 records what was built and its
-deviations). **Part 38c built (2026-11-11, whole-ticket review pending):** the D15 amendment (dashes never freeze;
+deviations). **Part 38c built (2026-11-11, whole-ticket review done, fixes in `165b643`, #38 closed):** the D15 amendment (dashes never freeze;
 coarser dashes on short lanes), tuning, profiling and docs (section 4.13). Grill-me done 2026-11-11 (D1-D6);
 the draft's open questions Q1-Q18 were answered by the user the same day (D7-D24, section 2); D25 (the glow scaled with
 the viewport height) was decided by the user after the 38a review. No decision is open.

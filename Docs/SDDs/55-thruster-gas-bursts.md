@@ -12,7 +12,7 @@ render tiers, Q7 flames on dots, Q12 quality factor), SDD 52 D8 (1080p-reference
 conventions).
 **Status: Q1-Q20 ALL RESOLVED by the user 2026-11-28 (section 3.2); scope EXPANDED to rotation puffs (Q11 changed to in
 scope). Q13-Q20 (raised by the expansion) were answered the same day, Q19 changed from the recommendation (small
-ambient floor). No open questions remain. **Built: code, assets and tests are done (2026-11-30), uncommitted; the look and
+ambient floor). No open questions remain. **Built: code, assets and tests are done (2026-11-30), committed in `9ca1de1`, issue closed; the look and
 the measurements are in sections 4.7 and 7.**
 **Review (2026-11-28): the adversarial review ran. Its findings H1, M1-M6 and the LOW items were fixed (section 3.3);
 the user decisions on U-turns, pause and the player ports are folded in.** (The findings were fixed, section 3.3.)

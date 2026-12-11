@@ -6,7 +6,7 @@ Issue #43. Research: [`Docs/Research/SPACE_DUST_SPEED_CUES.md`](../Research/SPAC
 SDD 22 (overlay table, Overlay Menu, overlay profiles in Settings), SDD 6 Amendment 15 (the ring dense layer's wrapped
 GPU window, the prior art for this effect), SDD 2 / `Docs/ARCHITECTURE.md` section 4 (render origin, Unreal-handed
 frame). Plan: [`Docs/Plans/43-space-dust-speed-cues-plan.md`](../Plans/43-space-dust-speed-cues-plan.md).
-Status: **design resolved (section 10); implement only after issue #32 is committed** (section 6.3).
+Status: **done (2026-11-03, `870e4a7`, #43 closed). Design resolved (section 10); it was to be implemented only after issue #32 was committed** (section 6.3).
 
 ## 1. Goal
 

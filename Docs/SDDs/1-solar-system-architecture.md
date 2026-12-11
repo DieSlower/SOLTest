@@ -2,7 +2,7 @@
 
 # SDD 1 — Solar-system space sim: architecture and cross-cutting decisions
 
-Ticket `#1` (to be created as "Architecture and roadmap" on GitHub; if the number differs, rename this file, the matching plan and the references to it). Plan of record: [`Docs/Plans/1-solar-system-architecture-plan.md`](../Plans/1-solar-system-architecture-plan.md).
+Ticket `#1` ("Architecture and roadmap", the open umbrella ticket on GitHub). Plan of record: [`Docs/Plans/1-solar-system-architecture-plan.md`](../Plans/1-solar-system-architecture-plan.md).
 
 This is the source of truth for the decisions that cut across every part of the game. Each part's own SDD refines it and must not contradict it without updating this document. Every decision below was resolved with the user during a `grill-me` session on 2026-09-27.
 

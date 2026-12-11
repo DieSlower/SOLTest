@@ -23,4 +23,4 @@ commits already pushed call them "Part 6a/6b/6c" (same letters).
   adversarial opus review, fix, full suite, commit and push. There is no in-game Controls/Info screen yet (only the HUD
   key-hint line, which already lists `LMB fire` and `G drop target`); building one is out of scope here (CLAUDE.md tech
   debt). Review findings fixed 2026-10-09 (SDD 7 Amendment 4, `SOLCombatRules` + `SOLCombatRulesTest.cpp`,
-  `-SOLCombatStress` measurements); remaining: main session's full suite run, then commit and push.
+  `-SOLCombatStress` measurements); remaining: main session's full suite run, then commit and push (2026-10 note, historical: 7f is done and #7 is closed).

@@ -1,15 +1,15 @@
 <!-- SOLTest / Copyright © 2026 Acid Rain Studios LLC -->
 
-# Plan 61: HUD key menu (keycap icon and key card)
+# Plan 61: HUD key menu (keyboard icon and key card)
 
-**Issue:** [#61](https://github.com/DieSlower/SOLTest/issues/61) (To do in [`STATUS.md`](STATUS.md)). SDD:
+**Issue:** [#61](https://github.com/DieSlower/SOLTest/issues/61) (Done in [`STATUS.md`](STATUS.md), closed 2026-12-09). SDD:
 [`SDDs/61-hud-key-menu.md`](../SDDs/61-hud-key-menu.md); the test contract is SDD 61 section 5 (K1-K12; K13 added by the 61b review).
-Status: **drafted 2026-12-06** from the user's grill-me decisions D1-D13. **The open questions (a)-(g) were all
+Status: **done (61a-61f built, closed 2026-12-09, D1-D27).** Drafted 2026-12-06 from the user's grill-me decisions D1-D13. **The open questions (a)-(g) were all
 answered by the user on 2026-12-06 and are recorded as D14-D20 (SDD 61 section 3.1)**; none is open. The user also
 confirmed `MIN_LABEL_PX_1080` = 10 (D20) on 2026-12-06.
 **Persistence: none.** `SAVE_VERSION` 13 and `KEY_BINDING_LAYOUT_VERSION` 10 stay (D4, D7). A part that finds it
 needs a saved value stops and reports; a schema change needs the user's approval.
-**Timing against #56:** #56 is in progress (56h-56n to do). Parts 61c (the info card constant D8 and its pins) and
+**Timing against #56 (historical, written 2026-12-06, all parts are done):** #56 is in progress (56h-56n to do). Parts 61c (the info card constant D8 and its pins) and
 61d (`PANEL_GAP_PX`, D9) edit #56's tests, smoke, SDD, plan and contract, so they run only when no #56 part is
 mid-flight: after #56 closes, or between two #56 parts with the user's go-ahead. 61a and 61b touch no #56 file.
 **Commit coupling (SDD 61 section 8):** a commit is green on the full suite. The new `ESOLHudSymbol` / `ESOLHudCard`

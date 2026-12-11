@@ -2,7 +2,7 @@
 
 # SDD 41: Project metrics tracking
 
-Ticket: #41. Plan: [`../Plans/41-project-metrics-tracking-plan.md`](../Plans/41-project-metrics-tracking-plan.md).
+Ticket: #41 (done 2026-11-01, closed 2026-12-11). Plan: [`../Plans/41-project-metrics-tracking-plan.md`](../Plans/41-project-metrics-tracking-plan.md).
 
 ## 1. Goal
 

@@ -2,10 +2,10 @@
 
 # Plan 53: Lane network
 
-**Issue:** #53 (To do in [`STATUS.md`](STATUS.md), row 3b5d; no GitHub issue checked or created by this draft). SDD:
+**Issue:** [#53](https://github.com/DieSlower/SOLTest/issues/53) (closed). SDD:
 [`SDDs/53-lane-network.md`](../SDDs/53-lane-network.md). Test-first contract:
 [`53-lane-network-contract.md`](53-lane-network-contract.md).
-Status: **DRAFT, amended 2026-11-24 with the user's answers to Q1-Q30** (SDD 53 section 16) **and 2026-11-25 with the
+Status: **DONE (53a-53f committed, last `e6e34ee`, 2026-11-26; issue closed), amended 2026-11-24 with the user's answers to Q1-Q30** (SDD 53 section 16) **and 2026-11-25 with the
 answers to O1-O10** (SDD 53 section 17; SDD and contract amended). **The user confirmed on 2026-11-25 the population tier values
 (O6), the partner hysteresis values (O3: switch ratio 0.8, minimum stay 30 days, warm-up 64 epochs, stepped epoch to
 epoch so the partner set also depends on the time of the last jump), the Sun-safety override UI (O4) and that the

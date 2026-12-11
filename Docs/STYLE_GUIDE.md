@@ -517,8 +517,8 @@ enum class ESOLFlightMode : uint8
 ### 14.2 Module & file layout
 
 - Game module: `Source/SOLTest/`. Organize by **feature folder**
-  (`Universe/`, `Flight/`, `Mass/`, `UI/`), with each type's `.h` and `.cpp` side
-  by side in the same folder (the current layout).
+  (`Universe/`, `Flight/`, `Npc/`, `Traffic/`, `UI/`, `Visuals/`, ...; the full list is the folders under
+  `Source/SOLTest/`), with each type's `.h` and `.cpp` side by side in the same folder (the current layout).
 - Include project headers by module-root-relative path: `"Universe/SOLTypes.h"`.
 - Module-wide headers at the root: `SOLTest.h` (module), `SOLConstants.h`
   (paths/named literals, §7).

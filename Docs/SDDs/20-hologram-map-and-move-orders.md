@@ -2,8 +2,8 @@
 
 # SDD 20: Hologram map and move orders
 
-Status: design agreed (grill-me complete); steps 1-4 (keys, route logic, map modes, route subsystem) built, see
-Amendment 1; step 5 (route overlay, HUD route marker) built, see Amendment 2; steps 6-8 (hologram look) not yet. Depends on SDD 3 (jump map), SDD 18 (autopilot),
+Status: done (2026-10-28, #20 closed). Design agreed (grill-me complete); steps 1-4 (keys, route logic, map modes, route subsystem) built, see
+Amendment 1; step 5 (route overlay, HUD route marker) built, see Amendment 2; steps 6-8 (hologram look, docs, review) built in `e32f2c5`. Depends on SDD 3 (jump map), SDD 18 (autopilot),
 SDD 19 (flight modes). Issue #25 (map alignment and shimmer) is fixed first as its own commit.
 
 ## 1. Goal

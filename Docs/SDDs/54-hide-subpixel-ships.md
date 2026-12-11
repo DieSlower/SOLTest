@@ -11,7 +11,7 @@ hand-over), SDD 51 (thruster flame and glow pixel rules, Q27), SDD 52 D8 (1080p-
 ship windows).
 **Status: IMPLEMENTED 2026-11-27 (parts 54a-54g). Grill-me decisions D1-D8 and the answers Q1-Q13 are all resolved by the
 user (section 3); no open questions remain. `M_SOLNpcPoints` was rebuilt for `NpcParams5` and `NpcParams6`. The A/B
-result and the gate verdicts are in the plan notes; the README gallery shots and the commit are pending.**
+result and the gate verdicts are in the plan notes; committed in `7417002`, gallery shots in `Docs/Images/54-*`; #54 closed.**
 **Persistence: none.** `SOL::Settings::SAVE_VERSION` stays 13 and `KEY_BINDING_LAYOUT_VERSION` stays 10. The Demo-page
 options (`SOLNpcScale::FDemoOptions`) are not saved, so changing their rows (Q6) is not a schema change.
 

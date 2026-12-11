@@ -2,6 +2,8 @@
 
 # Asteroid and ring-particle collision
 
+**Graduated 2026-12-09 to ticket #62** (issue #24 decision, catalogue row 23). This file is deleted when #62's SDD is written.
+
 Deferred during the Part 5 (#6) grill: the user's stated intent is that ring asteroids
 in particular should eventually be dangerous to fly through ("they are not harmless"),
 but real collision against a large, continuously-moving Mass population (the asteroid
