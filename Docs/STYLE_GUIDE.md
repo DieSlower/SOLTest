@@ -30,7 +30,7 @@ The evidence counts behind each rule are summarized in the
 ## 1. File header
 
 Every `.h`, `.cpp`, `.cs` (Build/Target rules) and `.usf`/`.ush` file opens with
-the company banner — nothing above it. The shape is TrueReality's `/* ... */`
+the company banner — nothing above it (exception: `Source/SOLTest.Target.cs` and `Source/SOLTestEditor.Target.cs` keep Epic's template header). The shape is TrueReality's `/* ... */`
 block banner (used by 309/309 files), with the project text:
 
 ```cpp

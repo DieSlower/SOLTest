@@ -137,7 +137,7 @@ Tests use the UE Automation Framework (`Source/SOLTest/Tests/`, names `SOLTest.<
 Tools\RunTests.bat [-Filter SOLTest.<Topic>] [-Build] [-List] [-ShowLog] [-Rhi]
 ```
 
-It runs `UnrealEditor-Cmd` headless, prints a summary, and exits 0 (all passed), 1 (failures), 2 (could not run) or 3 (the run stalled or timed out and the process it started was killed; limit set by `-TimeoutMinutes`, default 25); results are in `Saved/AutomationReports/index.json`. It refuses to run while the editor has the project open. **Known problem:** the headless path currently stalls on the author's machine, so tests are being run from the open editor instead (the runner has a stall detector and the exit code 3 for it, see `Tools/RunTests.ps1`).
+It runs `UnrealEditor-Cmd` headless, prints a summary, and exits 0 (all passed), 1 (failures), 2 (could not run) or 3 (the run stalled or timed out and the process it started was killed; limit set by `-TimeoutMinutes`, default 25); results are in `Saved/AutomationReports/index.json`. It refuses to run while the editor has the project open.
 
 Scripted smoke runs launch the game with `-SOLSmoke*` flags (about 50 flags, from flight, input, HUD, overlays, map and routes through NPC lanes and tunnels, thrusters, the hologram and solid menus, the key menu and the target zoom) and take screenshots; the flags are in [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md).
 
@@ -342,11 +342,11 @@ Measured from the Claude Code session logs by `Tools/Metrics/update_metrics.py`;
 
 | Metric | So far |
 |---|---|
-| Work time (wall-clock) | 224.3 h |
+| Work time (wall-clock) | 224.7 h |
 | Time spent answering questions | 16.1 h |
-| Tokens | 12,181.7M |
-| Notional API price | $4,724 |
-| Subagents dispatched | 882 |
+| Tokens | 12,187.1M |
+| Notional API price | $4,726 |
+| Subagents dispatched | 884 |
 <!-- METRICS:END -->
 
 ## Documentation map
