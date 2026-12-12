@@ -428,6 +428,7 @@ Owner notes:
 - A smoke-bomb decoy replaces fireworks (#132, new).
 - A player ship designer with yard research that rolls good or poor hulls, based on LT's research system (#133, new).
 - Tunables as Data Assets with admin in-game tuning (#131).
+- The deferred rows 24 and 93 now have ToDo files: `Docs/ToDo/gamepad-support.md` and `Docs/ToDo/fleet-formations-and-stances.md` (no reason was recorded for either deferral).
 - Rows 86, 95, 99 and the deferred rows 13 and 14 are added to #60; row 61 is folded into #70.
 
 ---

@@ -224,6 +224,8 @@ Picked up as tickets when scheduled; each needs grill-me first. Eight files grad
 - `vr-performance-gate.md`: perf smoke at the Varjo XR-4 resolution, one eye 3840x3744 and two eyes 7680x3744, 90 Hz / 11.1 ms (p99 <= 10 / 9.5 ms), see `Docs/Research/VR_PERFORMANCE_TARGETS.md`
 - `centred-gui-layout.md`: every GUI anchored to a centred 16:9 rect so super-wide screens keep empty sides (scale = height / 720 already done in 56g-2a, anchoring not done; folded into #60, catalogue row 99)
 - `surface-landing.md`
+- `gamepad-support.md`: gamepad flight, key rebinding, menu focus and glyphs (deferred in #24, catalogue row 24, size M-L)
+- `fleet-formations-and-stances.md`: player-facing formation and stance selection (deferred in #24, catalogue row 93, size M, blocked on #91, #116 and #100)
 
 ## Known follow-ups and checks (not tickets)
 

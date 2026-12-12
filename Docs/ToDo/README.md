@@ -61,3 +61,7 @@ archive.
   key, P now toggles the route overlay).
 - [`sun-glow-and-flare.md`](sun-glow-and-flare.md) — a larger Sun glow and lens flare so the Sun reads as the dominant
   light (graduated to #124).
+- [`gamepad-support.md`](gamepad-support.md) — gamepad flight and menu navigation, with key rebinding and glyphs
+  (deferred in #24, row 24).
+- [`fleet-formations-and-stances.md`](fleet-formations-and-stances.md) — player-facing formation and stance
+  selection for owned fleets (deferred in #24, row 93, blocked on #91, #116 and #100).
